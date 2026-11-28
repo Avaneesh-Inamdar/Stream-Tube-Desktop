@@ -41,6 +41,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: System libraries
+        # the unit tests build Slint for the host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libxkbcommon-dev
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
