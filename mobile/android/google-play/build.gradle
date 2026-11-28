@@ -26,9 +26,15 @@ android {
                 new File(ferryGenerated, 'java'),
                 slintJava,
                 '../src/features/player/ui',
-                '../src/features/account/ui'
+                '../src/features/account/ui',
+                '../src/features/updates/ui'
             )
             jniLibs.srcDir new File(ferryInputs, 'jniLibs')
+        }
+        // Merged into RustFerry's generated manifest: lets the in-app updater
+        // hand downloaded releases to the system package installer.
+        release {
+            manifest.srcFile 'src/release/AndroidManifest.xml'
         }
     }
 

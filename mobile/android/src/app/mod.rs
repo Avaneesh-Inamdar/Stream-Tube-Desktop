@@ -5,6 +5,7 @@ use crate::{
         library::Library,
         player,
         services::{self, Extras},
+        updates::{self, Check, Update},
         youtube::{self, Category, Client, Cursor, Interests, Page},
     },
     shared::i18n::{self, Language},
@@ -107,6 +108,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     window.set_thumbnails(library.thumbnails);
     apply_extras(&window, library.extras);
     window.set_account_available(account::available());
+    window.set_app_version(updates::CURRENT.into());
     let reconnect = library.connected_account;
     window.set_videos(Rc::new(VecModel::<VideoRow>::default()).into());
     if !storage_writable {
@@ -132,6 +134,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     bind_videos(&window, &state);
     bind_player(&window, &state);
     bind_settings(&window, &state);
+    bind_updates(&window);
     bind_account(&window, &state);
     reload(&window, &state);
     if reconnect && window.get_account_available() {
@@ -404,7 +407,7 @@ fn bind_settings(window: &StreamTube, state: &State) {
     window.on_open_source(move || {
         if let Some(ui) = target.upgrade() {
             if rustferry::system::open_url(
-                "https://github.com/ShiroKSH/Stream-Tube-Desktop/tree/android/mobile/android",
+                "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/tree/main/mobile/android",
             )
             .is_err()
             {
@@ -424,6 +427,90 @@ fn bind_settings(window: &StreamTube, state: &State) {
             _ => {}
         });
         apply_extras(&ui, app.borrow().library.extras);
+    });
+}
+
+mod update_state {
+    pub const CHECKING: i32 = 1;
+    pub const UP_TO_DATE: i32 = 2;
+    pub const READY: i32 = 3;
+    pub const NO_APK: i32 = 4;
+    pub const DOWNLOADING: i32 = 5;
+    pub const WAITING_FOR_USER: i32 = 6;
+    pub const NEEDS_PERMISSION: i32 = 7;
+    pub const CHECK_FAILED: i32 = 8;
+    pub const INSTALL_FAILED: i32 = 9;
+}
+
+fn bind_updates(window: &StreamTube) {
+    let found: Arc<Mutex<Option<Update>>> = Arc::default();
+
+    let target = window.as_weak();
+    updates::listen(move |status, percent| {
+        let _ = target.upgrade_in_event_loop(move |ui| {
+            let state = match status {
+                updates::status::DOWNLOADING => update_state::DOWNLOADING,
+                updates::status::WAITING_FOR_USER => update_state::WAITING_FOR_USER,
+                updates::status::NEEDS_PERMISSION => update_state::NEEDS_PERMISSION,
+                _ => update_state::INSTALL_FAILED,
+            };
+            ui.set_update_progress(percent.clamp(0, 100));
+            ui.set_update_state(state);
+        });
+    });
+
+    let (target, latest) = (window.as_weak(), found.clone());
+    window.on_check_update(move || {
+        let Some(ui) = target.upgrade() else { return };
+        ui.set_update_state(update_state::CHECKING);
+        let (target, latest) = (target.clone(), latest.clone());
+        std::thread::spawn(move || {
+            let result = updates::check();
+            let _ = target.upgrade_in_event_loop(move |ui| {
+                let state = match result {
+                    Ok(Check::UpToDate) => update_state::UP_TO_DATE,
+                    Ok(Check::Available(update)) => {
+                        ui.set_update_version(update.version.clone().into());
+                        let state = if update.apk.is_empty() {
+                            update_state::NO_APK
+                        } else {
+                            update_state::READY
+                        };
+                        if let Ok(mut latest) = latest.lock() {
+                            *latest = Some(update);
+                        }
+                        state
+                    }
+                    Err(error) => {
+                        eprintln!("Stream Tube: update check failed: {error}");
+                        update_state::CHECK_FAILED
+                    }
+                };
+                ui.set_update_state(state);
+            });
+        });
+    });
+
+    let (target, latest) = (window.as_weak(), found);
+    window.on_install_update(move || {
+        let Some(ui) = target.upgrade() else { return };
+        let Some(update) = latest.lock().ok().and_then(|latest| latest.clone()) else {
+            return;
+        };
+        if update.apk.is_empty() {
+            ui.set_update_state(update_state::NO_APK);
+            return;
+        }
+        if let Err(error) = updates::install(&update.apk) {
+            eprintln!("Stream Tube: in-app update unavailable: {error}");
+            // Let the browser download it; Android then offers to install the file.
+            let state = if rustferry::system::open_url(&update.apk).is_ok() {
+                update_state::READY
+            } else {
+                update_state::INSTALL_FAILED
+            };
+            ui.set_update_state(state);
+        }
     });
 }
 

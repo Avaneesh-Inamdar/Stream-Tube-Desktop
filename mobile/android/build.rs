@@ -5,6 +5,8 @@ fn main() {
     slint_build::compile("src/app/ui.slint").expect("cannot compile the Stream Tube interface");
 
     println!("cargo:rerun-if-changed=src/features/player/ui/VideoPlayer.java");
+    println!("cargo:rerun-if-env-changed=STREAM_TUBE_VERSION");
+    println!("cargo:rerun-if-env-changed=STREAM_TUBE_UPDATE_REPO");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("android") {
         return;
     }
