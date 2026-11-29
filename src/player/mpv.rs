@@ -471,6 +471,14 @@ unsafe impl Sync for Handle {}
 struct RenderCtx(*mut mpv_render_context);
 unsafe impl Send for RenderCtx {}
 
+impl Drop for RenderCtx {
+    fn drop(&mut self) {
+        if let Ok((_, f)) = lib() {
+            unsafe { (f.rc_free)(self.0) };
+        }
+    }
+}
+
 /// A rendered video frame (BGRA, alpha forced to 255).
 pub struct VideoFrame {
     pub width: u32,
@@ -509,6 +517,33 @@ struct Block([u8; 64]);
 impl Mpv {
     /// Creates a player. `events` receives property changes and frame notifications.
     pub fn new(options: &[(&str, &str)], events: impl Fn(MpvEvent) + Send + Sync + 'static) -> Result<Arc<Self>> {
+        Self::create(options, &[], events)
+    }
+
+    #[cfg(windows)]
+    pub fn new_hdr(options: &[(&str, &str)], viewport: isize, events: impl Fn(MpvEvent) + Send + Sync + 'static) -> Result<Arc<Self>> {
+        // gpu-next uses the monitor's DXGI colour space and tone-maps when the output is SDR.
+        // The embedded window points it at the monitor containing the video.
+        let viewport = viewport.to_string();
+        let output = [
+            ("wid", viewport.as_str()),
+            ("vo", "gpu-next"),
+            ("gpu-context", "d3d11"),
+            ("d3d11-output-mode", "window"),
+            ("d3d11-warp", "no"),
+            ("target-colorspace-hint", "auto"),
+            ("target-colorspace-hint-mode", "target"),
+            ("input-builtin-drag-and-drop", "no"),
+            ("input-cursor", "no"),
+        ];
+        Self::create(options, &output, events)
+    }
+
+    fn create(
+        options: &[(&str, &str)],
+        native_output: &[(&str, &str)],
+        events: impl Fn(MpvEvent) + Send + Sync + 'static,
+    ) -> Result<Arc<Self>> {
         let (_, f) = lib()?;
         let events = Arc::new(events);
         unsafe {
@@ -516,13 +551,21 @@ impl Mpv {
             if h.is_null() {
                 return Err(anyhow!("mpv_create failed"));
             }
-            for (k, v) in options {
-                let k = CString::new(*k)?;
-                let v = CString::new(*v)?;
-                (f.set_option_string)(h, k.as_ptr(), v.as_ptr());
+            for (required, &(key, value)) in options.iter().map(|pair| (false, pair))
+                .chain(native_output.iter().map(|pair| (true, pair)))
+            {
+                let rc = match (CString::new(key), CString::new(value)) {
+                    (Ok(key), Ok(value)) => (f.set_option_string)(h, key.as_ptr(), value.as_ptr()),
+                    _ => -4,
+                };
+                if required && rc < 0 {
+                    (f.terminate_destroy)(h);
+                    return Err(anyhow!("mpv option {key}={value}: {}", err_str(rc)));
+                }
             }
             let rc = (f.initialize)(h);
             if rc < 0 {
+                (f.terminate_destroy)(h);
                 return Err(anyhow!("mpv_initialize failed: {}", err_str(rc)));
             }
             for (i, (name, fmt)) in OBSERVED.iter().enumerate() {
@@ -538,22 +581,23 @@ impl Mpv {
                 stop: AtomicBool::new(false),
                 force: AtomicBool::new(false),
             });
-            // render context
-            let api = CString::new("sw")?;
-            let mut params = [
-                mpv_render_param { kind: RP_API_TYPE, data: api.as_ptr() as *mut c_void },
-                mpv_render_param { kind: 0, data: std::ptr::null_mut() },
-            ];
-            let mut rctx: *mut mpv_render_context = std::ptr::null_mut();
-            let rc = (f.rc_create)(&mut rctx, h, params.as_mut_ptr());
-            if rc < 0 {
-                (f.terminate_destroy)(h);
-                return Err(anyhow!("render context: {}", err_str(rc)));
-            }
-            (f.rc_set_update_callback)(rctx, Some(on_render_update), Arc::as_ptr(&render) as *mut c_void);
-
             let handle = Arc::new(Handle(h));
             let mpv = Arc::new(Mpv { h: handle.clone(), render: render.clone(), threads: Mutex::new(Vec::new()) });
+            let rc_ptr = if native_output.is_empty() {
+                let mut params = [
+                    mpv_render_param { kind: RP_API_TYPE, data: c"sw".as_ptr().cast_mut().cast() },
+                    mpv_render_param { kind: 0, data: std::ptr::null_mut() },
+                ];
+                let mut rctx = std::ptr::null_mut();
+                let rc = (f.rc_create)(&mut rctx, h, params.as_mut_ptr());
+                if rc < 0 {
+                    return Err(anyhow!("render context: {}", err_str(rc)));
+                }
+                (f.rc_set_update_callback)(rctx, Some(on_render_update), Arc::as_ptr(&render) as *mut c_void);
+                Some(RenderCtx(rctx))
+            } else {
+                None
+            };
 
             // event thread
             let ev_handle = handle.clone();
@@ -626,11 +670,12 @@ impl Mpv {
                 #[cfg(windows)]
                 set_playback_awake(false, false);
             })?;
+            mpv.threads.lock().push(t1);
 
             // render thread
+            let Some(rc_ptr) = rc_ptr else { return Ok(mpv) };
             let r = render.clone();
             let frame_cb = events.clone();
-            let rc_ptr = RenderCtx(rctx);
             let t2 = std::thread::Builder::new().name("mpv-render".into()).spawn(move || {
                 let rc_ptr = rc_ptr;
                 let (_, f) = lib().unwrap();
@@ -718,9 +763,8 @@ impl Mpv {
                     *r.frame.lock() = Some(VideoFrame { width: w, height: h, data, picture_serial });
                     frame_cb(MpvEvent::Frame);
                 }
-                (f.rc_free)(rc_ptr.0);
             })?;
-            mpv.threads.lock().extend([t1, t2]);
+            mpv.threads.lock().push(t2);
             Ok(mpv)
         }
     }

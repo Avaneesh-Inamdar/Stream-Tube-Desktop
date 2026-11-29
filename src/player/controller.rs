@@ -2,7 +2,7 @@
 use super::mpv::{Mpv, MpvEvent, PropValue};
 use crate::i18n::{t as translate, tf};
 use crate::api::services::{self, Segment};
-use crate::api::streams;
+use crate::api::streams::{self, VideoPreference};
 use crate::api::types::*;
 use crate::store;
 use crate::ui::{blocking, toast};
@@ -10,6 +10,20 @@ use gpui_kit::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use std::rc::Rc;
+
+#[cfg(windows)]
+use super::hdr::Viewport;
+
+#[cfg(windows)]
+#[derive(Default)]
+struct HdrOutput {
+    available: Option<Rc<Viewport>>,
+    active: Option<Rc<Viewport>>,
+    failed: bool,
+    picture_ready: bool,
+}
 
 struct FrameProgress {
     presented: u64,
@@ -51,6 +65,8 @@ pub struct Player {
     /// speed to go back to while a press-and-hold plays at 2x
     pub boost: Option<f64>,
     mpv: Option<Arc<Mpv>>,
+    #[cfg(windows)]
+    hdr: HdrOutput,
     engine_generation: u64,
     foreground: bool,
     in_pip: bool,
@@ -203,6 +219,8 @@ impl Player {
         Self {
             caption_margin: std::cell::Cell::new(CAPTION_MARGIN),
             mpv: None,
+            #[cfg(windows)]
+            hdr: HdrOutput::default(),
             engine_generation: 0,
             foreground: true,
             in_pip: false,
@@ -294,11 +312,13 @@ impl Player {
 
     pub(crate) fn set_foreground(&mut self, active: bool, cx: &mut Context<Self>) {
         self.foreground = active;
+        self.refresh_hdr(cx);
         self.update_video_output(cx);
     }
 
     pub(crate) fn set_in_pip(&mut self, in_pip: bool, cx: &mut Context<Self>) {
         self.in_pip = in_pip;
+        self.refresh_hdr(cx);
         self.update_video_output(cx);
     }
 
@@ -313,7 +333,7 @@ impl Player {
     fn update_video_output(&mut self, cx: &mut Context<Self>) {
         let visible = self.foreground || self.in_pip;
         if let Some(mpv) = &self.mpv {
-            mpv.set("vid", if visible { "auto" } else { "no" });
+            mpv.set("vid", if visible && !self.audio_only { "auto" } else { "no" });
         }
         if !visible {
             if let Some(frame) = self.frame.take() {
@@ -340,9 +360,9 @@ impl Player {
         }
         let s = store::settings_snapshot();
         let (tx, rx) = futures::channel::mpsc::unbounded::<MpvEvent>();
-        let vol = format!("{}", s.volume.round());
+        let vol = self.volume.to_string();
         let ua = crate::api::http::BROWSER_UA;
-        let hw = if s.hwdec { "auto-copy" } else { "no" };
+        let hw = self.hwdec_option(s.hwdec);
         let opts: Vec<(&str, &str)> = vec![
             ("vo", "libmpv"),
             ("vid", if self.foreground || self.in_pip { "auto" } else { "no" }),
@@ -408,14 +428,23 @@ impl Player {
         }
         let refs: Vec<(&str, &str)> = opts_owned.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         let t_init = std::time::Instant::now();
-        let created = Mpv::new(&refs, move |ev| {
+        let events = move |ev| {
             let _ = tx.unbounded_send(ev);
-        });
+        };
+        #[cfg(windows)]
+        let created = if let Some(viewport) = &self.hdr.active {
+            Mpv::new_hdr(&refs, viewport.id(), events)
+        } else {
+            Mpv::new(&refs, events)
+        };
+        #[cfg(not(windows))]
+        let created = Mpv::new(&refs, events);
         if crate::perf::on() {
             eprintln!("[mpv] engine created in {:?}", t_init.elapsed());
         }
         match created {
             Ok(m) => {
+                m.set_flag("mute", self.muted || self.muted_by_sb);
                 self.mpv = Some(m.clone());
                 self.engine_generation += 1;
                 let generation = self.engine_generation;
@@ -430,8 +459,8 @@ impl Player {
                         }
                         let ok = this
                             .update(cx, |p, cx| {
-                                if p.engine_generation != generation { return false; }
                                 for e in batch {
+                                    if p.engine_generation != generation { return false; }
                                     p.handle_event(e, cx);
                                 }
                                 true
@@ -455,6 +484,125 @@ impl Player {
                 None
             }
         }
+    }
+
+    fn hwdec_option(&self, enabled: bool) -> &'static str {
+        match (enabled, self.native_hdr()) {
+            (false, _) => "no",
+            (true, true) => "auto-safe",
+            (true, false) => "auto-copy",
+        }
+    }
+
+    pub fn native_hdr(&self) -> bool {
+        #[cfg(windows)]
+        { self.hdr.active.is_some() }
+        #[cfg(not(windows))]
+        { false }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn hdr_viewport_id(&self) -> Option<isize> {
+        self.hdr.available.as_ref().map(|viewport| viewport.id())
+    }
+
+    #[cfg(windows)]
+    pub(super) fn active_hdr_viewport_id(&self) -> Option<isize> {
+        self.hdr.active.as_ref().map(|viewport| viewport.id())
+    }
+
+    #[cfg(windows)]
+    pub(super) fn hdr_picture_ready(&self) -> bool {
+        self.hdr.picture_ready
+    }
+
+    #[cfg(windows)]
+    fn replace_video_output(&mut self, viewport: Option<Rc<Viewport>>, cx: &mut Context<Self>) -> bool {
+        let previous = self.mpv.take();
+        let previous_viewport = std::mem::replace(&mut self.hdr.active, viewport);
+        if self.ensure_mpv(cx).is_none() {
+            self.mpv = previous;
+            self.hdr.active = previous_viewport;
+            self.init_error = None;
+            self.hdr.failed = true;
+            return false;
+        }
+        if let Some(previous) = previous {
+            let _ = previous.command_sync(&["stop"]);
+        }
+        self.error = None;
+        self.recovering_picture = false;
+        if let Some(frame) = self.frame.take() {
+            cx.drop_image(frame, None);
+        }
+        true
+    }
+
+    fn refresh_hdr(&mut self, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.streams.is_some() && self.sync_hdr_output(cx) {
+            self.load_current(Some(self.time), true, cx);
+        }
+        #[cfg(not(windows))]
+        let _ = cx;
+    }
+
+    fn discard_hdr_output(&mut self) {
+        #[cfg(windows)]
+        if self.native_hdr() {
+            self.engine_generation += 1;
+            self.mpv = None;
+            self.hdr.active = None;
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn wants_hdr_viewport(&self) -> bool {
+        store::settings_snapshot().hdr_enabled && self.foreground && !self.in_pip && !self.audio_only
+            && !self.hdr.failed
+            && self.video.as_ref().is_some_and(|video| !video.is_short)
+            && self.streams.as_ref().is_none_or(|info| !info.is_live && self.has_hdr_format(info))
+    }
+
+    #[cfg(windows)]
+    fn sync_hdr_output(&mut self, cx: &mut Context<Self>) -> bool {
+        let target = self.hdr.available.clone().filter(|_| self.streams.is_some() && self.wants_hdr_viewport());
+        if target.as_ref().map(|viewport| viewport.id()) == self.active_hdr_viewport_id() {
+            return false;
+        }
+        self.replace_video_output(target, cx)
+    }
+
+    #[cfg(windows)]
+    fn has_hdr_format(&self, info: &StreamInfo) -> bool {
+        let formats = if info.video.is_empty() { &info.muxed } else { &info.video };
+        formats.iter().any(|format| format.dynamic_range == DynamicRange::Hdr
+            && (self.quality == 0 || streams::fmt_class(format) <= self.quality))
+    }
+
+    #[cfg(windows)]
+    pub(super) fn set_hdr_viewport(&mut self, viewport: Option<Rc<Viewport>>, cx: &mut Context<Self>) {
+        self.hdr.available = viewport;
+        self.refresh_hdr(cx);
+    }
+
+    #[cfg(windows)]
+    pub(super) fn set_hdr_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        store::update_settings(|settings| settings.hdr_enabled = enabled);
+        self.hdr.failed = false;
+        self.refresh_hdr(cx);
+        cx.notify();
+    }
+
+    fn recover_hdr(&mut self, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.native_hdr() {
+            self.hdr.failed = true;
+            toast(cx, translate("HDR output unavailable. Continuing in SDR."));
+            self.refresh_hdr(cx);
+        }
+        #[cfg(not(windows))]
+        let _ = cx;
     }
 
     /// Moves captions up (over the controls) or back down; a no-op when unchanged.
@@ -536,6 +684,14 @@ impl Player {
                 cx.notify();
             }
             MpvEvent::PlaybackRestart => {
+                if self.native_hdr() && !self.loading && self.mpv.as_ref().and_then(|m| m.get_string("current-vo")).as_deref() != Some("gpu-next") {
+                    self.recover_hdr(cx);
+                    return;
+                }
+                #[cfg(windows)]
+                if self.native_hdr() && !self.loading {
+                    self.hdr.picture_ready = true;
+                }
                 self.frame_progress = None;
                 if !self.loading && !self.buffering && self.error.is_none() && self.streams.is_some() {
                     if let Some((action, started)) = self.playback_timing.take() {
@@ -548,6 +704,10 @@ impl Player {
             }
             MpvEvent::EndFile { eof, error } => {
                 if let Some(e) = error {
+                    if self.native_hdr() {
+                        self.recover_hdr(cx);
+                        return;
+                    }
                     if self.video.is_some() {
                         if self.loading && !self.fallback_tried {
                             self.fallback_to_ytdlp(cx);
@@ -629,7 +789,7 @@ impl Player {
                     cx.notify();
                 }
             }
-            MpvEvent::Shutdown => {}
+            MpvEvent::Shutdown => self.recover_hdr(cx),
         }
         if tracked {
             self.sync_idle(cx);
@@ -813,6 +973,9 @@ impl Player {
     /// A failed video decoder can leave mpv playing the audio indefinitely
     /// without an EndFile event. Compare rendered pictures with the media clock.
     fn recover_stalled_picture(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.native_hdr() {
+            return false;
+        }
         let (Some(mpv), Some(info)) = (&self.mpv, &self.streams) else { return false };
         if !(self.foreground || self.in_pip) || self.audio_only || self.loading || self.paused || self.buffering || self.seeking || self.eof || self.error.is_some()
             || info.is_live || (!info.hls_only && info.video.is_empty() && info.muxed.is_empty())
@@ -997,6 +1160,11 @@ impl Player {
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
+        #[cfg(windows)]
+        {
+            self.hdr.failed = false;
+            self.hdr.picture_ready = false;
+        }
         let Some(mpv) = self.ensure_mpv(cx) else {
             self.video = Some(video);
             self.sync_idle(cx);
@@ -1220,6 +1388,11 @@ impl Player {
 
     /// (Re)loads current streams into mpv with current quality/audio settings.
     fn load_current(&mut self, start: Option<f64>, keep_pause: bool, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.hdr.picture_ready = false;
+            self.sync_hdr_output(cx);
+        }
         // mpv restores file-local options when the previous file closes.
         self.seek_cache_target = None;
         self.seek_disk_bytes = 0;
@@ -1235,26 +1408,38 @@ impl Player {
         self.hold_picture = Some(mpv.presented_frames());
         let s = store::settings_snapshot();
         let is_short = self.video.as_ref().is_some_and(|v| v.is_short) && !info.is_live;
+        let quality = self.quality;
+        let preference = if self.native_hdr() {
+            VideoPreference::Hdr
+        } else if self.recovering_picture {
+            VideoPreference::Compatible
+        } else if cfg!(windows) && !is_short && !info.is_live {
+            VideoPreference::Sdr
+        } else {
+            VideoPreference::Standard
+        };
         let selection = streams::playback_stream(
             &info,
-            self.quality,
+            quality,
             &s.codec_pref,
             self.audio_track.as_deref(),
             self.audio_only,
-            self.recovering_picture,
+            preference,
         );
         let mut opening = 0.0;
         let src = match selection {
-            Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
+            Some(streams::PlaybackStream::Hls(url))
+                if info.hls_only || is_short || matches!(preference, VideoPreference::Hdr | VideoPreference::Sdr) =>
+            {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
-                let source = super::proxy::playback_hls(url, self.quality, audio.as_deref(), self.recovering_picture);
+                let source = super::proxy::playback_hls(url, quality, audio.as_deref(), preference);
                 if !is_short && !info.is_live && source != url {
-                    super::proxy::prefetch_opening(url, self.quality, audio.as_deref(), self.recovering_picture, start.unwrap_or(0.0));
+                    super::proxy::prefetch_opening(url, quality, audio.as_deref(), preference, start.unwrap_or(0.0));
                 }
                 if is_short && !self.recovering_picture && source != url && start.unwrap_or(0.0) == 0.0 {
                     opening = super::shorts_preload::hls_opening_seconds(
                         url,
-                        self.quality,
+                        quality,
                         audio.as_deref(),
                     )
                     .unwrap_or(0.0);
@@ -1265,7 +1450,7 @@ impl Player {
                 // libmpv only speaks HTTP proxies: with a SOCKS proxy, live HLS goes through the local proxy
                 if crate::store::proxy_setting().is_some_and(|p| !crate::store::mpv_http_proxy(&p)) {
                     let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
-                    Some(super::proxy::local_hls(url, self.quality, audio.as_deref()))
+                    Some(super::proxy::local_hls(url, quality, audio.as_deref()))
                 } else {
                     Some(url.to_owned())
                 }
@@ -1309,7 +1494,7 @@ impl Player {
         if let Some(v) = &self.video {
             opts.push(mpv_media_title_option(&v.title));
         }
-        mpv.set("vid", if self.audio_only { "no" } else { "auto" });
+        mpv.set("vid", if !self.audio_only && (self.foreground || self.in_pip) { "auto" } else { "no" });
         self.loading = true;
         // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
         let joined = opts.join(",");
@@ -1377,7 +1562,7 @@ impl Player {
         let s = store::settings_snapshot();
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
-            m.set("hwdec", if s.hwdec { "auto-copy" } else { "no" });
+            m.set("hwdec", self.hwdec_option(s.hwdec));
         }
         self.apply_caption_style();
         if self.video.is_some() {
@@ -1563,6 +1748,11 @@ impl Player {
             let color = [st("video-params/colormatrix"), st("video-params/primaries"), st("video-params/gamma")].into_iter().flatten().collect::<Vec<_>>();
             if !color.is_empty() {
                 out.push(("Color", color.join(" / ")));
+            }
+            if self.native_hdr() {
+                if let Some(output) = st("video-target-params/gamma") {
+                    out.push(("Output transfer", output));
+                }
             }
         }
         if let Some(c) = st("audio-codec-name").or_else(|| st("audio-codec")) {
@@ -1830,6 +2020,7 @@ impl Player {
         self.save_progress(true);
         self.finish_playback_history();
         self.load_serial += 1;
+        self.discard_hdr_output();
         if let Some(m) = &self.mpv {
             let _ = m.command(&["stop"]);
         }
