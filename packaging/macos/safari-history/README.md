@@ -37,6 +37,28 @@ uses one connection for playback reporting and comment reactions. It keeps the
 session in memory until you disconnect or quit. Reconnect after restarting the
 prototype. The device-code sign-in for recommendations and subscriptions is optional.
 
+## If Safari does not list the extension
+
+In Safari on the Mac or VM running Stream Tube, check **Settings → Developer →
+Allow unsigned extensions**. If the Developer tab is missing, enable
+**Show features for web developers** in **Settings → Advanced**. Keep Safari
+running while you troubleshoot because quitting resets the unsigned-extension
+setting. [Apple’s Safari extension testing guide](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
+
+If the checkbox is already selected and the extension is missing, verify the app
+bundle and refresh the registration of its embedded extension. Replace the example
+path with the path to the copy you opened.
+
+```sh
+app="/path/to/Stream Tube Safari Prototype.app"
+extension="$app/Contents/PlugIns/Stream Tube Safari History Extension.appex"
+codesign --verify --deep --strict "$app" && pluginkit -a "$extension"
+```
+
+Close and reopen Safari Settings without quitting Safari, then select
+**Extensions** again. Once **Stream Tube Watch History** appears, enable it and
+continue with **Connect** in Stream Tube.
+
 ## Like or dislike comments
 
 1. Open a video’s comments in Stream Tube. If the browser account is still
@@ -75,6 +97,37 @@ directory. This example uses
 different label for each copy you want to keep available side by side. If you
 rebuild with the same label, replace the previous copy with that label so
 Safari has one app bundle for that extension identifier.
+
+## GitHub Actions and release packaging
+
+The [macOS workflow](../../../.github/workflows/macos.yml) builds the standard
+Apple Silicon ZIP and a separate `StreamTube-<version>-macos-arm64-Safari-Test.zip`.
+Before uploading the Safari ZIP, the workflow extracts it and verifies the
+extension, both Apple Silicon executables, the MIT licence and the nested code
+signature. The Safari ZIP is ad hoc signed and requires the Safari testing setup
+described above.
+
+The release workflow on the macOS branch collects both ZIPs for the draft. If
+the maintainer tags releases from `main` while the port remains on
+`community/macos-apple-silicon`, the main release workflow can call the macOS
+workflow and pass the full SHA of the matching macOS source commit. Set
+`expected_version` from the release's tag check so a mismatched port fails before
+packaging. Add the macOS job to the draft job's dependencies so both ZIPs are
+included in the release checksums and provenance.
+
+```yaml
+  macos:
+    needs: check
+    uses: Avaneesh-Inamdar/Stream-Tube-Desktop/.github/workflows/macos.yml@MACOS_COMMIT_SHA
+    with:
+      source_ref: MACOS_COMMIT_SHA
+      expected_version: ${{ needs.check.outputs.version }}
+```
+
+Replace both instances of `MACOS_COMMIT_SHA` with the commit that includes this
+workflow and the matching port. When the release tag contains the macOS port
+itself, the relative workflow call needs neither a separate ref nor a version
+override.
 
 ## Playback diagnostics
 
@@ -159,3 +212,32 @@ the beginning and used **⌘W** to close the last Stream Tube window during play
 | Opened directly from YouTube Watch History in Safari | Safari opened the video with `t=43s`. Playback resumed at `0:43` and advanced to `0:46`. |
 
 The preceding periodic report was at `0:40`. Safari resumed at the final close position to the whole second.
+
+## Verified 1.0.2 first launch on macOS Tahoe
+
+The locally built `StreamTube-1.0.2-macos-arm64-Safari-Test.zip` was extracted
+in a clean Apple Silicon Tart guest running macOS Tahoe 26.6.2 and Safari 26.6.2.
+The tested archive had SHA-256
+`c73c26808798a05498ebaa9886d8dd52e398fc3abd3e5a615d1aa7e7dadcd4ec`.
+
+| Check | Observed result |
+| --- | --- |
+| First launch | The extracted app and extension passed strict signature verification. Stream Tube opened to its Home feed from a fresh profile. |
+| Homebrew mpv playback | Stream Tube loaded `libmpv` from Homebrew’s `mpv 0.42.0` installation. *Big Buck Bunny* rendered at 1080p, mpv reported stereo CoreAudio output, and Stream Tube saved `1:20` in its local history. |
+| Live Safari connection | Safari initially omitted the registered extension with **Allow unsigned extensions** selected. After refreshing registration for the existing bundle and reopening Safari Settings, the extension appeared. The signed-in Safari session connected and Stream Tube showed **Connected as** under **YouTube watch history and comment reactions**. |
+
+## Verified 1.0.2 last-window close on macOS Tahoe
+
+In the same Tahoe guest, the extracted 1.0.2 app was relaunched with watch-history
+diagnostics and reconnected to the signed-in Safari session. The test played a
+video from the beginning, then used **⌘W** to close the last Stream Tube window
+during playback. [Cosmos Laundromat – First Cycle](https://www.youtube.com/watch?v=wgcfwWw7Mj4)
+
+| Check | Observed result |
+| --- | --- |
+| Position saved when the last window closed | 51.042 seconds in Stream Tube’s local history. The app exited after the close. |
+| Final watch-time report | `cmt=50.875`, `final=1`, HTTP `204`. |
+| Opened directly from YouTube Watch History in Safari | The History link specified `t=50s`. The first readable clock on the original open was `0:58`. On reload of that same link, the first readable clock was `0:51` and playback advanced to `0:52`. |
+
+The preceding periodic report was at `0:45`. The History link requested the
+whole-second position of the final report.
