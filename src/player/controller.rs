@@ -45,6 +45,27 @@ const BACK_CACHE_SIZE: &str = "12MiB";
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
 pub const CAPTION_MARGIN: u32 = 40;
 
+/// The speed a video starts at: 1x for music, else the channel's own speed,
+/// else the last speed picked (not for live streams, which stall at the live
+/// edge above 1x), else the default.
+fn start_speed(s: &store::Settings, music: bool, live: bool, channel: Option<f64>) -> f64 {
+    if music && s.music_normal_speed {
+        return 1.0;
+    }
+    if let Some(c) = channel.filter(|_| s.remember_speed_per_channel) {
+        return c;
+    }
+    if let Some(l) = s.last_speed.filter(|_| s.remember_speed && !live) {
+        return l;
+    }
+    s.default_speed
+}
+
+/// Whether a speed change is remembered: music at normal speed keeps nothing.
+fn saves_speed(st: &store::Settings, music: bool) -> bool {
+    !(music && st.music_normal_speed)
+}
+
 pub struct Player {
     /// where captions sit above the bottom edge (see [`Player::set_caption_margin`])
     caption_margin: std::cell::Cell<u32>,
@@ -76,6 +97,8 @@ pub struct Player {
     pub volume: f64,
     pub muted: bool,
     pub speed: f64,
+    /// the current video counts as music (category or Music mode), see `start_speed`
+    pub music: bool,
     keyboard_feedback: Option<(KeyboardFeedback, Task<()>)>,
     pub eof: bool,
     pub frame: Option<Arc<RenderImage>>,
@@ -227,6 +250,7 @@ impl Player {
             volume: s.volume,
             muted: false,
             speed: s.default_speed,
+            music: false,
             boost: None,
             keyboard_feedback: None,
             eof: false,
@@ -1020,6 +1044,7 @@ impl Player {
         self.skipped.clear();
         self.sb_prompt = None;
         self.streams = None;
+        self.music = crate::ui::music::on(cx);
         self.storyboard = None;
         self.chapters.clear();
         self.heatmap.clear();
@@ -1114,14 +1139,10 @@ impl Player {
                         } else {
                             None
                         };
-                        // speed per channel
-                        let speed = p
-                            .channel_id
-                            .as_deref()
-                            .filter(|_| s.remember_speed_per_channel)
-                            .and_then(store::channel_speed)
-                            .unwrap_or(s.default_speed);
-                        p.speed = speed;
+                        p.music = p.streams.as_ref().is_some_and(|i| i.is_music) || crate::ui::music::on(cx);
+                        let channel_speed = p.channel_id.as_deref().and_then(store::channel_speed);
+                        let live = p.streams.as_ref().is_some_and(|i| i.is_live);
+                        p.speed = start_speed(&s, p.music, live, channel_speed);
                         p.load_current(resume, false, cx);
                     }
                     Err(e) => {
@@ -1777,6 +1798,12 @@ impl Player {
     }
 
     pub fn set_speed(&mut self, s: f64) {
+        self.set_speed_live(s);
+        self.save_speed();
+    }
+
+    /// Applies a speed without saving it: the slider calls this on every move.
+    pub(super) fn set_speed_live(&mut self, s: f64) {
         let s = (s * 100.0).round() / 100.0;
         let s = s.clamp(0.1, 5.0);
         self.boost = None;
@@ -1784,9 +1811,22 @@ impl Player {
         if let Some(m) = &self.mpv {
             m.set_f64("speed", s);
         }
-        if store::settings_snapshot().remember_speed_per_channel {
+    }
+
+    /// Remembers the current speed as the last one and for the channel. Music at
+    /// normal speed keeps neither, so a song doesn't reset what a talk was at.
+    pub(super) fn save_speed(&self) {
+        let st = store::settings_snapshot();
+        if !saves_speed(&st, self.music) {
+            return;
+        }
+        let live = self.streams.as_ref().is_some_and(|i| i.is_live);
+        if st.remember_speed && !live && st.last_speed != Some(self.speed) {
+            store::update_settings(|s| s.last_speed = Some(self.speed));
+        }
+        if st.remember_speed_per_channel {
             if let Some(c) = &self.channel_id {
-                store::set_channel_speed(c, s);
+                store::set_channel_speed(c, self.speed);
             }
         }
     }
@@ -2480,5 +2520,87 @@ mod queue_extend_tests {
         assert_eq!((q[0].id.as_str(), q[1].id.as_str(), q[2].id.as_str()), ("v0", "v1", "v2"));
         let unique: std::collections::HashSet<&str> = q.iter().map(|v| v.id.as_str()).collect();
         assert_eq!(unique.len(), 250);
+    }
+}
+
+#[cfg(test)]
+mod start_speed_tests {
+    use super::{saves_speed, start_speed};
+    use crate::store::Settings;
+
+    fn settings(f: impl FnOnce(&mut Settings)) -> Settings {
+        let mut s = Settings { default_speed: 1.25, ..Settings::default() };
+        f(&mut s);
+        s
+    }
+
+    #[test]
+    fn music_starts_at_normal_speed_and_beats_everything() {
+        let s = settings(|s| s.last_speed = Some(1.5));
+        assert_eq!(start_speed(&s, true, false, Some(2.0)), 1.0);
+    }
+
+    #[test]
+    fn music_follows_the_normal_rules_when_the_option_is_off() {
+        let s = settings(|s| {
+            s.music_normal_speed = false;
+            s.last_speed = Some(1.5);
+        });
+        assert_eq!(start_speed(&s, true, false, None), 1.5);
+    }
+
+    #[test]
+    fn channel_speed_beats_the_last_speed() {
+        let s = settings(|s| s.last_speed = Some(1.5));
+        assert_eq!(start_speed(&s, false, false, Some(2.0)), 2.0);
+    }
+
+    #[test]
+    fn channel_speed_is_ignored_when_per_channel_is_off() {
+        let s = settings(|s| {
+            s.remember_speed_per_channel = false;
+            s.last_speed = Some(1.5);
+        });
+        assert_eq!(start_speed(&s, false, false, Some(2.0)), 1.5);
+    }
+
+    #[test]
+    fn last_speed_is_used_without_a_channel_speed() {
+        let s = settings(|s| s.last_speed = Some(1.5));
+        assert_eq!(start_speed(&s, false, false, None), 1.5);
+    }
+
+    #[test]
+    fn default_speed_when_nothing_is_remembered() {
+        assert_eq!(start_speed(&settings(|_| {}), false, false, None), 1.25);
+        let s = settings(|s| {
+            s.remember_speed = false;
+            s.last_speed = Some(1.5);
+        });
+        assert_eq!(start_speed(&s, false, false, None), 1.25);
+    }
+
+    #[test]
+    fn live_streams_ignore_the_last_speed() {
+        let s = settings(|s| s.last_speed = Some(1.5));
+        assert_eq!(start_speed(&s, false, true, None), 1.25);
+        assert_eq!(start_speed(&s, false, true, Some(2.0)), 2.0);
+    }
+
+    #[test]
+    fn music_at_normal_speed_does_not_save_its_speed() {
+        let s = settings(|_| {});
+        assert!(!saves_speed(&s, true));
+    }
+
+    #[test]
+    fn music_saves_its_speed_when_the_option_is_off() {
+        let s = settings(|s| s.music_normal_speed = false);
+        assert!(saves_speed(&s, true));
+    }
+
+    #[test]
+    fn other_videos_always_save_their_speed() {
+        assert!(saves_speed(&settings(|_| {}), false));
     }
 }
