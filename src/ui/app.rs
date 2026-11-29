@@ -2511,7 +2511,6 @@ impl AppView {
         if p.read(cx).video.is_none() {
             return;
         }
-        let step = store::settings_snapshot().seek_step;
         let playback_key = match ev.keystroke.key_char.as_deref() {
             Some(key @ ("-" | "+" | "<" | ">")) => key,
             _ => k,
@@ -2548,9 +2547,7 @@ impl AppView {
                     true
                 }
                 ("left" | "right", _) => {
-                    let before = pl.time;
-                    pl.seek_by(if k == "left" { -step } else { step });
-                    pl.show_keyboard_feedback(KeyboardFeedback::Seek(pl.time - before), cx);
+                    pl.seek_keyboard_step(k == "right", cx);
                     true
                 }
                 ("up" | "down", _) => {

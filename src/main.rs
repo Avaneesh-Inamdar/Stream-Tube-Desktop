@@ -4,6 +4,8 @@ mod assets;
 mod display;
 mod downloads;
 mod feed;
+#[cfg(windows)]
+mod hover_seek;
 mod i18n;
 mod idle_inhibit;
 mod import;
@@ -151,7 +153,10 @@ fn main() {
             gpui_kit::open_window(opts, cx, |window, cx| {
                 ui::apply_theme(Some(window), cx);
                 #[cfg(windows)]
-                media_controls::init(window, cx);
+                {
+                    media_controls::init(window, cx);
+                    hover_seek::init(window, cx);
+                }
                 #[cfg(target_os = "linux")]
                 mpris::init(cx);
                 let app = cx.new(|cx| ui::app::AppView::new(window, cx));
