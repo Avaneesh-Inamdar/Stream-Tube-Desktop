@@ -917,5 +917,12 @@
   "Quit": "Шығу",
   "Return to player": "Ойнатқышқа оралу",
   "Subtitles/closed captions unavailable": "Субтитрлер қолжетімсіз",
-  "Video hidden. Manage in Settings → Content filters": "Бейне жасырылды. Баптаулар → Мазмұн сүзгілері бөлімінде басқарыңыз"
+  "Video hidden. Manage in Settings → Content filters": "Бейне жасырылды. Баптаулар → Мазмұн сүзгілері бөлімінде басқарыңыз",
+  "Used when no speed is remembered": "Есте сақталған жылдамдық болмаған кезде қолданылады",
+  "Remember playback speed": "Ойнату жылдамдығын есте сақтау",
+  "Start the next video at the speed you last picked": "Келесі бейнені соңғы таңдалған жылдамдықпен бастау",
+  "A channel's own speed is used first, then the last speed you picked": "Алдымен арнаның өз жылдамдығы, содан кейін соңғы таңдалған жылдамдық қолданылады",
+  "Play music at normal speed": "Музыканы қалыпты жылдамдықпен ойнату",
+  "Music videos and Music mode start at 1x, and speed changes made there aren't remembered": "Музыка бейнелері мен Музыка режимі 1x жылдамдықпен басталады, ал онда жасалған жылдамдық өзгерістері есте сақталмайды",
+  "Music plays at normal speed. Changes apply to this video only.": "Музыка қалыпты жылдамдықпен ойнатылады. Өзгерістер тек осы бейнеге қолданылады."
 }

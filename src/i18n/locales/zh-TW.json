@@ -917,5 +917,12 @@
   "Quit": "結束",
   "Return to player": "返回播放器",
   "Subtitles/closed captions unavailable": "無法使用字幕",
-  "Video hidden. Manage in Settings → Content filters": "影片已隱藏。可在「設定 → 內容篩選」中管理"
+  "Video hidden. Manage in Settings → Content filters": "影片已隱藏。可在「設定 → 內容篩選」中管理",
+  "Used when no speed is remembered": "在沒有記住的速度時使用",
+  "Remember playback speed": "記住播放速度",
+  "Start the next video at the speed you last picked": "下一段影片使用你上次選擇的速度開始播放",
+  "A channel's own speed is used first, then the last speed you picked": "優先使用頻道自己的速度，其次使用你上次選擇的速度",
+  "Play music at normal speed": "以正常速度播放音樂",
+  "Music videos and Music mode start at 1x, and speed changes made there aren't remembered": "音樂影片和音樂模式以 1 倍速開始播放，在其中變更的速度不會被記住",
+  "Music plays at normal speed. Changes apply to this video only.": "音樂以正常速度播放。變更僅對此影片有效。"
 }

@@ -63,6 +63,42 @@ mod playback_error_tests {
     }
 }
 
+#[cfg(test)]
+mod speed_slider_tests {
+    use super::{chip_label, frac_to_speed, speed_to_frac};
+
+    #[::core::prelude::v1::test]
+    fn slider_ends_are_quarter_and_double_speed() {
+        assert_eq!(frac_to_speed(0.0), 0.25);
+        assert_eq!(frac_to_speed(1.0), 2.0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn normal_speed_sits_at_43_percent_like_youtube() {
+        assert!((speed_to_frac(1.0) - 0.4286).abs() < 0.001);
+        assert_eq!(frac_to_speed(speed_to_frac(1.0)), 1.0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn dragging_snaps_to_steps_of_0_05() {
+        assert_eq!(frac_to_speed(0.5), 1.15);
+        assert_eq!(frac_to_speed(0.6), 1.3);
+        assert_eq!(frac_to_speed(speed_to_frac(1.25)), 1.25);
+    }
+
+    #[::core::prelude::v1::test]
+    fn speeds_above_the_slider_pin_the_thumb_to_the_end() {
+        assert_eq!(speed_to_frac(3.0), 1.0);
+        assert_eq!(speed_to_frac(0.1), 0.0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn chips_are_labelled_like_youtube() {
+        let labels: Vec<_> = [1.0, 1.25, 1.5, 1.75, 2.0, 3.0].iter().map(|&s| chip_label(s)).collect();
+        assert_eq!(labels, ["1.0", "1.25", "1.5", "1.75", "2.0", "3.0"]);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
     Main,
@@ -108,11 +144,13 @@ pub struct PlayerView {
     menu_closed_at: std::time::Instant,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     vol_bounds: Rc<Cell<Bounds<Pixels>>>,
+    speed_bounds: Rc<Cell<Bounds<Pixels>>>,
     hover_frac: Option<f32>,
     drag_seek: Option<f32>,
     /// A press near the seek bar started a seek; the click layer ignores it.
     zone_seek: Option<Instant>,
     drag_vol: bool,
+    drag_speed: bool,
     /// pointer on the volume button/slider: in the narrow (Shorts) frame the slider
     /// only slides out then, like YouTube's
     vol_hover: bool,
@@ -149,10 +187,12 @@ impl PlayerView {
             menu_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             seek_bounds: Rc::new(Cell::new(Bounds::default())),
             vol_bounds: Rc::new(Cell::new(Bounds::default())),
+            speed_bounds: Rc::new(Cell::new(Bounds::default())),
             hover_frac: None,
             drag_seek: None,
             zone_seek: None,
             drag_vol: false,
+            drag_speed: false,
             vol_hover: false,
             last_click: None,
             press: None,
@@ -242,6 +282,25 @@ pub fn set_aspect_mode(value: &str, cx: &mut App) {
 
 fn speed_label(s: f64) -> String {
     if (s - 1.0).abs() < 0.001 { translate("Normal").into() } else { format!("{s}") }
+}
+
+/// The slider covers youtube.com's range; faster speeds come from the chips and keys.
+const SLIDER_MIN: f64 = 0.25;
+const SLIDER_MAX: f64 = 2.0;
+const SPEED_CHIPS: [f64; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
+
+fn speed_to_frac(speed: f64) -> f32 {
+    ((speed - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN)).clamp(0.0, 1.0) as f32
+}
+
+/// The speed at a point on the slider, in steps of 0.05.
+fn frac_to_speed(f: f32) -> f64 {
+    let raw = SLIDER_MIN + f as f64 * (SLIDER_MAX - SLIDER_MIN);
+    ((raw * 20.0).round() / 20.0 * 100.0).round() / 100.0
+}
+
+fn chip_label(s: f64) -> String {
+    if s.fract() == 0.0 { format!("{s:.1}") } else { format!("{s}") }
 }
 
 pub(crate) fn mini_player_radius() -> Rems {
@@ -430,7 +489,7 @@ impl Render for PlayerView {
                     this.pip_press = None;
                 }
                 // PiP: dragging the picture moves the window
-                if let Some(origin) = this.pip_press.filter(|_| this.drag_seek.is_none() && !this.drag_vol) {
+                if let Some(origin) = this.pip_press.filter(|_| this.drag_seek.is_none() && !this.drag_vol && !this.drag_speed) {
                     if (ev.position - origin).magnitude() >= 5. {
                         this.pip_press = None;
                         this.pip_moved = true;
@@ -441,7 +500,7 @@ impl Render for PlayerView {
                 }
                 // a seek or volume drag whose release we missed (something under
                 // the pointer kept it) ends here, where the button was last held
-                if (this.drag_seek.is_some() || this.drag_vol) && ev.pressed_button != Some(MouseButton::Left) {
+                if (this.drag_seek.is_some() || this.drag_vol || this.drag_speed) && ev.pressed_button != Some(MouseButton::Left) {
                     this.finish_drag(cx);
                 }
                 if let Some(_) = this.drag_seek {
@@ -451,6 +510,9 @@ impl Render for PlayerView {
                 } else if this.drag_vol {
                     let f = Self::frac_in(this.vol_bounds.get(), ev.position.x);
                     this.player.update(cx, |p, _| p.set_volume_live(f as f64 * 100.0));
+                } else if this.drag_speed {
+                    let f = Self::frac_in(this.speed_bounds.get(), ev.position.x);
+                    this.player.update(cx, |p, cx| { p.set_speed_live(frac_to_speed(f)); cx.notify() });
                 } else {
                     let sb = this.seek_bounds.get();
                     let near = ev.position.y >= sb.origin.y - px(12.) && ev.position.y <= sb.origin.y + sb.size.height + px(8.);
@@ -1756,7 +1818,7 @@ impl PlayerView {
             )
     }
 
-    /// Ends a seek-bar or volume drag: seeks to where the bar was let go.
+    /// Ends a seek-bar, volume or speed drag: seeks to where the bar was let go, or saves the value.
     fn finish_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(f) = self.drag_seek.take() {
             self.player.update(cx, |p, _| {
@@ -1766,6 +1828,9 @@ impl PlayerView {
         }
         if std::mem::take(&mut self.drag_vol) {
             self.player.read(cx).save_volume();
+        }
+        if std::mem::take(&mut self.drag_speed) {
+            self.player.read(cx).save_speed();
         }
         cx.notify();
     }
@@ -1981,27 +2046,99 @@ impl PlayerView {
             }
             Menu::Speed => {
                 let cur = pl.speed;
-                panel = panel.child(header("Playback speed", Menu::Main, cx));
-                for s in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0] {
-                    panel = panel.child(
-                        row(SharedString::from(format!("s-{s}")), None, speed_label(s), None, (cur - s).abs() < 0.001)
-                            .on_click(cx.listener(move |t, _, _, cx| {
-                                t.menu = None;
-                                t.player.update(cx, |p, cx| { p.set_speed(s); cx.notify() });
-                            })),
-                    );
-                }
-                panel = panel.child(
+                let music_note = pl.music && store::settings_snapshot().music_normal_speed;
+                let frac = speed_to_frac(cur);
+                let speed_b = self.speed_bounds.clone();
+                let round_btn = |id: &'static str, glyph: &'static str| {
                     div()
+                        .id(id)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap_3()
-                        .py_2()
-                        .child(div().id("s-dec").px_3().py_1().rounded_md().bg(hsla(0., 0., 1., 0.15)).cursor_pointer().text_color(white()).child("− 0.05").on_click(cx.listener(|t, _, _, cx| t.player.update(cx, |p, cx| { let s = p.speed; p.set_speed(s - 0.05); cx.notify() }))))
-                        .child(div().text_color(white()).text_sm().child(format!("{:.2}x", cur)))
-                        .child(div().id("s-inc").px_3().py_1().rounded_md().bg(hsla(0., 0., 1., 0.15)).cursor_pointer().text_color(white()).child("+ 0.05").on_click(cx.listener(|t, _, _, cx| t.player.update(cx, |p, cx| { let s = p.speed; p.set_speed(s + 0.05); cx.notify() })))),
-                );
+                        .size(px(32.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(hsla(0., 0., 1., 0.15))
+                        .cursor_pointer()
+                        .text_color(white())
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .child(glyph)
+                };
+                let slider = div()
+                    .id("speed-slider")
+                    .relative()
+                    .flex_1()
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .child(canvas(move |b, _, _| speed_b.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(hsla(0., 0., 1., 0.2))
+                            .child(div().h_full().rounded_full().w(relative(frac)).bg(white()))
+                            .child(div().absolute().top(px(-8.)).left(relative(frac)).ml(px(-10.)).size(px(20.)).rounded_full().bg(white())),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.drag_speed = true;
+                            let f = Self::frac_in(this.speed_bounds.get(), ev.position.x);
+                            this.player.update(cx, |p, cx| { p.set_speed_live(frac_to_speed(f)); cx.notify() });
+                            cx.notify();
+                        }),
+                    );
+                let chips = div().flex().gap(px(10.)).px_4().pb_4().children(SPEED_CHIPS.iter().map(|&s| {
+                    let on = (cur - s).abs() < 0.001;
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("s-{s}")))
+                                .w_full()
+                                .h(px(32.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(if on { white() } else { hsla(0., 0., 1., 0.15) })
+                                .text_color(if on { black() } else { white() })
+                                .text_size(px(12.5))
+                                .font_weight(if on { FontWeight::BOLD } else { FontWeight::MEDIUM })
+                                .cursor_pointer()
+                                .child(chip_label(s))
+                                .on_click(cx.listener(move |t, _, _, cx| t.player.update(cx, |p, cx| { p.set_speed(s); cx.notify() }))),
+                        )
+                        .when(s == 1.0, |d| d.child(div().text_size(px(11.)).text_color(hsla(0., 0., 1., 0.8)).child(translate("Normal"))))
+                }));
+                panel = panel
+                    .child(header("Playback speed", Menu::Main, cx))
+                    .child(div().pt_4().text_center().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(white()).child(format!("{cur:.2}x")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .px_4()
+                            .py_4()
+                            .child(round_btn("s-dec", "−").on_click(cx.listener(|t, _, _, cx| t.player.update(cx, |p, cx| { let s = p.speed; p.set_speed((s - 0.05).max(SLIDER_MIN)); cx.notify() }))))
+                            .child(slider)
+                            .child(round_btn("s-inc", "+").on_click(cx.listener(|t, _, _, cx| t.player.update(cx, |p, cx| { let s = p.speed; p.set_speed(s + 0.05); cx.notify() })))),
+                    )
+                    .child(chips)
+                    .when(music_note, |d| {
+                        d.child(div().px_4().pb_3().text_xs().text_center().text_color(hsla(0., 0., 1., 0.75)).child(translate("Music plays at normal speed. Changes apply to this video only.")))
+                    });
             }
             Menu::Captions => {
                 let cur = pl.caption;

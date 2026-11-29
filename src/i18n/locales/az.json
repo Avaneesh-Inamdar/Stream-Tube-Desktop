@@ -917,5 +917,12 @@
   "Quit": "Çıx",
   "Return to player": "Pleyerə qayıt",
   "Subtitles/closed captions unavailable": "Altyazılar mövcud deyil",
-  "Video hidden. Manage in Settings → Content filters": "Video gizlədildi. Ayarlar → Məzmun filtrləri bölməsində idarə edin"
+  "Video hidden. Manage in Settings → Content filters": "Video gizlədildi. Ayarlar → Məzmun filtrləri bölməsində idarə edin",
+  "Used when no speed is remembered": "Yadda saxlanmış sürət olmadıqda istifadə olunur",
+  "Remember playback speed": "Oynatma sürətini yadda saxla",
+  "Start the next video at the speed you last picked": "Növbəti videonu axırıncı seçdiyiniz sürətlə başladın",
+  "A channel's own speed is used first, then the last speed you picked": "Əvvəlcə kanalın öz sürəti, sonra axırıncı seçdiyiniz sürət istifadə olunur",
+  "Play music at normal speed": "Musiqini normal sürətlə oynat",
+  "Music videos and Music mode start at 1x, and speed changes made there aren't remembered": "Musiqi videoları və Musiqi rejimi 1x sürətlə başlayır, orada edilən sürət dəyişiklikləri yadda saxlanmır",
+  "Music plays at normal speed. Changes apply to this video only.": "Musiqi normal sürətlə oynadılır. Dəyişikliklər yalnız bu videoya aiddir."
 }

@@ -917,5 +917,12 @@
   "Quit": "Quitter",
   "Return to player": "Revenir au lecteur",
   "Subtitles/closed captions unavailable": "Sous-titres non disponibles",
-  "Video hidden. Manage in Settings → Content filters": "Vidéo masquée. Gérez-la dans Paramètres → Filtres de contenu"
+  "Video hidden. Manage in Settings → Content filters": "Vidéo masquée. Gérez-la dans Paramètres → Filtres de contenu",
+  "Used when no speed is remembered": "Utilisée quand aucune vitesse n'est mémorisée",
+  "Remember playback speed": "Mémoriser la vitesse de lecture",
+  "Start the next video at the speed you last picked": "Lancer la vidéo suivante à la dernière vitesse choisie",
+  "A channel's own speed is used first, then the last speed you picked": "La vitesse propre à la chaîne est utilisée en premier, puis la dernière vitesse choisie",
+  "Play music at normal speed": "Lire la musique à vitesse normale",
+  "Music videos and Music mode start at 1x, and speed changes made there aren't remembered": "Les clips musicaux et le mode musique démarrent à 1x, et les changements de vitesse qui y sont faits ne sont pas mémorisés",
+  "Music plays at normal speed. Changes apply to this video only.": "La musique est lue à vitesse normale. Les changements ne concernent que cette vidéo."
 }

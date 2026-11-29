@@ -262,6 +262,8 @@ pub struct StreamInfo {
     pub view_count: Option<u64>,
     pub description: String,
     pub is_live: bool,
+    /// YouTube files the video under "Music"; asked for separately, see `streams::resolve`
+    pub is_music: bool,
     pub hls_url: Option<String>,
     pub video: Vec<StreamFormat>,
     pub audio: Vec<StreamFormat>,
