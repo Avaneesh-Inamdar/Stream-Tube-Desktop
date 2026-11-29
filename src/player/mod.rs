@@ -6,3 +6,5 @@ pub mod preview;
 pub mod proxy;
 pub mod shorts_preload;
 mod captions;
+#[cfg(windows)]
+mod hdr;

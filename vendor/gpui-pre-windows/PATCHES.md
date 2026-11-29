@@ -16,5 +16,9 @@ right-to-left text (Arabic, Hebrew, ...) needs visual glyph ordering.
 
 The Windows event handler also translates native touchscreen pans into pixel scroll events. It keeps the pan attached to the control where the gesture started.
 
+The DirectComposition renderer can cut out a viewport below GPUI's overlays for
+an embedded HDR video window. This lets Windows composite the video's native
+surface while GPUI handles the controls, menus and input.
+
 Every change is marked with "Stream Tube patch". Drop this folder and the
 `[patch.crates-io]` entry in `Cargo.toml` once upstream handles bidi text and touchscreen scrolling.

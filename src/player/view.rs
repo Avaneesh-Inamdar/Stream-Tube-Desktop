@@ -97,6 +97,10 @@ pub struct PlayerView {
     player: Entity<Player>,
     /// Repaints "Stats for nerds" every second while it's open (one task, not one per frame)
     stats_tick: Option<Task<()>>,
+    #[cfg(windows)]
+    hdr_placement: Rc<super::hdr::Placement>,
+    #[cfg(windows)]
+    _hdr_tick: Option<Task<()>>,
     pub mini: bool,
     /// shown in the picture-in-picture window
     pub pip: bool,
@@ -137,8 +141,25 @@ pub struct PlayerView {
 impl PlayerView {
     pub fn new(player: Entity<Player>, mini: bool, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&player, |_, _, cx| cx.notify());
+        #[cfg(windows)]
+        let hdr_tick = (!mini).then(|| cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if view.update(cx, |view, cx| {
+                    if !view.pip && view.player.read(cx).wants_hdr_viewport() {
+                        cx.notify();
+                    }
+                }).is_err() {
+                    break;
+                }
+            }
+        }));
         Self {
             stats_tick: None,
+            #[cfg(windows)]
+            hdr_placement: Rc::new(super::hdr::Placement::default()),
+            #[cfg(windows)]
+            _hdr_tick: hdr_tick,
             player,
             mini,
             pip: false,
@@ -290,6 +311,11 @@ impl Render for PlayerView {
             && !mini
             && !self.pip;
         let aspect = if full_height { aspect.without_zoom() } else { aspect };
+        #[cfg(windows)]
+        let hdr_allowed = pl.wants_hdr_viewport() && !mini && !self.pip
+            && matches!(aspect, aspect::Mode::Original | aspect::Mode::Fill | aspect::Mode::Stretch);
+        #[cfg(windows)]
+        let (hdr_placement, hdr_player) = (self.hdr_placement.clone(), self.player.clone());
         let auto_trim = pl.auto_crop.trim;
         let short_cover = video.as_ref().filter(|_| ui.shorts && !mini && !self.pip && !audio_only && (pl.loading || frame.is_none()) && error.is_none());
         let picture = frame.clone().filter(|_| !audio_only && short_cover.is_none());
@@ -316,7 +342,31 @@ impl Render for PlayerView {
             .bg(black())
             .child(
                 canvas(
-                    move |bounds, _, _| {
+                    move |bounds, _window, _cx| {
+                        #[cfg(windows)]
+                        {
+                            let viewport = hdr_allowed.then(|| hdr_placement.update(_window, bounds)).flatten();
+                            let target = viewport.as_ref().map(|viewport| viewport.id());
+                            let player = hdr_player.read(_cx);
+                            let active = target.is_some() && player.active_hdr_viewport_id() == target;
+                            let picture_ready = player.hdr_picture_ready();
+                            if target != player.hdr_viewport_id() {
+                                let player = hdr_player.clone();
+                                _window.defer(_cx, move |_, cx| {
+                                    player.update(cx, |player, cx| player.set_hdr_viewport(viewport, cx));
+                                });
+                            }
+                            if active {
+                                if let Some(mpv) = &mpv {
+                                    if hdr_placement.set_aspect(aspect) {
+                                        mpv.set_flag("keepaspect", aspect != aspect::Mode::Stretch);
+                                        mpv.set("panscan", if aspect == aspect::Mode::Fill { "1" } else { "0" });
+                                    }
+                                }
+                                return picture_ready;
+                            }
+                            hdr_placement.reset_aspect();
+                        }
                         if let Some(m) = &mpv {
                             // Render at the video's own resolution (capped at 1080p), or
                             // smaller when the player shows it smaller: every frame is
@@ -339,8 +389,13 @@ impl Render for PlayerView {
                                 m.set_render_size((aw as u32).min(1280), (ah as u32).min(720));
                             }
                         }
+                        false
                     },
-                    move |bounds, _, window, _| {
+                    move |bounds, _native, window, _| {
+                        #[cfg(windows)]
+                        if _native {
+                            gpui_windows::paint_video_cutout(window, bounds, corners);
+                        }
                         // the frame, cropped / zoomed for the aspect mode; what falls
                         // outside the player is clipped by paint_image
                         if let Some(f) = picture {
@@ -1904,11 +1959,12 @@ impl PlayerView {
                     translate("Audio only").to_string()
                 } else {
                     let h = pl.current_height();
-                    match (pl.quality, h) {
-                        (_, 0) => translate("Auto").into(),
+                    match (pl.native_hdr(), pl.quality, h) {
+                        (true, _, h) if h > 0 => format!("{h}p HDR"),
+                        (_, _, 0) => translate("Auto").into(),
                         // like youtube.com: "Auto (1080p)" while Auto picks
-                        (0, h) => format!("{} ({h}p)", translate("Auto")),
-                        (_, h) => format!("{h}p"),
+                        (_, 0, h) => format!("{} ({h}p)", translate("Auto")),
+                        (_, _, h) => format!("{h}p"),
                     }
                 };
                 let caption = pl
@@ -1919,6 +1975,18 @@ impl PlayerView {
                 let audio_tracks = pl.audio_tracks();
                 let audio_only = pl.audio_only;
                 let speed = pl.speed;
+                #[cfg(windows)]
+                if !self.mini && !self.pip {
+                    let on = store::settings_snapshot().hdr_enabled;
+                    panel = panel.child(
+                        row("m-hdr".into(), Some("sun"), translate("HDR").into(), None, false)
+                            .child(crate::ui::widgets::toggle_indicator(on, pal(cx).accent.into(), hsla(0., 0., 0.35, 1.)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.player.update(cx, |player, cx| player.set_hdr_enabled(!on, cx));
+                                cx.notify();
+                            })),
+                    );
+                }
                 // youtube.com's order, top to bottom: Ambient mode, Annotations, Audio track,
                 // Subtitles/CC, Playback speed, Quality. The app's own audio options go
                 // first, where youtube.com has Stable Volume; Loop, Stats for nerds and the
@@ -1973,8 +2041,9 @@ impl PlayerView {
                     );
                 }
                 // last, like youtube.com: the best the video offers, showing what plays now
-                let auto = if cur == 0 && playing > 0 { format!("{} ({playing}p)", translate("Auto")) } else { translate("Auto").to_string() };
-                panel = panel.child(row("q-auto".into(), None, auto, None, cur == 0).on_click(cx.listener(|t, _, _, cx| {
+                let auto_active = cur == 0;
+                let auto = if auto_active && playing > 0 { format!("{} ({playing}p)", translate("Auto")) } else { translate("Auto").to_string() };
+                panel = panel.child(row("q-auto".into(), None, auto, None, auto_active).on_click(cx.listener(|t, _, _, cx| {
                     t.menu = None;
                     t.player.update(cx, |p, cx| p.set_quality(0, cx));
                 })));
