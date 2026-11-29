@@ -57,6 +57,7 @@ pub fn prefetch_on_hover(video_id: &str) {
 }
 
 fn resolve(video_id: &str) -> Result<StreamInfo> {
+    let music = music_category_in_background(video_id);
     let res = resolve_anonymous(video_id);
     let res = match res {
         // the TV client answers live streams without an HLS manifest, and live
@@ -69,7 +70,39 @@ fn resolve(video_id: &str) -> Result<StreamInfo> {
             .unwrap_or(Ok(info)),
         other => other,
     };
-    with_sign_in_fallback(video_id, res)
+    with_category(with_sign_in_fallback(video_id, res), &music, CATEGORY_WAIT)
+}
+
+/// How long resolved streams may wait for the category. Its request is much
+/// smaller than the stream clients' and starts with them, so it is normally in first.
+const CATEGORY_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Asks for the video's category on its own thread. The stream clients' player
+/// responses carry none; the WEB client's does, even for videos it won't play.
+/// Only while "Play music at normal speed" is on: nothing is sent otherwise.
+fn music_category_in_background(video_id: &str) -> std::sync::mpsc::Receiver<bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    if crate::store::settings_snapshot().music_normal_speed {
+        let id = video_id.to_string();
+        std::thread::spawn(move || {
+            let music = crate::api::innertube::call("player", json!({ "videoId": id })).is_ok_and(|r| music_category(&r));
+            let _ = tx.send(music);
+        });
+    }
+    rx
+}
+
+fn music_category(r: &Value) -> bool {
+    r.pointer("/microformat/playerMicroformatRenderer/category").and_then(Value::as_str) == Some("Music")
+}
+
+/// A category that failed or isn't in after `wait` counts as not music, so it
+/// never holds up the start.
+fn with_category(res: Result<StreamInfo>, music: &std::sync::mpsc::Receiver<bool>, wait: std::time::Duration) -> Result<StreamInfo> {
+    res.map(|mut info| {
+        info.is_music = music.recv_timeout(wait).unwrap_or(false);
+        info
+    })
 }
 
 fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
@@ -1357,7 +1390,7 @@ mod tests {
         }
         let s = get_streams(&id).unwrap();
         println!("heights: {:?}", s.video.iter().map(|v| v.height).collect::<Vec<_>>());
-        println!("{} via {} v={} a={} subs={} sb={:?}", s.title, s.source, s.video.len(), s.audio.len(), s.captions.len(), s.storyboard);
+        println!("{} via {} v={} a={} subs={} sb={:?} is_music={}", s.title, s.source, s.video.len(), s.audio.len(), s.captions.len(), s.storyboard, s.is_music);
         let (v, a) = pick_formats(&s, 1080, "vp9", None);
         println!("{:?} {:?}", v.map(|v| (&v.quality_label, &v.codecs)), a.map(|a| &a.codecs));
         // HLS sources carry their audio in the manifest
@@ -1516,5 +1549,57 @@ mod playability_tests {
     fn ok_playability_has_no_error() {
         let ok = json!({ "playabilityStatus": { "status": "OK" } });
         assert!(playability_error(&ok, Some("visionOS")).is_none());
+    }
+}
+
+#[cfg(test)]
+mod category_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn response(category: Option<&str>) -> Value {
+        let mut r = json!({ "videoDetails": { "videoId": "abc" }, "playabilityStatus": { "status": "UNPLAYABLE" } });
+        if let Some(c) = category {
+            r["microformat"] = json!({ "playerMicroformatRenderer": { "category": c } });
+        }
+        r
+    }
+
+    #[test]
+    fn music_category_is_detected() {
+        assert!(music_category(&response(Some("Music"))));
+    }
+
+    #[test]
+    fn other_categories_and_missing_microformat_are_not_music() {
+        assert!(!music_category(&response(Some("Entertainment"))));
+        assert!(!music_category(&response(None)));
+    }
+
+    #[test]
+    fn a_category_that_is_in_marks_the_streams() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(true).unwrap();
+        assert!(with_category(Ok(StreamInfo::default()), &rx, Duration::from_millis(10)).unwrap().is_music);
+    }
+
+    #[test]
+    fn a_late_or_failed_category_does_not_hold_up_the_start() {
+        let (_tx, rx) = std::sync::mpsc::channel::<bool>();
+        let t = Instant::now();
+        assert!(!with_category(Ok(StreamInfo::default()), &rx, Duration::from_millis(50)).unwrap().is_music);
+        assert!(t.elapsed() < Duration::from_secs(1));
+        // the request thread gave up (or the option is off): no wait at all
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        drop(tx);
+        let t = Instant::now();
+        assert!(!with_category(Ok(StreamInfo::default()), &rx, Duration::from_secs(10)).unwrap().is_music);
+        assert!(t.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn stream_errors_pass_through() {
+        let (_tx, rx) = std::sync::mpsc::channel::<bool>();
+        assert!(with_category(Err(anyhow!("no streams")), &rx, Duration::ZERO).is_err());
     }
 }
