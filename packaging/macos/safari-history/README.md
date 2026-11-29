@@ -241,3 +241,20 @@ during playback. [Cosmos Laundromat – First Cycle](https://www.youtube.com/wat
 
 The preceding periodic report was at `0:45`. The History link requested the
 whole-second position of the final report.
+
+## Verified GitHub-built Safari extension on macOS Tahoe
+
+The Safari test ZIP for commit `e8c51cf` was tested in an Apple Silicon Tart
+guest running macOS Tahoe 26.6.2 and Safari 26.6.2. The downloaded archive had
+SHA-256 `b16ec84c43755390ff98abe1ea12a5bc9da6423cc5795395296a106eb6dda99c`.
+[PR #323 macOS workflow run](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/actions/runs/46209430177)
+
+Safari’s Extensions list was empty after **Allow unsigned extensions** was
+enabled. After [refreshing registration](#if-safari-does-not-list-the-extension)
+with `pluginkit -a` for the installed bundle and reopening Safari Settings,
+Safari listed **Stream Tube Watch History** as enabled.
+
+On the signed-in YouTube tab, **Connect YouTube** reported **Session sent**.
+Stream Tube showed **Connected as** under **YouTube watch history and comment
+reactions**, and the running extension’s executable matched the one in the
+downloaded ZIP.
