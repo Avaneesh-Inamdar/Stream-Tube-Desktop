@@ -26,7 +26,8 @@ xcrun safari-web-extension-converter "$web_dir" --project-location "$scratch/pro
 project="$scratch/project/$name"
 cp "$source_dir/SafariWebExtensionHandler.swift" "$project/$name Extension/"
 xcodebuild -project "$project/$name.xcodeproj" -target "$name Extension" \
-    -configuration Release -arch arm64 CONFIGURATION_BUILD_DIR="$scratch/products" CODE_SIGNING_ALLOWED=NO \
+    -configuration Release -arch arm64 MACOSX_DEPLOYMENT_TARGET=12.0 \
+    CONFIGURATION_BUILD_DIR="$scratch/products" CODE_SIGNING_ALLOWED=NO \
     > "$scratch/build.log" 2>&1 || { cat "$scratch/build.log" >&2; exit 1; }
 
 mkdir -p "$app/Contents/PlugIns"
