@@ -917,5 +917,12 @@
   "Quit": "Выйти",
   "Return to player": "Вернуться к проигрывателю",
   "Subtitles/closed captions unavailable": "Субтитры недоступны",
-  "Video hidden. Manage in Settings → Content filters": "Видео скрыто. Управлять можно в разделе «Настройки → Фильтры контента»"
+  "Video hidden. Manage in Settings → Content filters": "Видео скрыто. Управлять можно в разделе «Настройки → Фильтры контента»",
+  "Used when no speed is remembered": "Используется, когда запомненной скорости нет",
+  "Remember playback speed": "Запоминать скорость воспроизведения",
+  "Start the next video at the speed you last picked": "Запускать следующее видео с последней выбранной скоростью",
+  "A channel's own speed is used first, then the last speed you picked": "Сначала используется скорость самого канала, затем последняя выбранная",
+  "Play music at normal speed": "Воспроизводить музыку с обычной скоростью",
+  "Music videos and Music mode start at 1x, and speed changes made there aren't remembered": "Музыкальные видео и музыкальный режим начинаются на скорости 1x, а изменения скорости там не запоминаются",
+  "Music plays at normal speed. Changes apply to this video only.": "Музыка воспроизводится с обычной скоростью. Изменения действуют только для этого видео."
 }
