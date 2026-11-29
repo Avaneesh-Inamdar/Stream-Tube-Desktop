@@ -1959,12 +1959,20 @@ impl PlayerView {
                     translate("Audio only").to_string()
                 } else {
                     let h = pl.current_height();
-                    match (pl.native_hdr(), pl.quality, h) {
-                        (true, _, h) if h > 0 => format!("{h}p HDR"),
-                        (_, _, 0) => translate("Auto").into(),
-                        // like youtube.com: "Auto (1080p)" while Auto picks
-                        (_, 0, h) => format!("{} ({h}p)", translate("Auto")),
-                        (_, _, h) => format!("{h}p"),
+                    if h == 0 {
+                        translate("Auto").into()
+                    } else {
+                        let resolution = if cfg!(windows) && !self.mini && !self.pip {
+                            let range = if pl.native_hdr() { "HDR" } else { "SDR" };
+                            format!("{h}p {range}")
+                        } else {
+                            format!("{h}p")
+                        };
+                        if pl.quality == 0 {
+                            format!("{} ({resolution})", translate("Auto"))
+                        } else {
+                            resolution
+                        }
                     }
                 };
                 let caption = pl
@@ -1979,7 +1987,7 @@ impl PlayerView {
                 if !self.mini && !self.pip {
                     let on = store::settings_snapshot().hdr_enabled;
                     panel = panel.child(
-                        row("m-hdr".into(), Some("sun"), translate("HDR").into(), None, false)
+                        row("m-hdr".into(), Some("sun"), translate("Use HDR when available").into(), None, false)
                             .child(crate::ui::widgets::toggle_indicator(on, pal(cx).accent.into(), hsla(0., 0., 0.35, 1.)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.player.update(cx, |player, cx| player.set_hdr_enabled(!on, cx));
