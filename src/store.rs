@@ -42,6 +42,11 @@ pub struct Settings {
     pub codec_pref: String,
     pub default_speed: f64,
     pub remember_speed_per_channel: bool,
+    /// start the next video at the speed last picked
+    pub remember_speed: bool,
+    /// music starts at 1x and its speed changes aren't remembered
+    pub music_normal_speed: bool,
+    pub last_speed: Option<f64>,
     pub autoplay_next: bool,
     pub resume_playback: bool,
     pub volume: f64,
@@ -192,6 +197,9 @@ impl Default for Settings {
             codec_pref: "vp9".into(),
             default_speed: 1.0,
             remember_speed_per_channel: true,
+            remember_speed: true,
+            music_normal_speed: true,
+            last_speed: None,
             autoplay_next: true,
             resume_playback: true,
             volume: 80.0,
@@ -1380,6 +1388,20 @@ mod settings_tests {
         let restored = settings_from_value(saved);
         assert!(restored.theater_mode);
         assert!(restored.theater_full_height);
+    }
+
+    #[test]
+    fn speed_settings_default_for_old_files() {
+        let old = settings_from_value(serde_json::json!({ "default_speed": 1.5 }));
+        assert!(old.remember_speed);
+        assert!(old.music_normal_speed);
+        assert_eq!(old.last_speed, None);
+        assert_eq!(old.default_speed, 1.5);
+
+        let saved = serde_json::to_value(Settings { last_speed: Some(1.75), remember_speed: false, ..old }).unwrap();
+        let restored = settings_from_value(saved);
+        assert_eq!(restored.last_speed, Some(1.75));
+        assert!(!restored.remember_speed);
     }
 
     #[test]
