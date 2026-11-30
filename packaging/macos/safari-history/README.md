@@ -98,6 +98,48 @@ different label for each copy you want to keep available side by side. If you
 rebuild with the same label, replace the previous copy with that label so
 Safari has one app bundle for that extension identifier.
 
+## Diagnose a Safari connection
+
+Enable handoff diagnostics in a separate test build.
+
+```bash
+STREAMTUBE_SAFARI_TEST_ID=safari-handoff-check STREAMTUBE_SAFARI_HANDOFF_DIAGNOSTICS=1 \
+  RUSTUP_TOOLCHAIN=1.100.0 bash packaging/macos/build-app.sh
+```
+
+Start **Connect** in the labelled app, then use the extension with the same
+label in your signed-in YouTube tab. The popup adds a row of diagnostic stages.
+After the attempt, read the matching app and extension events from macOS.
+
+```bash
+log show --last 5m --style compact \
+  --predicate 'eventMessage BEGINSWITH "StreamTube Safari handoff:"'
+```
+
+The popup records whether Safari opened the native port, received the challenge
+and acknowledged the native handoff. The macOS log records SafariServices
+dispatch results, whether the native extension reached the local app, and
+whether YouTube verified the session. A successful SafariServices dispatch
+records acceptance by the API. `challenge-received` records receipt in the
+extension, and `app-youtube-connected` records end-to-end success. Diagnostics
+record fixed stage names and, for a rejected SafariServices dispatch, a
+recognised error domain or `other` with its numeric code. They exclude cookies,
+tokens, account and profile details, addresses, URLs and raw error messages.
+Standard builds leave handoff diagnostics off.
+
+### Verified on Safari 27.3
+
+On 29 November 2026, the GitHub-built `1dde18b` prototype failed to connect
+after Safari 27.3 launched its verified extension. Safari logged that the native
+extension connection was invalidated. The cause of that invalidation remains
+unresolved.
+
+On the same Mac, both `safari-273-handoff` and `safari-273-trace` connected
+using their matching extensions alongside the existing prototypes. The second
+test recorded `app-dispatch-accepted`, `extension-handoff-received`,
+`app-loopback-acknowledged` and `app-youtube-connected`, confirming the
+native handoff and YouTube verification.
+
 ## GitHub Actions and release packaging
 
 The [macOS workflow](../../../.github/workflows/macos.yml) builds the standard
