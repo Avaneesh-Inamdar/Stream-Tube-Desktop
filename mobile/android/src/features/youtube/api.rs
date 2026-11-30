@@ -200,6 +200,7 @@ impl Client {
             Language::German => "DE",
             Language::French => "FR",
             Language::Turkish => "TR",
+            Language::Vietnamese => "VN",
             Language::Russian => "RU",
             Language::Ukrainian => "UA",
             Language::Kazakh => "KZ",
