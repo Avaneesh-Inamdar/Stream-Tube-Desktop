@@ -95,6 +95,8 @@ pub struct Settings {
     pub blocked_channels: Vec<(String, String)>,
     /// (video_id, title) hidden via "Not interested"
     pub hidden_videos: Vec<(String, String)>,
+    /// draw a × on video cards that hides the video, like "Not interested"
+    pub hide_button_on_cards: bool,
     // Privacy
     pub history_enabled: bool,
     pub search_history_enabled: bool,
@@ -243,6 +245,7 @@ impl Default for Settings {
             blocked_keywords: Vec::new(),
             blocked_channels: Vec::new(),
             hidden_videos: Vec::new(),
+            hide_button_on_cards: true,
             history_enabled: true,
             search_history_enabled: true,
             check_updates: true,

@@ -1068,6 +1068,12 @@ impl SettingsPage {
                     .child(row("Hidden videos", "", div(), cx))
                     .child(div().py_2().child(if s.hidden_videos.is_empty() { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { hidden.into_any_element() })),
             )
+            .child(card(cx).child(row(
+                "Show hide button on video cards",
+                "A × in the top-right corner hides a video, like \"Not interested\"",
+                switch("hbc", s.hide_button_on_cards, |s, v| s.hide_button_on_cards = v, cx),
+                cx,
+            )))
     }
 
     fn subscriptions(&self, cx: &mut Context<Self>) -> Div {
