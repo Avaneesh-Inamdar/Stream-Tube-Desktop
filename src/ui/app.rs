@@ -2371,6 +2371,18 @@ impl AppView {
         });
     }
 
+    /// Ctrl + + / -: move interface scale one `UI_SCALE_STEP`; stops at the bounds.
+    fn adjust_ui_scale(&mut self, steps: i32, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.ui_scale = store::ui_scale_step(s.ui_scale, steps));
+        cx.refresh_windows();
+    }
+
+    /// Ctrl + 0: reset interface scale to `UI_SCALE_DEFAULT`.
+    fn reset_ui_scale(&mut self, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.ui_scale = store::UI_SCALE_DEFAULT);
+        cx.refresh_windows();
+    }
+
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let search_focused = self.search.read(cx).focus_handle(cx).is_focused(window);
         let dialog_focused = self.dialog_input.read(cx).focus_handle(cx).is_focused(window);
@@ -2382,6 +2394,22 @@ impl AppView {
         }
         // tabs: Ctrl+T new, Ctrl+W close, Ctrl+Tab / Ctrl+Shift+Tab next / previous, Ctrl+1..9 pick
         if m.control && !m.alt {
+            // Ctrl + + / - / 0: interface scale, no Shift needed; works on any layout
+            if !m.platform {
+                let typed = ev.keystroke.key_char.as_deref().unwrap_or("");
+                if k == "+" || k == "=" || typed == "+" || typed == "=" {
+                    self.adjust_ui_scale(1, cx);
+                    return;
+                }
+                if k == "-" || typed == "-" {
+                    self.adjust_ui_scale(-1, cx);
+                    return;
+                }
+                if k == "0" && !m.shift {
+                    self.reset_ui_scale(cx);
+                    return;
+                }
+            }
             match k {
                 "t" if !m.shift => {
                     self.new_tab(Route::Home, true, window, cx);
@@ -3855,7 +3883,7 @@ impl Render for AppView {
             }
         }
         let p = pal(cx);
-        let scale = store::settings_snapshot().ui_scale.clamp(0.75, 1.5);
+        let scale = store::settings_snapshot().ui_scale.clamp(store::UI_SCALE_MIN, store::UI_SCALE_MAX);
         if (f32::from(window.rem_size()) - 16.0 * scale).abs() > 0.01 {
             window.set_rem_size(px(16.0 * scale));
         }

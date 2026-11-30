@@ -247,18 +247,8 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     extras.push(MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
         let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
     }));
-    let hid_id = v.id.clone();
-    let hid_title = v.title.clone();
-    items.push(MenuItem::new("eye-off", t("Not interested"), move |_, cx| {
-        let (id, title) = (hid_id.clone(), hid_title.clone());
-        store::update_settings(|s| {
-            if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
-                s.hidden_videos.push((id, title));
-            }
-        });
-        toast(cx, t("Video hidden. Manage in Settings → Content filters"));
-        cx.refresh_windows();
-    }));
+    let hid = v.clone();
+    items.push(MenuItem::new("eye-off", t("Not interested"), move |_, cx| hide_video(&hid, cx)));
     if let Some(cid) = v.channel_id.clone() {
         let name = v.channel_name.clone();
         items.push(MenuItem::new("ban", t("Don't recommend channel"), move |_, cx| {
@@ -282,6 +272,43 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     }
     items.extend(extras);
     items
+}
+
+/// Hides a video from feeds ("Not interested"): adds it to `hidden_videos`.
+fn hide_video(v: &VideoItem, cx: &mut App) {
+    let (id, title) = (v.id.clone(), v.title.clone());
+    store::update_settings(|s| {
+        if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
+            s.hidden_videos.push((id, title));
+        }
+    });
+    toast(cx, t("Video hidden. Manage in Settings → Content filters"));
+    cx.refresh_windows();
+}
+
+/// Top-right × on a video card; same as "Not interested". Hidden once the video is hidden.
+fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
+    let p = pal(cx);
+    let v = v.clone();
+    div()
+        .id(id)
+        .absolute()
+        .top(px(8.))
+        .right(px(8.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(24.))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(hsla(0., 0., 0., 0.55))
+        .hover(move |s| s.bg(p.hover))
+        .child(icon("x").size_3p5().text_color(white()))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            hide_video(&v, cx);
+        })
 }
 
 fn is_watched_in_history(id: &str) -> bool {
@@ -453,6 +480,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("vh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()
@@ -541,6 +569,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         })
         .child(hover_backdrop(cx))
         .child(thumbnail(v, thumb, width, h, px(12.), cx))
+        .when(store::settings_snapshot().hide_button_on_cards, |d| d.child(hide_button(SharedString::from(format!("sh-{}", v.id)), v, cx)))
         .child(
             div()
                 .flex()

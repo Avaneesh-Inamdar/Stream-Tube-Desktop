@@ -637,6 +637,14 @@ impl SettingsPage {
             pill("acct-in", Some("circle-user"), "Sign in", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx))
         };
         let account_desc = account.map(|a| a.name).unwrap_or_else(|| t("Personal recommendations, subscriptions, likes and history").into());
+        // 50–150% in 5% steps (21 values), shared with Ctrl + + / - / 0
+        let scale_options: Vec<(f32, String)> = (0..=20)
+            .map(|i| {
+                let percent = 50 + i * 5;
+                (percent as f32 / 100.0, format!("{percent}%"))
+            })
+            .collect();
+        let scale_refs: Vec<(f32, &str)> = scale_options.iter().map(|(v, l)| (*v, l.as_str())).collect();
         card(cx)
             .child(row_text(t("YouTube account"), &account_desc, account_ctl, cx))
             .child({
@@ -694,7 +702,7 @@ impl SettingsPage {
                 },
                 cx,
             ))
-            .child(row("Interface size", "", self.choice("scale", &[(0.9f32, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%")], s.ui_scale, |s, v| s.ui_scale = v, cx), cx))
+            .child(row("Interface size", "", self.choice("scale", &scale_refs, s.ui_scale, |s, v| s.ui_scale = v, cx), cx))
             .child(row(
                 "Always show scrollbars",
                 "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll",
@@ -1060,6 +1068,12 @@ impl SettingsPage {
                     .child(row("Hidden videos", "", div(), cx))
                     .child(div().py_2().child(if s.hidden_videos.is_empty() { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { hidden.into_any_element() })),
             )
+            .child(card(cx).child(row(
+                "Show hide button on video cards",
+                "A × in the top-right corner hides a video, like \"Not interested\"",
+                switch("hbc", s.hide_button_on_cards, |s, v| s.hide_button_on_cards = v, cx),
+                cx,
+            )))
     }
 
     fn subscriptions(&self, cx: &mut Context<Self>) -> Div {
