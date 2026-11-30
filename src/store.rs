@@ -10,6 +10,22 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Interface scale (1.0 = 100%): smallest, largest, step and default.
+pub const UI_SCALE_MIN: f32 = 0.5;
+pub const UI_SCALE_MAX: f32 = 1.5;
+pub const UI_SCALE_STEP: f32 = 0.05;
+pub const UI_SCALE_DEFAULT: f32 = 1.0;
+
+/// `cur` snapped to the `UI_SCALE_STEP` grid, moved `steps`, clamped to [UI_SCALE_MIN, UI_SCALE_MAX].
+pub fn ui_scale_step(cur: f32, steps: i32) -> f32 {
+    let step_percent = (UI_SCALE_STEP * 100.0).round() as i32;
+    let percent = (cur * 100.0).round() as i32;
+    let grid = ((percent as f32 / step_percent as f32).round() as i32) * step_percent;
+    let lo = (UI_SCALE_MIN * 100.0).round() as i32;
+    let hi = (UI_SCALE_MAX * 100.0).round() as i32;
+    (grid + steps * step_percent).clamp(lo, hi) as f32 / 100.0
+}
+
 pub const DEFAULT_UP_NEXT_THUMBNAIL_WIDTH: u32 = 168;
 pub const UP_NEXT_THUMBNAIL_SIZES: &[(u32, &str)] = &[(128, "Small"), (DEFAULT_UP_NEXT_THUMBNAIL_WIDTH, "Medium"), (208, "Large")];
 
@@ -244,7 +260,7 @@ impl Default for Settings {
             download_format: "1080".into(),
             download_name: String::new(),
             external_player: String::new(),
-            ui_scale: 1.0,
+            ui_scale: UI_SCALE_DEFAULT,
             density: "default".into(),
             thumb_radius: 12.0,
             caption_size: 40,
@@ -362,10 +378,11 @@ fn normalize_settings(s: &mut Settings) {
             s.default_quality = 1080;
         }
     }
-    s.ui_scale = s.ui_scale.clamp(0.75, 1.5);
+    // a stored 0 means unset; reset to 100% before clamping
     if s.ui_scale == 0.0 {
-        s.ui_scale = 1.0;
+        s.ui_scale = UI_SCALE_DEFAULT;
     }
+    s.ui_scale = s.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
 }
 
 pub fn settings_snapshot() -> Arc<Settings> {
@@ -1368,6 +1385,31 @@ pub fn set_rating(video_id: &str, r: i8) {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    #[test]
+    fn ui_scale_step_snaps_to_grid_and_clamps() {
+        assert_eq!(ui_scale_step(1.0, 1), 1.05);
+        assert_eq!(ui_scale_step(1.0, -1), 0.95);
+        assert_eq!(ui_scale_step(1.0, 0), 1.0);
+        assert_eq!(ui_scale_step(1.02, 1), 1.05);
+        assert_eq!(ui_scale_step(1.02, -1), 0.95);
+        assert_eq!(ui_scale_step(1.5, 1), UI_SCALE_MAX);
+        assert_eq!(ui_scale_step(0.5, -1), UI_SCALE_MIN);
+        assert_eq!(ui_scale_step(1.0, 100), UI_SCALE_MAX);
+        assert_eq!(ui_scale_step(1.0, -100), UI_SCALE_MIN);
+    }
+
+    #[test]
+    fn ui_scale_defaults_to_100_percent_and_clamps_to_50_150() {
+        let s = settings_from_value(serde_json::json!({}));
+        assert_eq!(s.ui_scale, UI_SCALE_DEFAULT);
+        let mut lo = settings_from_value(serde_json::json!({ "ui_scale": 0.1 }));
+        normalize_settings(&mut lo);
+        assert_eq!(lo.ui_scale, UI_SCALE_MIN);
+        let mut hi = settings_from_value(serde_json::json!({ "ui_scale": 9.0 }));
+        normalize_settings(&mut hi);
+        assert_eq!(hi.ui_scale, UI_SCALE_MAX);
+    }
 
     #[test]
     fn theater_settings_round_trip_and_default_to_off() {
