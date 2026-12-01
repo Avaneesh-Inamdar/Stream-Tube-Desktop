@@ -12,10 +12,10 @@ index 6bced18..d393b0f 100644
  [target.'cfg(target_os = "linux")'.dependencies]
  # already in the tree through GPUI (ashpd); MPRIS for the desktop's media widget, see src/mpris.rs
 diff --git a/src/player/controller.rs b/src/player/controller.rs
-index 8accbc1..652e3d2 100644
+index 8accbc1..9e98108 100644
 --- a/src/player/controller.rs
 +++ b/src/player/controller.rs
-@@ -42,6 +42,38 @@ pub enum KeyboardFeedback {
+@@ -42,6 +42,40 @@ pub enum KeyboardFeedback {
  const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
  const BACK_CACHE_SIZE: &str = "12MiB";
  
@@ -31,9 +31,11 @@ index 8accbc1..652e3d2 100644
 +}
 +
 +#[cfg(all(test, windows, feature = "windows-legacy"))]
-+#[test]
-+fn playback_respects_disabled_hardware_decoding() {
-+    assert_eq!(playback_hwdec(false), "no");
++mod legacy_decode_tests {
++    #[test]
++    fn playback_respects_disabled_hardware_decoding() {
++        assert_eq!(super::playback_hwdec(false), "no");
++    }
 +}
 +
 +#[cfg(all(windows, feature = "windows-legacy"))]
@@ -54,7 +56,7 @@ index 8accbc1..652e3d2 100644
  /// The caption margin (mpv's 720-line scale) while the controls are hidden.
  pub const CAPTION_MARGIN: u32 = 40;
  
-@@ -342,7 +374,7 @@ impl Player {
+@@ -342,7 +376,7 @@ impl Player {
          let (tx, rx) = futures::channel::mpsc::unbounded::<MpvEvent>();
          let vol = format!("{}", s.volume.round());
          let ua = crate::api::http::BROWSER_UA;
@@ -63,7 +65,7 @@ index 8accbc1..652e3d2 100644
          let opts: Vec<(&str, &str)> = vec![
              ("vo", "libmpv"),
              // The pinned legacy mpv can stall in WASAPI initialization on Windows 8.1.
-@@ -1380,7 +1412,7 @@ impl Player {
+@@ -1380,7 +1414,7 @@ impl Player {
          let s = store::settings_snapshot();
          self.loop_video = s.loop_video;
          if let Some(m) = &self.mpv {

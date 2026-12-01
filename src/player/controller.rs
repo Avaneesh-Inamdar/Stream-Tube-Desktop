@@ -54,9 +54,11 @@ fn playback_hwdec(enabled: bool) -> &'static str {
 }
 
 #[cfg(all(test, windows, feature = "windows-legacy"))]
-#[test]
-fn playback_respects_disabled_hardware_decoding() {
-    assert_eq!(playback_hwdec(false), "no");
+mod legacy_decode_tests {
+    #[test]
+    fn playback_respects_disabled_hardware_decoding() {
+        assert_eq!(super::playback_hwdec(false), "no");
+    }
 }
 
 #[cfg(all(windows, feature = "windows-legacy"))]
