@@ -42,6 +42,38 @@ pub enum KeyboardFeedback {
 const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 const BACK_CACHE_SIZE: &str = "12MiB";
 
+fn playback_hwdec(enabled: bool) -> &'static str {
+    if !enabled {
+        return "no";
+    }
+    #[cfg(all(windows, feature = "windows-legacy"))]
+    if legacy_decode_is_slow() {
+        return "no";
+    }
+    "auto-copy"
+}
+
+#[cfg(all(test, windows, feature = "windows-legacy"))]
+#[test]
+fn playback_respects_disabled_hardware_decoding() {
+    assert_eq!(playback_hwdec(false), "no");
+}
+
+#[cfg(all(windows, feature = "windows-legacy"))]
+fn legacy_decode_is_slow() -> bool {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SLOW.get_or_init(|| {
+        // On the NVS 150M, both hardware copy-back paths drop far more 1080p60 frames than software decoding.
+        let desc = unsafe {
+            CreateDXGIFactory1::<IDXGIFactory1>()
+                .and_then(|factory| factory.EnumAdapters1(0))
+                .and_then(|adapter| adapter.GetDesc1())
+        };
+        desc.is_ok_and(|desc| (desc.VendorId, desc.DeviceId) == (0x10de, 0x06ea))
+    })
+}
+
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
 pub const CAPTION_MARGIN: u32 = 40;
 
@@ -342,7 +374,7 @@ impl Player {
         let (tx, rx) = futures::channel::mpsc::unbounded::<MpvEvent>();
         let vol = format!("{}", s.volume.round());
         let ua = crate::api::http::BROWSER_UA;
-        let hw = if s.hwdec { "auto-copy" } else { "no" };
+        let hw = playback_hwdec(s.hwdec);
         let opts: Vec<(&str, &str)> = vec![
             ("vo", "libmpv"),
             // The pinned legacy mpv can stall in WASAPI initialization on Windows 8.1.
@@ -1380,7 +1412,7 @@ impl Player {
         let s = store::settings_snapshot();
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
-            m.set("hwdec", if s.hwdec { "auto-copy" } else { "no" });
+            m.set("hwdec", playback_hwdec(s.hwdec));
         }
         self.apply_caption_style();
         if self.video.is_some() {

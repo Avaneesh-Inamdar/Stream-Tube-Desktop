@@ -91,3 +91,12 @@ using SDL. This does not change system audio settings or the standard build.
 For diagnostics, set `STREAMTUBE_MPV_LOG` to a writable file path before launch
 and look for `AO: [sdl]` or `AO: [wasapi]`. Redact stream URLs before sharing
 the log.
+
+The legacy player uses software video decoding when the primary DXGI adapter
+is an NVIDIA Quadro NVS 150M (`10de:06ea`). On the Windows Embedded 8.1 test
+PC, the same local H.264 1080p60 sample produced about 12 rendered fps with
+D3D11 copy-back, 22 fps with DXVA2 copy-back, and 57 fps with software decoding.
+This does not cap stream quality, change GPU drawing, or change the hardware
+decoding preference for other adapters or standard builds. To check the actual
+decoder, look for `Using hardware decoding` or `Using software decoding` in
+the mpv log while the video is running.
