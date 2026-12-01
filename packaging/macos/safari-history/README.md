@@ -17,6 +17,9 @@ for both bundles. With the default local ad hoc signing, Safari requires its
 documented developer approval before it will load the extension.
 [Running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
 
+For the signed 1.0.2 download, see [the notarised installation and test
+results](#verified-notarised-102-build-on-safari-273).
+
 1. Open the prototype, then enable **Stream Tube Watch History** in Safari.
 2. In Stream Tube, select **Connect** next to **YouTube watch history and
    comment reactions** under **Settings → General**.
@@ -300,3 +303,75 @@ On the signed-in YouTube tab, **Connect YouTube** reported **Session sent**.
 Stream Tube showed **Connected as** under **YouTube watch history and comment
 reactions**, and the running extension’s executable matched the one in the
 downloaded ZIP.
+
+## Verified notarised 1.0.2 build on Safari 27.3
+
+The fork’s Apple Silicon release includes a **Developer ID Application**-signed
+app and Safari extension. The app has a stapled Apple notarisation ticket, and
+the ZIP includes the MIT licence. The ZIP is the build used for the tests below.
+[Download and installation instructions](https://github.com/wwessex/Stream-Tube-Desktop/releases/tag/macos-safari-1.0.2)
+
+On 1 December 2026, the notarised `StreamTube-1.0.2-macos-arm64-Safari-Notarised.zip`
+was tested in an isolated Apple Silicon guest running macOS 27.3 (`26C5047e`)
+and Safari 27.3. The same extracted **Stream Tube Safari Test (macos-102)**
+bundle was moved to `/Applications` using Finder and reopened there. Gatekeeper
+accepted it with `source=Notarized Developer ID`, both signatures verified, and
+both signing hashes matched the originals from the ZIP. Playback used Homebrew
+`mpv` 0.42.0. The extension’s macOS 12.0 deployment target describes its binary
+metadata. The notarised app’s playback and Safari connection were verified on
+the guest configuration above.
+
+The app and the extension Safari launched during the retry ran from these
+paths in the installed bundle.
+
+```text
+/Applications/Stream Tube Safari Test (macos-102).app/Contents/MacOS/streamtube
+/Applications/Stream Tube Safari Test (macos-102).app/Contents/PlugIns/Stream Tube Safari History Extension.appex/Contents/MacOS/Stream Tube Safari History Extension
+```
+
+With **Allow unsigned extensions** off, **Connect YouTube** in **Stream Tube
+Watch History (macos-102)** completed the handoff from the signed-in YouTube
+tab. Stream Tube showed **Connected as** under **YouTube watch history and
+comment reactions**.
+
+### Verified Safari restart and reconnection
+
+In the same guest, **Stream Tube Watch History (macos-102)** stayed enabled
+after a full Safari quit and relaunch. **Allow unsigned extensions** was off
+before and after the restart. The process log confirmed that the relaunched
+Safari started a new extension process from the same notarised bundle in
+`/Applications`.
+
+The test disconnected the previous browser session in Stream Tube, started a
+fresh **Connect**, and selected **Connect YouTube** in the relaunched Safari.
+Stream Tube showed **Connected as** again under **YouTube watch history and
+comment reactions**.
+
+### Verified last-window close and resume
+
+With the Safari connection active and **Allow unsigned extensions** off, the
+notarised build played Blender Studio’s *Agent 327: Operation Barbershop* in the
+same guest. Closing the last Stream Tube window during playback saved the
+position and exited the app.
+
+| Check | Observed result |
+| --- | --- |
+| Position saved on close | 73.000 seconds (`1:13`) in Stream Tube’s local history after the app exited. |
+| First open from YouTube Watch History | The link specified [`t=72s`](https://www.youtube.com/watch?v=mN0zPOpADL4&t=72s), one second before the locally saved position. |
+| Player reading after reloading that link | Playback had advanced to `1:16` when paused. |
+
+An accidental seek while revealing the controls on the first open prompted the
+reload.
+
+### Verified final report with watch-history diagnostics
+
+In the same macOS 27.3 guest, the notarised build was launched with
+`STREAMTUBE_WATCH_HISTORY_DIAGNOSTICS=1` and played Blender Studio’s *WING IT!*
+with no prior local history entry for that video. Closing the last Stream Tube
+window during playback saved the position at **50.167 seconds**. The final
+watch-time report (`final=1`) carried the same position, and YouTube returned
+**HTTP 204**.
+
+Opening the video directly from YouTube Watch History in Safari used
+[`t=50s`](https://www.youtube.com/watch?v=u9lj-c29dxI&t=50s). The player resumed
+at **0:50**, within 0.167 seconds of the saved position.
