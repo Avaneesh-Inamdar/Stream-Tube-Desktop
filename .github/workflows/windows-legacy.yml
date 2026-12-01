@@ -1,0 +1,29 @@
+name: Windows Legacy x64
+
+on:
+  push:
+    branches: [windows-legacy]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      TARGET: x86_64-win7-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust nightly with standard library sources
+        run: rustup toolchain install nightly-2026-12-01 --profile minimal --component rust-src
+      - name: Build and test
+        run: |
+          cargo +nightly-2026-12-01 build --release --locked --target $env:TARGET -Zbuild-std=std,panic_abort --features windows-legacy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +nightly-2026-12-01 test --release --locked --target $env:TARGET -Zbuild-std=std,panic_abort,test --features windows-legacy
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streamtube-windows-legacy-x64
+          path: target/x86_64-win7-windows-msvc/release/streamtube.exe
+          if-no-files-found: error

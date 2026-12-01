@@ -57,10 +57,13 @@ pub(crate) struct DirectXRenderer {
 }
 
 /// Direct3D objects
+#[path = "directx_renderer/compat.rs"]
+mod graphics_compat;
+
 #[derive(Clone)]
 pub(crate) struct DirectXRendererDevices {
     pub(crate) adapter: IDXGIAdapter1,
-    pub(crate) dxgi_factory: IDXGIFactory6,
+    pub(crate) dxgi_factory: IDXGIFactory1,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
     dxgi_device: Option<IDXGIDevice>,
@@ -69,7 +72,11 @@ pub(crate) struct DirectXRendererDevices {
 
 struct DirectXResources {
     // Direct3D rendering objects
-    swap_chain: IDXGISwapChain1,
+    // WIN7: `IDXGISwapChain` (DXGI 1.0) so the Windows 7 blt-model swap chain
+    // shares code with the flip-model chain used on Windows 8+.
+    swap_chain: IDXGISwapChain,
+    /// Buffers the swap chain was created with (1 for blt model on Windows 7).
+    buffer_count: u32,
     render_target: Option<ID3D11Texture2D>,
     render_target_view: Option<ID3D11RenderTargetView>,
 
@@ -506,7 +513,7 @@ impl DirectXRenderer {
             resources
                 .swap_chain
                 .ResizeBuffers(
-                    BUFFER_COUNT as u32,
+                    resources.buffer_count,
                     width,
                     height,
                     RENDER_TARGET_FORMAT,
@@ -852,17 +859,9 @@ impl DirectXRenderer {
 
     pub(crate) fn get_font_info() -> &'static FontInfo {
         static CACHED_FONT_INFO: OnceLock<FontInfo> = OnceLock::new();
-        CACHED_FONT_INFO.get_or_init(|| unsafe {
-            let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
-            let render_params: IDWriteRenderingParams1 =
-                factory.CreateRenderingParams().unwrap().cast().unwrap();
-            FontInfo {
-                gamma_ratios: gpui::get_gamma_correction_ratios(render_params.GetGamma()),
-                grayscale_enhanced_contrast: render_params.GetGrayscaleEnhancedContrast(),
-                subpixel_enhanced_contrast: render_params.GetEnhancedContrast(),
-                is_bgr: render_params.GetPixelGeometry() == DWRITE_PIXEL_GEOMETRY_BGR,
-            }
-        })
+        // WIN7: `IDWriteFactory5` is Windows 10 1703+; `graphics_compat::font_info`
+        // only needs the DirectWrite 1.0 factory and rendering params.
+        CACHED_FONT_INFO.get_or_init(graphics_compat::font_info)
     }
 
     pub(crate) fn mark_drawable(&mut self) {
@@ -878,15 +877,18 @@ impl DirectXResources {
         hwnd: HWND,
         disable_direct_composition: bool,
     ) -> Result<Self> {
-        let swap_chain = if disable_direct_composition {
+        let (swap_chain, buffer_count) = if disable_direct_composition {
             create_swap_chain(&devices.dxgi_factory, &devices.device, hwnd, width, height)?
         } else {
-            create_swap_chain_for_composition(
-                &devices.dxgi_factory,
-                &devices.device,
-                width,
-                height,
-            )?
+            (
+                create_swap_chain_for_composition(
+                    &devices.dxgi_factory,
+                    &devices.device,
+                    width,
+                    height,
+                )?,
+                BUFFER_COUNT as u32,
+            )
         };
 
         let (
@@ -902,6 +904,7 @@ impl DirectXResources {
 
         Ok(Self {
             swap_chain,
+            buffer_count,
             render_target: Some(render_target),
             render_target_view,
             path_intermediate_texture,
@@ -1024,7 +1027,7 @@ impl DirectComposition {
         })
     }
 
-    pub fn set_swap_chain(&self, swap_chain: &IDXGISwapChain1) -> Result<()> {
+    pub fn set_swap_chain(&self, swap_chain: &IDXGISwapChain) -> Result<()> {
         unsafe {
             self.comp_visual.SetContent(swap_chain)?;
             self.comp_target.SetRoot(&self.comp_visual)?;
@@ -1085,15 +1088,89 @@ struct BatchParams {
 
 const _: () = assert!(std::mem::size_of::<BatchParams>() == 16);
 
-struct PipelineState<T> {
+/// A plain, dynamically-updated R32_UINT typed buffer used for instance data.
+///
+/// WIN7/WARP: `StructuredBuffer<T>` needs feature level 11_0
+/// (`D3D11_RESOURCE_MISC_BUFFER_STRUCTURED`). The Windows 7 WARP device is
+/// feature level 10_1, so instance data is uploaded as raw `T` bytes and bound
+/// as an `R32_UINT` typed buffer (`D3D11_SRV_DIMENSION_BUFFER`), which is a
+/// feature level 10_0 capability. `legacy_buffers.hlsl` reinterprets the words.
+/// This is also valid on feature level 11+ hardware, so there is a single path.
+struct TypedBuffer<T> {
     label: &'static str,
+    buffer: ID3D11Buffer,
+    capacity: usize,
+    view: Option<ID3D11ShaderResourceView>,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<T> TypedBuffer<T> {
+    fn new(device: &ID3D11Device, label: &'static str, capacity: usize) -> Result<Self> {
+        let buffer = create_buffer(device, std::mem::size_of::<T>(), capacity)?;
+        let view = create_buffer_view(device, &buffer)?;
+        Ok(TypedBuffer {
+            label,
+            buffer,
+            capacity,
+            view,
+            _marker: std::marker::PhantomData,
+        })
+    }
+
+    fn write(
+        &mut self,
+        device: &ID3D11Device,
+        device_context: &ID3D11DeviceContext,
+        data: &[T],
+    ) -> Result<()> {
+        self.ensure_capacity(device, data.len())?;
+        update_buffer(device_context, &self.buffer, data)
+    }
+
+    fn ensure_capacity(&mut self, device: &ID3D11Device, len: usize) -> Result<()> {
+        if self.capacity < len {
+            let element_size = std::mem::size_of::<T>().max(1);
+            let required_size = len
+                .checked_mul(element_size)
+                .context("instance buffer size overflow")?;
+            anyhow::ensure!(
+                required_size <= MAX_INSTANCE_BUFFER_SIZE,
+                "{} buffer needs {required_size} bytes, above the maximum of {MAX_INSTANCE_BUFFER_SIZE}",
+                self.label
+            );
+            let new_capacity = len
+                .next_power_of_two()
+                .min(MAX_INSTANCE_BUFFER_SIZE / element_size);
+            log::debug!(
+                "Updating {} buffer size from {} to {}",
+                self.label,
+                self.capacity,
+                new_capacity
+            );
+            let buffer = create_buffer(device, std::mem::size_of::<T>(), new_capacity)?;
+            let view = create_buffer_view(device, &buffer)?;
+            self.buffer = buffer;
+            self.view = view;
+            self.capacity = new_capacity;
+        }
+        Ok(())
+    }
+
+    fn ensure_range(&self, first_instance: u32, instance_count: u32) -> Result<()> {
+        anyhow::ensure!(
+            first_instance as usize + instance_count as usize <= self.capacity,
+            "DirectX instance range exceeds the {} buffer",
+            self.label
+        );
+        Ok(())
+    }
+}
+
+struct PipelineState<T> {
     vertex: ID3D11VertexShader,
     fragment: ID3D11PixelShader,
-    buffer: ID3D11Buffer,
-    buffer_size: usize,
-    view: Option<ID3D11ShaderResourceView>,
+    instances: TypedBuffer<T>,
     blend_state: ID3D11BlendState,
-    _marker: std::marker::PhantomData<T>,
 }
 
 impl<T> PipelineState<T> {
@@ -1112,18 +1189,12 @@ impl<T> PipelineState<T> {
             let raw_shader = RawShaderBytes::new(shader_module, ShaderTarget::Fragment)?;
             create_fragment_shader(device, raw_shader.as_bytes())?
         };
-        let buffer = create_buffer(device, std::mem::size_of::<T>(), buffer_size)?;
-        let view = create_buffer_view(device, &buffer)?;
 
         Ok(PipelineState {
-            label,
             vertex,
             fragment,
-            buffer,
-            buffer_size,
-            view,
+            instances: TypedBuffer::new(device, label, buffer_size)?,
             blend_state,
-            _marker: std::marker::PhantomData,
         })
     }
 
@@ -1133,31 +1204,7 @@ impl<T> PipelineState<T> {
         device_context: &ID3D11DeviceContext,
         data: &[T],
     ) -> Result<()> {
-        if self.buffer_size < data.len() {
-            let element_size = std::mem::size_of::<T>();
-            let required_size = std::mem::size_of_val(data);
-            anyhow::ensure!(
-                required_size <= MAX_INSTANCE_BUFFER_SIZE,
-                "{} buffer needs {required_size} bytes, above the maximum of {MAX_INSTANCE_BUFFER_SIZE}",
-                self.label
-            );
-            let new_buffer_size = data
-                .len()
-                .next_power_of_two()
-                .min(MAX_INSTANCE_BUFFER_SIZE / element_size);
-            log::debug!(
-                "Updating {} buffer size from {} to {}",
-                self.label,
-                self.buffer_size,
-                new_buffer_size
-            );
-            let buffer = create_buffer(device, std::mem::size_of::<T>(), new_buffer_size)?;
-            let view = create_buffer_view(device, &buffer)?;
-            self.buffer = buffer;
-            self.view = view;
-            self.buffer_size = new_buffer_size;
-        }
-        update_buffer(device_context, &self.buffer, data)
+        self.instances.write(device, device_context, data)
     }
 
     fn draw(
@@ -1169,7 +1216,7 @@ impl<T> PipelineState<T> {
     ) -> Result<()> {
         set_pipeline_state(
             device_context,
-            slice::from_ref(&self.view),
+            slice::from_ref(&self.instances.view),
             topology,
             &self.vertex,
             &self.fragment,
@@ -1190,7 +1237,7 @@ impl<T> PipelineState<T> {
     ) -> Result<()> {
         set_pipeline_state(
             device_context,
-            slice::from_ref(&self.view),
+            slice::from_ref(&self.instances.view),
             D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
             &self.vertex,
             &self.fragment,
@@ -1213,15 +1260,11 @@ impl<T> PipelineState<T> {
         first_instance: u32,
         instance_count: u32,
     ) -> Result<()> {
-        anyhow::ensure!(
-            first_instance as usize + instance_count as usize <= self.buffer_size,
-            "DirectX instance range exceeds the {} buffer",
-            self.label
-        );
+        self.instances.ensure_range(first_instance, instance_count)?;
         update_batch_start(device_context, batch_params_buffer, first_instance)?;
         set_pipeline_state(
             device_context,
-            slice::from_ref(&self.view),
+            slice::from_ref(&self.instances.view),
             D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
             &self.vertex,
             &self.fragment,
@@ -1242,15 +1285,11 @@ impl<T> PipelineState<T> {
         first_instance: u32,
         instance_count: u32,
     ) -> Result<()> {
-        anyhow::ensure!(
-            first_instance as usize + instance_count as usize <= self.buffer_size,
-            "DirectX instance range exceeds the {} buffer",
-            self.label
-        );
+        self.instances.ensure_range(first_instance, instance_count)?;
         update_batch_start(device_context, batch_params_buffer, first_instance)?;
         set_pipeline_state(
             device_context,
-            slice::from_ref(&self.view),
+            slice::from_ref(&self.instances.view),
             D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
             &self.vertex,
             &self.fragment,
@@ -1281,6 +1320,98 @@ struct PathSprite {
     bounds: Bounds<ScaledPixels>,
 }
 
+// WIN7/WARP: compile-time validation of the `#[repr(C)]` instance layouts that
+// `legacy_buffers.hlsl` decodes word by word. Each `load_*`/`read_*` helper in
+// that file documents the same word offsets. If a Rust struct changes, the
+// build fails here instead of silently rendering garbage on WARP.
+const _: () = {
+    use std::mem::{offset_of, size_of};
+
+    // Nested value types (all 4-byte aligned, no padding beyond `Background.pad`).
+    assert!(size_of::<Bounds<ScaledPixels>>() == 16);
+    assert!(size_of::<Corners<ScaledPixels>>() == 16);
+    assert!(size_of::<Edges<ScaledPixels>>() == 16);
+    assert!(size_of::<Hsla>() == 16);
+    assert!(size_of::<LinearColorStop>() == 20);
+    assert!(size_of::<Background>() == 72);
+    assert!(size_of::<AtlasTextureId>() == 8);
+    assert!(size_of::<AtlasTile>() == 32);
+    assert!(offset_of!(AtlasTile, bounds) == 16);
+    assert!(size_of::<TransformationMatrix>() == 24);
+    assert!(offset_of!(TransformationMatrix, translation) == 16);
+
+    // gpui::Quad - 160 bytes / 40 words.
+    assert!(size_of::<Quad>() == 160);
+    assert!(offset_of!(Quad, order) == 0);
+    assert!(offset_of!(Quad, border_style) == 4);
+    assert!(offset_of!(Quad, bounds) == 8);
+    assert!(offset_of!(Quad, content_mask) == 24);
+    assert!(offset_of!(Quad, background) == 40);
+    assert!(offset_of!(Quad, border_color) == 112);
+    assert!(offset_of!(Quad, corner_radii) == 128);
+    assert!(offset_of!(Quad, border_widths) == 144);
+
+    // gpui::Shadow - 112 bytes / 28 words.
+    assert!(size_of::<Shadow>() == 112);
+    assert!(offset_of!(Shadow, order) == 0);
+    assert!(offset_of!(Shadow, blur_radius) == 4);
+    assert!(offset_of!(Shadow, bounds) == 8);
+    assert!(offset_of!(Shadow, corner_radii) == 24);
+    assert!(offset_of!(Shadow, content_mask) == 40);
+    assert!(offset_of!(Shadow, color) == 56);
+    assert!(offset_of!(Shadow, element_bounds) == 72);
+    assert!(offset_of!(Shadow, element_corner_radii) == 88);
+    assert!(offset_of!(Shadow, inset) == 104);
+    assert!(offset_of!(Shadow, pad) == 108);
+
+    // gpui::Underline - 64 bytes / 16 words.
+    assert!(size_of::<Underline>() == 64);
+    assert!(offset_of!(Underline, order) == 0);
+    assert!(offset_of!(Underline, pad) == 4);
+    assert!(offset_of!(Underline, bounds) == 8);
+    assert!(offset_of!(Underline, content_mask) == 24);
+    assert!(offset_of!(Underline, color) == 40);
+    assert!(offset_of!(Underline, thickness) == 56);
+    assert!(offset_of!(Underline, wavy) == 60);
+
+    // gpui::MonochromeSprite / gpui::SubpixelSprite - 112 bytes / 28 words.
+    assert!(size_of::<MonochromeSprite>() == 112);
+    assert!(offset_of!(MonochromeSprite, order) == 0);
+    assert!(offset_of!(MonochromeSprite, pad) == 4);
+    assert!(offset_of!(MonochromeSprite, tile) == 8);
+    assert!(offset_of!(MonochromeSprite, bounds) == 40);
+    assert!(offset_of!(MonochromeSprite, content_mask) == 56);
+    assert!(offset_of!(MonochromeSprite, color) == 72);
+    assert!(offset_of!(MonochromeSprite, transformation) == 88);
+    assert!(size_of::<SubpixelSprite>() == 112);
+    assert!(offset_of!(SubpixelSprite, tile) == 8);
+    assert!(offset_of!(SubpixelSprite, bounds) == 40);
+    assert!(offset_of!(SubpixelSprite, color) == 72);
+    assert!(offset_of!(SubpixelSprite, transformation) == 88);
+
+    // gpui::PolychromeSprite - 96 bytes / 24 words.
+    assert!(size_of::<PolychromeSprite>() == 96);
+    assert!(offset_of!(PolychromeSprite, order) == 0);
+    assert!(offset_of!(PolychromeSprite, pad) == 4);
+    assert!(offset_of!(PolychromeSprite, tile) == 8);
+    assert!(offset_of!(PolychromeSprite, grayscale) == 40);
+    assert!(offset_of!(PolychromeSprite, opacity) == 44);
+    assert!(offset_of!(PolychromeSprite, bounds) == 48);
+    assert!(offset_of!(PolychromeSprite, content_mask) == 64);
+    assert!(offset_of!(PolychromeSprite, corner_radii) == 80);
+
+    // directx_renderer::PathRasterizationSprite - 104 bytes / 26 words.
+    assert!(size_of::<PathRasterizationSprite>() == 104);
+    assert!(offset_of!(PathRasterizationSprite, xy_position) == 0);
+    assert!(offset_of!(PathRasterizationSprite, st_position) == 8);
+    assert!(offset_of!(PathRasterizationSprite, color) == 16);
+    assert!(offset_of!(PathRasterizationSprite, bounds) == 88);
+
+    // directx_renderer::PathSprite - 16 bytes / 4 words.
+    assert!(size_of::<PathSprite>() == 16);
+    assert!(offset_of!(PathSprite, bounds) == 0);
+};
+
 impl Drop for DirectXRenderer {
     fn drop(&mut self) {
         #[cfg(debug_assertions)]
@@ -1292,15 +1423,16 @@ impl Drop for DirectXRenderer {
 
 #[inline]
 fn get_comp_device(dxgi_device: &IDXGIDevice) -> Result<IDCompositionDevice> {
-    Ok(unsafe { DCompositionCreateDevice(dxgi_device)? })
+    // WIN7: dcomp.dll does not exist; resolve `DCompositionCreateDevice` at runtime.
+    crate::compat::composition_device(dxgi_device).map_err(anyhow::Error::from)
 }
 
 fn create_swap_chain_for_composition(
-    dxgi_factory: &IDXGIFactory6,
+    dxgi_factory: &IDXGIFactory1,
     device: &ID3D11Device,
     width: u32,
     height: u32,
-) -> Result<IDXGISwapChain1> {
+) -> Result<IDXGISwapChain> {
     let desc = DXGI_SWAP_CHAIN_DESC1 {
         Width: width,
         Height: height,
@@ -1318,16 +1450,19 @@ fn create_swap_chain_for_composition(
         AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
         Flags: 0,
     };
-    Ok(unsafe { dxgi_factory.CreateSwapChainForComposition(device, &desc, None)? })
+    // WIN7: this path requires DirectComposition, which only exists on Windows 8+,
+    // so `IDXGIFactory2` is guaranteed to be available here.
+    let factory: IDXGIFactory2 = dxgi_factory.cast()?;
+    Ok(unsafe { factory.CreateSwapChainForComposition(device, &desc, None)? }.cast()?)
 }
 
 fn create_swap_chain(
-    dxgi_factory: &IDXGIFactory6,
+    dxgi_factory: &IDXGIFactory1,
     device: &ID3D11Device,
     hwnd: HWND,
     width: u32,
     height: u32,
-) -> Result<IDXGISwapChain1> {
+) -> Result<(IDXGISwapChain, u32)> {
     use windows::Win32::Graphics::Dxgi::DXGI_MWA_NO_ALT_ENTER;
 
     let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -1346,16 +1481,28 @@ fn create_swap_chain(
         AlphaMode: DXGI_ALPHA_MODE_IGNORE,
         Flags: 0,
     };
-    let swap_chain =
-        unsafe { dxgi_factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None) }?;
+    // WIN7: flip-model swap chains (`CreateSwapChainForHwnd`, `DXGI_SCALING_NONE`,
+    // `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL`) are Windows 8+. Windows 7 uses the
+    // bitblt presentation model with a single DISCARD buffer instead.
+    let (swap_chain, buffer_count) = if crate::compat::legacy_mode() {
+        (
+            graphics_compat::create_legacy_swap_chain(dxgi_factory, device, hwnd, width, height)?,
+            1,
+        )
+    } else {
+        let factory: IDXGIFactory2 = dxgi_factory.cast()?;
+        let swap_chain: IDXGISwapChain =
+            unsafe { factory.CreateSwapChainForHwnd(device, hwnd, &desc, None, None)? }.cast()?;
+        (swap_chain, BUFFER_COUNT as u32)
+    };
     unsafe { dxgi_factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER) }?;
-    Ok(swap_chain)
+    Ok((swap_chain, buffer_count))
 }
 
 #[inline]
 fn create_resources(
     devices: &DirectXRendererDevices,
-    swap_chain: &IDXGISwapChain1,
+    swap_chain: &IDXGISwapChain,
     width: u32,
     height: u32,
 ) -> Result<(
@@ -1394,7 +1541,7 @@ fn create_resources(
 
 #[inline]
 fn create_render_target_and_its_view(
-    swap_chain: &IDXGISwapChain1,
+    swap_chain: &IDXGISwapChain,
     device: &ID3D11Device,
 ) -> Result<(ID3D11Texture2D, Option<ID3D11RenderTargetView>)> {
     let render_target: ID3D11Texture2D = unsafe { swap_chain.GetBuffer(0) }?;
@@ -1604,32 +1751,71 @@ fn create_constant_buffer<T>(device: &ID3D11Device) -> Result<Option<ID3D11Buffe
     Ok(buffer)
 }
 
+/// WIN7/WARP: create a plain (not structured) shader-resource buffer.
+///
+/// `D3D11_RESOURCE_MISC_BUFFER_STRUCTURED` and a nonzero `StructureByteStride`
+/// require feature level 11_0. The typed `R32_UINT` view created by
+/// [`create_buffer_view`] only needs feature level 10_0, so the same buffer is
+/// valid on WARP 10_1 and on feature level 11+ hardware.
 #[inline]
 fn create_buffer(
     device: &ID3D11Device,
     element_size: usize,
     buffer_size: usize,
 ) -> Result<ID3D11Buffer> {
+    let byte_width = element_size
+        .checked_mul(buffer_size)
+        .and_then(|size| u32::try_from(size).ok())
+        .context("typed instance buffer byte size overflows u32")?;
+    anyhow::ensure!(
+        byte_width != 0 && byte_width % 4 == 0,
+        "typed instance buffer needs a nonzero multiple of 4 bytes, got {byte_width}"
+    );
     let desc = D3D11_BUFFER_DESC {
-        ByteWidth: (element_size * buffer_size) as u32,
+        ByteWidth: byte_width,
         Usage: D3D11_USAGE_DYNAMIC,
         BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
         CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
-        MiscFlags: D3D11_RESOURCE_MISC_BUFFER_STRUCTURED.0 as u32,
-        StructureByteStride: element_size as u32,
+        MiscFlags: 0,
+        StructureByteStride: 0,
     };
     let mut buffer = None;
     unsafe { device.CreateBuffer(&desc, None, Some(&mut buffer)) }?;
-    Ok(buffer.unwrap())
+    buffer.context("CreateBuffer returned no buffer")
 }
 
+/// WIN7/WARP: bind the instance buffer as a typed `Buffer<uint>` SRV.
+///
+/// A structured SRV (`CreateShaderResourceView(buffer, None, ..)`) requires
+/// feature level 11_0. An explicit `DXGI_FORMAT_R32_UINT` /
+/// `D3D_SRV_DIMENSION_BUFFER` view is a feature level 10_0 feature, so WARP at
+/// 10_1 can read the exact same bytes via `Buffer<uint>` in HLSL.
 #[inline]
 fn create_buffer_view(
     device: &ID3D11Device,
     buffer: &ID3D11Buffer,
 ) -> Result<Option<ID3D11ShaderResourceView>> {
+    let mut buffer_desc = D3D11_BUFFER_DESC::default();
+    unsafe { buffer.GetDesc(&mut buffer_desc) };
+    anyhow::ensure!(
+        buffer_desc.ByteWidth != 0 && buffer_desc.ByteWidth % 4 == 0,
+        "typed instance buffer byte width {} is not a nonzero multiple of 4",
+        buffer_desc.ByteWidth
+    );
+    let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R32_UINT,
+        ViewDimension: D3D_SRV_DIMENSION_BUFFER,
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+            Buffer: D3D11_BUFFER_SRV {
+                Anonymous1: D3D11_BUFFER_SRV_0 { FirstElement: 0 },
+                Anonymous2: D3D11_BUFFER_SRV_1 {
+                    NumElements: buffer_desc.ByteWidth / 4,
+                },
+            },
+        },
+    };
     let mut view = None;
-    unsafe { device.CreateShaderResourceView(buffer, None, Some(&mut view)) }?;
+    unsafe { device.CreateShaderResourceView(buffer, Some(&desc), Some(&mut view)) }?;
     Ok(view)
 }
 
@@ -1697,14 +1883,50 @@ const BUFFER_COUNT: usize = 3;
 pub(crate) mod shader_resources {
     use anyhow::Result;
 
-    #[cfg(debug_assertions)]
+    // WIN7: shaders are compiled at runtime from HLSL embedded in the binary.
+    // This keeps `--release` cross-builds working without fxc.exe, avoids baking
+    // the build machine's registry path into the executable, and needs only
+    // d3dcompiler_47.dll (shipped app-local; present since Windows 8 and in the
+    // Windows 7 Platform Update).
     use windows::{
         Win32::Graphics::Direct3D::{
-            Fxc::{D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompileFromFile},
+            Fxc::{D3DCOMPILE_DEBUG, D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompile},
             ID3DBlob,
         },
-        core::{HSTRING, PCSTR},
+        core::PCSTR,
     };
+
+    const ALPHA_CORRECTION_HLSL: &str = include_str!("alpha_correction.hlsl");
+    // WIN7/WARP: typed R32_UINT word readers for the instance buffers. Included
+    // (textually, below) several times from `shaders.hlsl`, once per buffer,
+    // guarded by `GPUI_BUFFER_*` macros and an include guard.
+    const LEGACY_BUFFERS_HLSL: &str = include_str!("legacy_buffers.hlsl");
+    const SHADERS_HLSL: &str = include_str!("shaders.hlsl");
+
+    /// Expand the `#include`s of the embedded HLSL sources in memory.
+    ///
+    /// `D3DCompile` is called without an `ID3DInclude`, so no file system access
+    /// (and no build-time fxc.exe) is needed. `legacy_buffers.hlsl` is included
+    /// once per primitive section, hence `replace` (all occurrences) rather than
+    /// a single substitution.
+    fn expand_embedded_includes() -> Result<String> {
+        let mut source = SHADERS_HLSL.replace(
+            "#include \"alpha_correction.hlsl\"",
+            ALPHA_CORRECTION_HLSL,
+        );
+        source = source.replace(
+            "#include \"legacy_buffers.hlsl\"",
+            LEGACY_BUFFERS_HLSL,
+        );
+        if let Some(include) = source
+            .lines()
+            .map(str::trim_start)
+            .find(|line| line.starts_with("#include"))
+        {
+            anyhow::bail!("unresolved embedded HLSL #include: {include}");
+        }
+        Ok(source)
+    }
 
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]
     pub(crate) enum ShaderModule {
@@ -1726,138 +1948,78 @@ pub(crate) mod shader_resources {
 
     pub(crate) struct RawShaderBytes<'t> {
         inner: &'t [u8],
-
-        #[cfg(debug_assertions)]
         _blob: ID3DBlob,
     }
 
     impl<'t> RawShaderBytes<'t> {
         pub(crate) fn new(module: ShaderModule, target: ShaderTarget) -> Result<Self> {
-            #[cfg(not(debug_assertions))]
-            {
-                Ok(Self::from_bytes(module, target))
-            }
-            #[cfg(debug_assertions)]
-            {
-                let blob = build_shader_blob(module, target)?;
-                let inner = unsafe {
-                    std::slice::from_raw_parts(
-                        blob.GetBufferPointer() as *const u8,
-                        blob.GetBufferSize(),
-                    )
-                };
-                Ok(Self { inner, _blob: blob })
-            }
+            let blob = build_shader_blob(module, target)?;
+            let inner = unsafe {
+                std::slice::from_raw_parts(
+                    blob.GetBufferPointer() as *const u8,
+                    blob.GetBufferSize(),
+                )
+            };
+            Ok(Self { inner, _blob: blob })
         }
 
         pub(crate) fn as_bytes(&'t self) -> &'t [u8] {
             self.inner
         }
-
-        #[cfg(not(debug_assertions))]
-        fn from_bytes(module: ShaderModule, target: ShaderTarget) -> Self {
-            let bytes = match module {
-                ShaderModule::Quad => match target {
-                    ShaderTarget::Vertex => QUAD_VERTEX_BYTES,
-                    ShaderTarget::Fragment => QUAD_FRAGMENT_BYTES,
-                },
-                ShaderModule::Shadow => match target {
-                    ShaderTarget::Vertex => SHADOW_VERTEX_BYTES,
-                    ShaderTarget::Fragment => SHADOW_FRAGMENT_BYTES,
-                },
-                ShaderModule::Underline => match target {
-                    ShaderTarget::Vertex => UNDERLINE_VERTEX_BYTES,
-                    ShaderTarget::Fragment => UNDERLINE_FRAGMENT_BYTES,
-                },
-                ShaderModule::PathRasterization => match target {
-                    ShaderTarget::Vertex => PATH_RASTERIZATION_VERTEX_BYTES,
-                    ShaderTarget::Fragment => PATH_RASTERIZATION_FRAGMENT_BYTES,
-                },
-                ShaderModule::PathSprite => match target {
-                    ShaderTarget::Vertex => PATH_SPRITE_VERTEX_BYTES,
-                    ShaderTarget::Fragment => PATH_SPRITE_FRAGMENT_BYTES,
-                },
-                ShaderModule::MonochromeSprite => match target {
-                    ShaderTarget::Vertex => MONOCHROME_SPRITE_VERTEX_BYTES,
-                    ShaderTarget::Fragment => MONOCHROME_SPRITE_FRAGMENT_BYTES,
-                },
-                ShaderModule::SubpixelSprite => match target {
-                    ShaderTarget::Vertex => SUBPIXEL_SPRITE_VERTEX_BYTES,
-                    ShaderTarget::Fragment => SUBPIXEL_SPRITE_FRAGMENT_BYTES,
-                },
-                ShaderModule::PolychromeSprite => match target {
-                    ShaderTarget::Vertex => POLYCHROME_SPRITE_VERTEX_BYTES,
-                    ShaderTarget::Fragment => POLYCHROME_SPRITE_FRAGMENT_BYTES,
-                },
-            };
-            Self { inner: bytes }
-        }
     }
 
-    #[cfg(debug_assertions)]
     pub(super) fn build_shader_blob(entry: ShaderModule, target: ShaderTarget) -> Result<ID3DBlob> {
-        unsafe {
-            use windows::Win32::Graphics::{
-                Direct3D::ID3DInclude, Hlsl::D3D_COMPILE_STANDARD_FILE_INCLUDE,
-            };
+        // The source is fully embedded: the `#include`s of `shaders.hlsl`
+        // (alpha_correction.hlsl and legacy_buffers.hlsl) are expanded here, so
+        // no include handler (and therefore no file system access) is needed.
+        let source = expand_embedded_includes()?;
 
-            let entry = format!(
-                "{}_{}\0",
-                entry.as_str(),
-                match target {
-                    ShaderTarget::Vertex => "vertex",
-                    ShaderTarget::Fragment => "fragment",
-                }
-            );
-            let target = match target {
-                ShaderTarget::Vertex => "vs_4_1\0",
-                ShaderTarget::Fragment => "ps_4_1\0",
-            };
+        let entry = format!(
+            "{}_{}\0",
+            entry.as_str(),
+            match target {
+                ShaderTarget::Vertex => "vertex",
+                ShaderTarget::Fragment => "fragment",
+            }
+        );
+        let target = match target {
+            ShaderTarget::Vertex => "vs_4_1\0",
+            ShaderTarget::Fragment => "ps_4_1\0",
+        };
 
-            let mut compile_blob = None;
-            let mut error_blob = None;
-            let shader_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("src/shaders.hlsl")
-                .canonicalize()?;
+        let mut compile_blob = None;
+        let mut error_blob: Option<ID3DBlob> = None;
 
-            let entry_point = PCSTR::from_raw(entry.as_ptr());
-            let target_cstr = PCSTR::from_raw(target.as_ptr());
-
-            // really dirty trick because winapi bindings are unhappy otherwise
-            let include_handler = &std::mem::transmute::<usize, ID3DInclude>(
-                D3D_COMPILE_STANDARD_FILE_INCLUDE as usize,
-            );
-
-            let ret = D3DCompileFromFile(
-                &HSTRING::from(shader_path.to_str().unwrap()),
+        let ret = unsafe {
+            D3DCompile(
+                source.as_ptr() as *const core::ffi::c_void,
+                source.len(),
+                PCSTR::null(),
                 None,
-                include_handler,
-                entry_point,
-                target_cstr,
+                None::<&windows::Win32::Graphics::Direct3D::ID3DInclude>,
+                PCSTR::from_raw(entry.as_ptr()),
+                PCSTR::from_raw(target.as_ptr()),
                 D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION,
                 0,
                 &mut compile_blob,
                 Some(&mut error_blob),
-            );
-            if ret.is_err() {
-                let Some(error_blob) = error_blob else {
-                    return Err(anyhow::anyhow!("{ret:?}"));
-                };
-
-                let error_string =
-                    std::ffi::CStr::from_ptr(error_blob.GetBufferPointer() as *const i8)
-                        .to_string_lossy();
-                log::error!("Shader compile error: {}", error_string);
-                return Err(anyhow::anyhow!("Compile error: {}", error_string));
-            }
-            Ok(compile_blob.unwrap())
+            )
+        };
+        if ret.is_err() {
+            let Some(error_blob) = error_blob else {
+                return Err(anyhow::anyhow!("{ret:?}"));
+            };
+            // SAFETY: D3DCompile produced this blob; it is NUL terminated.
+            let error_string = unsafe {
+                std::ffi::CStr::from_ptr(error_blob.GetBufferPointer() as *const i8)
+                    .to_string_lossy()
+            };
+            log::error!("Shader compile error: {}", error_string);
+            return Err(anyhow::anyhow!("Compile error: {}", error_string));
         }
+        Ok(compile_blob.unwrap())
     }
 
-    #[cfg(not(debug_assertions))]
-    include!(concat!(env!("OUT_DIR"), "/shaders_bytes.rs"));
-
-    #[cfg(debug_assertions)]
     impl ShaderModule {
         pub fn as_str(self) -> &'static str {
             match self {

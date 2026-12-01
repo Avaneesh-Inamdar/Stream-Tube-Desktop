@@ -1,0 +1,30 @@
+gpui-pre-windows7
+=================
+
+This repository is a Windows 7 SP1 port of the Windows platform backend of
+GPUI, packaged as a reusable platform provider for gpui-kit applications.
+
+Upstream provenance
+-------------------
+
+* GPUI / gpui_windows: Copyright Zed Industries, Inc. and contributors.
+  Apache License, Version 2.0. https://github.com/zed-industries/zed
+* gpui-pre 0.3.12 / gpui-pre-windows 0.3.12: the crates.io snapshot of GPUI
+  used by gpui-kit 0.10.0.
+* Windows 7 fork: https://github.com/wuxign/gpui-pre-windows/tree/win7
+  (Apache-2.0). The port in `crates/gpui-windows-win7` is derived from that
+  branch and from the earlier `gpui_win7` port, with additional fixes
+  (embedded HLSL/runtime D3DCompile, WARP typed buffers, VirtualBox handling,
+  static CRT support, COM import redirection).
+
+D3DCompiler
+-----------
+
+`dist/win7-x64/d3dcompiler_47.dll` is Microsoft's Direct3D HLSL compiler,
+redistributed under the Microsoft DirectX redistributable terms. It is not part
+of a stock Windows 7 SP1 installation. The application can alternatively be
+run after installing KB2670838 / KB4019990.
+
+No GPUI source files (the `gpui-pre`, `gpui-kit`, `gpui-base` or
+`gpui-component` crates) are modified by this repository. The Windows 7
+backend is a separate fork of the platform crate.

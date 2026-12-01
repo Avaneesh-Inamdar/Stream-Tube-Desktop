@@ -161,6 +161,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        let legacy = cfg!(all(windows, feature = "windows-legacy"));
         let mut sb = HashMap::new();
         for (c, _, _) in crate::api::services::SB_CATEGORIES {
             let a = match *c {
@@ -188,8 +189,8 @@ impl Default for Settings {
             theater_mode: false,
             theater_full_height: false,
             pip_always_on_top: false,
-            default_quality: 1080,
-            codec_pref: "vp9".into(),
+            default_quality: if legacy { 480 } else { 1080 },
+            codec_pref: if legacy { "h264" } else { "vp9" }.into(),
             default_speed: 1.0,
             remember_speed_per_channel: true,
             autoplay_next: true,
@@ -229,7 +230,7 @@ impl Default for Settings {
             hidden_videos: Vec::new(),
             history_enabled: true,
             search_history_enabled: true,
-            check_updates: true,
+            check_updates: !legacy,
             feed_source: "full".into(),
             feed_include_shorts: false,
             feed_include_live: true,
@@ -264,10 +265,10 @@ impl Default for Settings {
             ipv4_only: true,
             background_play: true,
             independent_tab_playback: false,
-            ambient_mode: true,
+            ambient_mode: !legacy,
             shorts_in_player: false,
             shorts_autoadvance: false,
-            shorts_preload: 1,
+            shorts_preload: if legacy { 0 } else { 1 },
             shorts_yt_layout: false,
             shorts_edge_nav: true,
             shorts_show_subscribe: true,
@@ -277,7 +278,7 @@ impl Default for Settings {
             controls_shade: "default".into(),
             double_click_fullscreen: true,
             original_audio: true,
-            hover_preview: true,
+            hover_preview: !legacy,
         }
     }
 }
@@ -443,6 +444,11 @@ pub fn data_dir() -> PathBuf {
             return d;
         }
         let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+        if cfg!(all(windows, feature = "windows-legacy")) {
+            let d = base.join("StreamTube Legacy");
+            let _ = std::fs::create_dir_all(&d);
+            return d;
+        }
         let d = base.join("StreamTube");
         // carry over data from the app's previous name
         let old = base.join("Ferrotube");

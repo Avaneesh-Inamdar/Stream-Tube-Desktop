@@ -3,9 +3,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use gpui::FrameRequestSource;
-use gpui_util::ResultExt;
 use windows::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{DWM_TIMING_INFO, DwmFlush, DwmGetCompositionTimingInfo},
@@ -30,10 +29,19 @@ pub(crate) struct VSyncProvider {
 
 impl VSyncProvider {
     pub(crate) fn new() -> Self {
-        let interval = get_dwm_interval()
-            .context("Failed to get DWM interval")
-            .log_err()
-            .unwrap_or(DEFAULT_VSYNC_INTERVAL);
+        let interval = match get_dwm_interval() {
+            Ok(interval) => interval,
+            Err(error) => {
+                // WIN7: DWM composition is often disabled (Aero off); that is
+                // expected and only means we cannot query the refresh interval.
+                if crate::compat::legacy_mode() {
+                    log::debug!("DWM interval unavailable ({error:#}); using default 60 Hz");
+                } else {
+                    log::error!("Failed to get DWM interval: {error:#}");
+                }
+                DEFAULT_VSYNC_INTERVAL
+            }
+        };
         let f = Box::new(|| unsafe { DwmFlush().is_ok() });
         Self { interval, f }
     }

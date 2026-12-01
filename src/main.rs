@@ -10,7 +10,7 @@ mod import;
 mod lan_cast;
 mod links;
 mod locale;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "windows-legacy")))]
 mod media_controls;
 #[cfg(target_os = "linux")]
 mod media_session;
@@ -150,7 +150,7 @@ fn main() {
             };
             gpui_kit::open_window(opts, cx, |window, cx| {
                 ui::apply_theme(Some(window), cx);
-                #[cfg(windows)]
+                #[cfg(all(windows, not(feature = "windows-legacy")))]
                 media_controls::init(window, cx);
                 #[cfg(target_os = "linux")]
                 mpris::init(cx);
@@ -160,7 +160,9 @@ fn main() {
             .expect("failed to open window");
             perf::mark("window open");
             ui::app_icon::apply(cx);
-            links::register_scheme();
+            if !cfg!(all(windows, feature = "windows-legacy")) {
+                links::register_scheme();
+            }
             perf::mark("icon");
             if let Some(mut rx) = incoming {
                 cx.spawn(async move |cx| {
