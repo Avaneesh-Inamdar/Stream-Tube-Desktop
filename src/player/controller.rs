@@ -345,6 +345,9 @@ impl Player {
         let hw = if s.hwdec { "auto-copy" } else { "no" };
         let opts: Vec<(&str, &str)> = vec![
             ("vo", "libmpv"),
+            // The pinned legacy mpv can stall in WASAPI initialization on Windows 8.1.
+            #[cfg(all(windows, feature = "windows-legacy"))]
+            ("ao", "sdl,wasapi,"),
             ("vid", if self.foreground || self.in_pip { "auto" } else { "no" }),
             ("hwdec", hw),
             ("keep-open", "yes"),

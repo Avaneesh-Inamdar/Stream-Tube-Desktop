@@ -1,0 +1,29 @@
+diff --git a/src/main.rs b/src/main.rs
+index 12d4712..a60a91b 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -102,6 +102,10 @@ fn main() {
+     unsafe {
+         std::env::set_var("no_proxy", "127.0.0.1,localhost,::1");
+         std::env::set_var("NO_PROXY", "127.0.0.1,localhost,::1");
++        #[cfg(all(windows, feature = "windows-legacy"))]
++        if std::env::var_os("SDL_AUDIODRIVER").is_none() {
++            std::env::set_var("SDL_AUDIODRIVER", "directsound");
++        }
+     }
+     perf::init();
+     // one running app: a second launch (e.g. a clicked streamtube: link) hands over and
+diff --git a/src/player/controller.rs b/src/player/controller.rs
+index cda6507..8accbc1 100644
+--- a/src/player/controller.rs
++++ b/src/player/controller.rs
+@@ -345,6 +345,9 @@ impl Player {
+         let hw = if s.hwdec { "auto-copy" } else { "no" };
+         let opts: Vec<(&str, &str)> = vec![
+             ("vo", "libmpv"),
++            // The pinned legacy mpv can stall in WASAPI initialization on Windows 8.1.
++            #[cfg(all(windows, feature = "windows-legacy"))]
++            ("ao", "sdl,wasapi,"),
+             ("vid", if self.foreground || self.in_pip { "auto" } else { "no" }),
+             ("hwdec", hw),
+             ("keep-open", "yes"),

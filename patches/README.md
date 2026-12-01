@@ -82,3 +82,12 @@ with the pinned libmpv passed native launch without VxKex and streamed 480p
 H.264/AAC at about 25 fps with WASAPI. Audio output, seeking and resizing were
 checked on the same machine during legacy-branch testing. Native tests on
 Windows 7 SP1 and Windows 8 are still pending.
+
+On Windows Embedded 8.1, one first playback stayed at `0:00` while the
+pinned libmpv waited about 24 seconds inside WASAPI initialization. The legacy
+player now tries SDL with DirectSound first and falls back to WASAPI if SDL
+cannot open audio, for example when another independent playback tab is already
+using SDL. This does not change system audio settings or the standard build.
+For diagnostics, set `STREAMTUBE_MPV_LOG` to a writable file path before launch
+and look for `AO: [sdl]` or `AO: [wasapi]`. Redact stream URLs before sharing
+the log.

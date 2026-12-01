@@ -102,6 +102,10 @@ fn main() {
     unsafe {
         std::env::set_var("no_proxy", "127.0.0.1,localhost,::1");
         std::env::set_var("NO_PROXY", "127.0.0.1,localhost,::1");
+        #[cfg(all(windows, feature = "windows-legacy"))]
+        if std::env::var_os("SDL_AUDIODRIVER").is_none() {
+            std::env::set_var("SDL_AUDIODRIVER", "directsound");
+        }
     }
     perf::init();
     // one running app: a second launch (e.g. a clicked streamtube: link) hands over and
