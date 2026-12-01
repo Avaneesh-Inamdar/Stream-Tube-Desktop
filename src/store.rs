@@ -1516,3 +1516,16 @@ mod progress_queue_tests {
         assert_eq!(read(), Some(77.0));
     }
 }
+
+#[cfg(all(test, windows, feature = "windows-legacy"))]
+#[test]
+fn legacy_defaults_do_not_override_saved_preferences() {
+    let defaults = Settings::default();
+    assert_eq!((defaults.default_quality, defaults.codec_pref.as_str()), (480, "h264"));
+    assert!(!defaults.ambient_mode && !defaults.hover_preview && !defaults.check_updates);
+    assert_eq!(defaults.shorts_preload, 0);
+
+    let saved = settings_from_value(serde_json::json!({"default_quality": 720, "hover_preview": true}));
+    assert_eq!(saved.default_quality, 720);
+    assert!(saved.hover_preview);
+}

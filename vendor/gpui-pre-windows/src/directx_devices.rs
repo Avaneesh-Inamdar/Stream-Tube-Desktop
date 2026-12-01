@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use itertools::Itertools;
 use windows::Win32::Graphics::{
-    Direct3D::{D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
+    Direct3D::{D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
     Direct3D11::{ID3D11Device, ID3D11DeviceContext},
     Dxgi::{IDXGIAdapter1, IDXGIFactory1},
 };
@@ -51,6 +51,9 @@ impl DirectXDevices {
             }
             D3D_FEATURE_LEVEL_10_1 => {
                 log::info!("Created device with Direct3D 10.1 feature level.")
+            }
+            D3D_FEATURE_LEVEL_10_0 => {
+                log::info!("Created device with Direct3D 10.0 feature level.")
             }
             _ => unreachable!(),
         }

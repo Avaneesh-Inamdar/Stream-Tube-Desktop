@@ -1589,7 +1589,10 @@ fn create_path_intermediate_msaa_texture_and_view(
     width: u32,
     height: u32,
 ) -> Result<(ID3D11Texture2D, Option<ID3D11RenderTargetView>)> {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_10_0;
+
     let msaa_texture = unsafe {
+        let fl_10_0 = device.GetFeatureLevel() == D3D_FEATURE_LEVEL_10_0;
         let mut output = None;
         let desc = D3D11_TEXTURE2D_DESC {
             Width: width,
@@ -1598,8 +1601,12 @@ fn create_path_intermediate_msaa_texture_and_view(
             ArraySize: 1,
             Format: RENDER_TARGET_FORMAT,
             SampleDesc: DXGI_SAMPLE_DESC {
-                Count: PATH_MULTISAMPLE_COUNT,
-                Quality: D3D11_STANDARD_MULTISAMPLE_PATTERN.0 as u32,
+                Count: if fl_10_0 { 2 } else { PATH_MULTISAMPLE_COUNT },
+                Quality: if fl_10_0 {
+                    0 // Feature level 10.0 does not support the standard pattern.
+                } else {
+                    D3D11_STANDARD_MULTISAMPLE_PATTERN.0 as u32
+                },
             },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
@@ -1983,8 +1990,8 @@ pub(crate) mod shader_resources {
             }
         );
         let target = match target {
-            ShaderTarget::Vertex => "vs_4_1\0",
-            ShaderTarget::Fragment => "ps_4_1\0",
+            ShaderTarget::Vertex => "vs_4_0\0",
+            ShaderTarget::Fragment => "ps_4_0\0",
         };
 
         let mut compile_blob = None;
