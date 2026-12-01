@@ -2,17 +2,21 @@
 
 Target: Windows 7 SP1, 8 and 8.1 x64. On Windows 7 install the Platform Update
 (KB2670838) and make sure `D3DCompiler_47.dll` is available (KB4019990).
+The bundled libmpv also needs the Universal CRT on Windows 7–8.1 (KB2999226
+or a superseding update).
 This is a separate portable build; it does not register a protocol handler or
 offer upstream updates. It uses `%APPDATA%\StreamTube Legacy` by default.
 
 ## Build and launch
 
-Build on a supported host with MSVC 2022 and the Windows SDK, or use the
+Build on a supported host with MSVC 2022, the Windows SDK and LLVM, or use the
 `streamtube-windows-legacy-x64` artifact from an Actions run on `windows-legacy`.
 The archive downloaded from Actions supplies the executable, not libmpv.
 
 ```powershell
 rustup toolchain install nightly-2026-12-01 --profile minimal --component rust-src
+$env:LIBCLANG_PATH = Join-Path $env:ProgramFiles 'LLVM\bin'
+$env:BINDGEN_EXTRA_CLANG_ARGS = '--target=x86_64-pc-windows-msvc'
 cargo +nightly-2026-12-01 build --release --locked --target x86_64-win7-windows-msvc '-Zbuild-std=std,panic_abort,test' --features windows-legacy
 .\tools\prepare-windows-legacy.ps1 -Executable .\target\x86_64-win7-windows-msvc\release\streamtube.exe
 .\dist\windows-legacy-x64\streamtube.exe

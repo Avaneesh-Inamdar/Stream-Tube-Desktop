@@ -13,17 +13,22 @@ jobs:
     runs-on: windows-2022
     env:
       TARGET: x86_64-win7-windows-msvc
+      BINDGEN_EXTRA_CLANG_ARGS: --target=x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust nightly with standard library sources
         run: rustup toolchain install nightly-2026-12-01 --profile minimal --component rust-src
-      - name: Build and test
+      - name: Find libclang for QuickJS bindings
         run: |
-          cargo +nightly-2026-12-01 build --release --locked --target $env:TARGET '-Zbuild-std=std,panic_abort,test' --features windows-legacy
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo +nightly-2026-12-01 test --release --locked --target $env:TARGET '-Zbuild-std=std,panic_abort,test' --features windows-legacy
+          $clang = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path (Join-Path $clang 'libclang.dll'))) { throw 'LLVM libclang.dll not found' }
+          "LIBCLANG_PATH=$clang" >> $env:GITHUB_ENV
+      - name: Build
+        run: cargo +nightly-2026-12-01 build --release --locked --target $env:TARGET '-Zbuild-std=std,panic_abort,test' --features windows-legacy
       - uses: actions/upload-artifact@v4
         with:
           name: streamtube-windows-legacy-x64
           path: target/x86_64-win7-windows-msvc/release/streamtube.exe
           if-no-files-found: error
+      - name: Test
+        run: cargo +nightly-2026-12-01 test --release --locked --target $env:TARGET '-Zbuild-std=std,panic_abort,test' --features windows-legacy
