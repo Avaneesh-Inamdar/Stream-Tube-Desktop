@@ -22,10 +22,12 @@ cargo +nightly-2026-12-01 build --release --locked --target x86_64-win7-windows-
 .\dist\windows-legacy-x64\streamtube.exe
 ```
 
-The preparation script requires 7-Zip. It downloads the pinned non-AVX libmpv
-archive from shinchiro and checks its SHA-256 before extracting it. This is an
-old video engine: avoid opening untrusted media. The stock Windows 10/11
-`libmpv-2.dll` is not interchangeable on older Windows.
+The preparation script requires 7-Zip. It uses shinchiro's non-AVX x64 build
+`mpv-dev-x86_64-20230917-git-181eddc.7z` and checks its SHA-256 before extraction.
+Pass `-LibmpvArchive` to use an already downloaded copy. The DLL loads and
+creates a software render context on Windows Embedded 8.1 x64; Windows 7 SP1
+playback still needs a native test. This is an old video engine: avoid opening
+untrusted media. The stock Windows 10/11 `libmpv-2.dll` is not interchangeable.
 
 The legacy profile defaults to 480p with H.264 preferred. It starts with
 ambient effects, hover previews and Shorts preloading off; these settings can
