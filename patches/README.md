@@ -4,7 +4,7 @@ Target: Windows 7 SP1, 8 and 8.1 x64. On Windows 7 install the Platform Update
 (KB2670838) and make sure `D3DCompiler_47.dll` is available (KB4019990).
 The bundled libmpv also needs the Universal CRT on Windows 7–8.1 (KB2999226
 or a superseding update).
-This is a separate portable build; it does not register a protocol handler or
+This is a separate legacy build; it does not register a protocol handler or
 offer upstream updates. It uses `%APPDATA%\StreamTube Legacy` by default.
 
 ## Build and launch
@@ -34,6 +34,28 @@ ambient effects, hover previews and Shorts preloading off; these settings can
 still be changed by the user. This lowers the expected workload, not a measured
 end-to-end performance gain.
 
+## Build the installer
+
+After preparing `dist\windows-legacy-x64` as above, use Inno Setup 6.7.4:
+
+```powershell
+ISCC.exe /DAppVersion=1.0.2 installer\streamtube-legacy.iss
+```
+
+The result is `dist\StreamTube-1.0.2-windows-legacy-x64-setup.exe`. It bundles
+the executable and pinned libmpv, installs per user into
+`%LOCALAPPDATA%\Programs\Stream Tube Legacy`, and offers an optional desktop
+shortcut. It leaves the legacy profile in `%APPDATA%` on uninstall. Windows
+prerequisites listed above are not included.
+
+For an installer that does not redistribute libmpv, pass `/DFetchMpv=1` to
+the same command. The resulting `*-online-setup.exe` needs only `streamtube.exe`
+under `dist\windows-legacy-x64` at build time. At install time it downloads the pinned archive
+from the [upstream binary provider](https://sourceforge.net/projects/mpv-player-windows/files/libmpv/),
+or takes that same `.7z` from beside Setup. Both paths verify its SHA-256
+before extraction. The archive beside Setup is useful if an old Windows
+installation cannot connect to the download mirror.
+
 ## Patch provenance
 
 Apply numbered `.patch` files in order to upstream commit
@@ -42,8 +64,9 @@ The changes are already applied on the `windows-legacy` branch.
 
 - The vendored GPUI backend is based on `Polaris-cn10086/gpui-pre-windows7`
   at `0cb12291a1cae9de88af8907b598f5315c751e8c` (Apache-2.0; attribution in
-  `vendor/gpui-pre-windows/NOTICE`). Stream Tube's DirectWrite RTL fix and
-  touch-pan event handling were retained.
+  `vendor/gpui-pre-windows/NOTICE`). Stream Tube's modern DirectWrite RTL fix
+  and touch-pan event handling were retained; RTL on the legacy DirectWrite
+  path still needs separate validation.
 - The hardware changes cover D3D feature level 10.0, Shader Model 4.0 and the
   2x driver-selected MSAA pattern for feature level 10.0.
 
@@ -53,3 +76,9 @@ Use `git diff --check` and the test command in the legacy workflow. Test on a
 real old-Windows machine as well: launch without compatibility extensions, open
 a video, check sound and seeking, then resize the window during playback. A
 green CI run alone does not verify these steps.
+
+On Windows Embedded 8.1 Industry Enterprise x64, the `6b9246a` CI executable
+with the pinned libmpv passed native launch without VxKex and streamed 480p
+H.264/AAC at about 25 fps with WASAPI. Audio output, seeking and resizing were
+checked on the same machine during legacy-branch testing. Native tests on
+Windows 7 SP1 and Windows 8 are still pending.
