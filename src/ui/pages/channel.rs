@@ -87,6 +87,10 @@ impl ChannelPage {
                         if store::is_subscribed(&cp.info.id) {
                             store::subscribe(&cp.info.id, &cp.info.name, cp.info.avatar.as_deref());
                         }
+                        crate::ui::app::remember_channel_title(&this.id, &cp.info.name, cx);
+                        if cp.info.id != this.id {
+                            crate::ui::app::remember_channel_title(&cp.info.id, &cp.info.name, cx);
+                        }
                         this.data = Load::Ready(ChannelPage0 { info: cp.info, banner: cp.banner, tabs });
                     }
                     Err(e) => this.data = Load::Error(e.to_string()),

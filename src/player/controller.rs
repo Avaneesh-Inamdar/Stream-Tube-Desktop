@@ -333,12 +333,19 @@ impl Player {
 
     fn update_video_output(&mut self, cx: &mut Context<Self>) {
         let visible = self.video_visible();
+        let keep_paused_frame = !visible && self.paused && !self.audio_only;
         if let Some(mpv) = &self.mpv {
-            mpv.set("vid", if visible && !self.audio_only { "auto" } else { "no" });
+            let want_vid = (visible || keep_paused_frame) && !self.audio_only;
+            mpv.set("vid", if want_vid { "auto" } else { "no" });
+            if visible && self.paused && self.frame.is_none() && self.video.is_some() && !self.audio_only {
+                let _ = mpv.command(&["seek", "0", "relative", "exact"]);
+            }
         }
         if !visible {
-            if let Some(frame) = self.frame.take() {
-                cx.drop_image(frame, None);
+            if !keep_paused_frame {
+                if let Some(frame) = self.frame.take() {
+                    cx.drop_image(frame, None);
+                }
             }
             for frame in self.old_frames.drain(..) {
                 cx.drop_image(frame, None);
@@ -1022,6 +1029,14 @@ impl Player {
     }
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
+        self.play_with_pause(video, start, false, cx);
+    }
+
+    pub fn play_paused(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
+        self.play_with_pause(video, start, true, cx);
+    }
+
+    fn play_with_pause(&mut self, video: VideoItem, start: Option<f64>, start_paused: bool, cx: &mut Context<Self>) {
         self.remember_played(&video);
         self.autoplay_next = None;
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
@@ -1155,7 +1170,10 @@ impl Player {
                             .and_then(store::channel_speed)
                             .unwrap_or(s.default_speed);
                         p.speed = speed;
-                        p.load_current(resume, false, cx);
+                        if start_paused {
+                            p.update_paused(true);
+                        }
+                        p.load_current(resume, start_paused, cx);
                     }
                     Err(e) => {
                         p.loading = false;
@@ -1650,6 +1668,9 @@ impl Player {
         }
         if let Some(m) = &self.mpv {
             m.set_flag("pause", p);
+            if !p && !self.video_visible() {
+                m.set("vid", "no");
+            }
         }
         self.update_paused(p);
         self.sync_idle(cx);

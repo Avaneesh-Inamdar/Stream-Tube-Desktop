@@ -207,6 +207,24 @@ pub fn open_in_new_tab(route: Route, switch: bool, window: &mut Window, cx: &mut
     }
 }
 
+pub fn remember_video_title(id: &str, title: &str, cx: &mut App) {
+    if id.is_empty() || title.is_empty() {
+        return;
+    }
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.set_video_title(id, title, cx));
+    }
+}
+
+pub fn remember_channel_title(id: &str, name: &str, cx: &mut App) {
+    if id.is_empty() || name.is_empty() {
+        return;
+    }
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.set_channel_title(id, name, cx));
+    }
+}
+
 pub fn go_back(window: &mut Window, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.back(window, cx));
@@ -548,6 +566,7 @@ pub fn confirm(title: &str, body: &str, confirm: &str, window: &mut Window, cx: 
 struct Tab {
     id: u64,
     route: Route,
+    cached_title: Option<String>,
     /// built the first time the tab is shown, so a video opened in the
     /// background doesn't start playing on its own
     page: Option<AnyView>,
@@ -565,6 +584,7 @@ impl Tab {
     fn new(id: u64, route: Route, pinned: bool) -> Self {
         Self {
             id, route, pinned,
+            cached_title: None,
             page: None,
             history: Vec::new(),
             forward: Vec::new(),
@@ -577,7 +597,7 @@ impl Tab {
 
 /// At most this many tabs; more would only hold pages nobody looks at.
 const MAX_TABS: usize = 12;
-const MAX_BACKGROUND_PLAYERS: usize = 2;
+const MAX_BACKGROUND_PLAYERS: usize = 5;
 
 #[cfg(all(test, windows))]
 mod tab_playback_smoke {
@@ -640,11 +660,14 @@ mod tab_playback_smoke {
                         window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.switch_tab(1, w, cx)))?;
                         anyhow::ensure!(crate::ui::pip::owner(cx).as_ref() == Some(&first), "PiP switched to the active tab");
                         window.update(cx, |_, w, cx| app.update(cx, |app, cx| {
-                            app.new_tab(watch("dQw4w9WgXcQ"), true, w, cx);
-                            app.new_tab(watch("9bZkp7q19f0"), true, w, cx);
+                            for i in 0..MAX_BACKGROUND_PLAYERS {
+                                let id = if i % 2 == 0 { "dQw4w9WgXcQ" } else { "9bZkp7q19f0" };
+                                app.new_tab(watch(id), true, w, cx);
+                            }
                         }))?;
                         let engines = tab_players(cx).iter().filter(|p| p.read(cx).has_engine()).count();
-                        anyhow::ensure!(engines == 3, "expected three live players, got {engines}");
+                        let expected = MAX_BACKGROUND_PLAYERS + 1;
+                        anyhow::ensure!(engines == expected, "expected {expected} live players, got {engines}");
                         anyhow::ensure!(!second.read(cx).has_engine(), "old background player was not released");
                     }))?;
                     Ok(())
@@ -813,6 +836,9 @@ pub struct AppView {
     shown_video: Option<(String, String, String)>,
     /// sidebar lists read from the database, refreshed when `store::generation` moves
     sidebar_cache: Option<SidebarData>,
+    video_titles: std::collections::HashMap<String, String>,
+    channel_titles: std::collections::HashMap<String, String>,
+    shown_window_title: String,
     last_bounds_save: std::time::Instant,
     dialog: Option<Dialog>,
     /// the signed-in account's playlists for the Save dialog (None while loading)
@@ -845,15 +871,32 @@ impl AppView {
 
     fn observe_current_player(player: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
         cx.observe(player, |this: &mut Self, player, cx| {
-            let has_mini_video = Self::mini_video(player.read(cx)).is_some();
+            let (has_mini_video, playing_title) = {
+                let p = player.read(cx);
+                let title = p
+                    .video
+                    .as_ref()
+                    .filter(|v| !v.id.is_empty() && !v.title.is_empty())
+                    .map(|v| (v.id.clone(), v.title.clone()));
+                (Self::mini_video(p).is_some(), title)
+            };
+            let mut notify = false;
             if has_mini_video != this.had_mini_video {
                 this.had_mini_video = has_mini_video;
                 if !has_mini_video && this.mini_drag.is_some() {
                     this.end_mini_drag(cx);
                     this.mini_dragged = false;
                 } else {
-                    cx.notify();
+                    notify = true;
                 }
+            }
+            if let Some((id, title)) = playing_title {
+                if this.cache_video_title(&id, &title) {
+                    notify = true;
+                }
+            }
+            if notify {
+                cx.notify();
             }
         })
     }
@@ -1058,7 +1101,9 @@ impl AppView {
         }
         let active_tab = tabs.len();
         let mut first = Tab::new(next_tab_id, start.clone(), false);
-        if independent_tab_playback { first.player = Some(p.clone()); }
+        if independent_tab_playback || Self::is_media_route(&start) {
+            first.player = Some(p.clone());
+        }
         tabs.push(first);
         next_tab_id += 1;
         Self {
@@ -1088,6 +1133,9 @@ impl AppView {
             images,
             shown_video: None,
             sidebar_cache: None,
+            video_titles: Default::default(),
+            channel_titles: Default::default(),
+            shown_window_title: String::new(),
             last_bounds_save: std::time::Instant::now(),
             dialog: None,
             yt_playlists: None,
@@ -1597,6 +1645,9 @@ impl AppView {
         if route == Route::Home && !self.search.read(cx).value().is_empty() {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        if Self::is_media_route(&route) {
+            self.ensure_media_tab_player(cx);
+        }
         let page = build_page(&route, window, cx);
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
@@ -1606,7 +1657,7 @@ impl AppView {
             self.history.remove(0);
         }
         self.forward.clear();
-        window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        self.sync_window_title(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1627,13 +1678,51 @@ impl AppView {
         self.next_tab_id += 1;
         // right after the current tab, like a browser
         let at = self.active_tab + 1;
-        self.tabs.insert(at, Tab::new(id, route, false));
+        let mut tab = Tab::new(id, route.clone(), false);
+        tab.cached_title = self.cached_route_title(&route, None, cx);
+        self.tabs.insert(at, tab);
         if switch {
             self.switch_tab(at, window, cx);
         } else {
             toast(cx, t("Opened in a new tab"));
             cx.notify();
         }
+    }
+
+    fn is_media_route(route: &Route) -> bool {
+        matches!(route, Route::Watch { .. } | Route::Shorts(_))
+    }
+
+    /// Ensures the active tab owns a dedicated player before starting playback
+    /// on a media route, pausing any other tab's player instead of overwriting it.
+    fn ensure_media_tab_player(&mut self, cx: &mut Context<Self>) {
+        if self.independent_tab_playback {
+            return;
+        }
+        let active = player(cx);
+        if self.tabs[self.active_tab].player.as_ref() == Some(&active) {
+            self.tabs[self.active_tab].last_active = std::time::Instant::now();
+            return;
+        }
+        let owned_by_other = self
+            .tabs
+            .iter()
+            .enumerate()
+            .any(|(i, t)| i != self.active_tab && t.player.as_ref() == Some(&active));
+        if !owned_by_other && self.tabs[self.active_tab].player.is_none() {
+            self.tabs[self.active_tab].player = Some(active);
+            self.tabs[self.active_tab].last_active = std::time::Instant::now();
+            return;
+        }
+        active.update(cx, |p, cx| {
+            p.end_boost();
+            p.set_paused(true, cx);
+            p.set_foreground(false, cx);
+            cx.notify();
+        });
+        self.space_down = false;
+        self.pending_watch_sync = None;
+        self.activate_tab_player(self.active_tab, cx);
     }
 
     pub fn switch_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1645,19 +1734,13 @@ impl AppView {
         crate::ui::image_cache::on_navigate(cx);
         self.drawer_open = false;
         // park the shown tab
+        let cur_title = self.cached_route_title(&self.route, self.tabs.get(self.active_tab), cx);
         let cur = &mut self.tabs[self.active_tab];
         cur.route = self.route.clone();
+        cur.cached_title = cur_title;
         cur.page = Some(self.page.clone());
         cur.history = std::mem::take(&mut self.history);
         cur.forward = std::mem::take(&mut self.forward);
-        if self.independent_tab_playback {
-            player(cx).update(cx, |p, cx| {
-                p.end_boost();
-                p.set_foreground(false, cx);
-            });
-            self.space_down = false;
-            self.pending_watch_sync = None;
-        }
         cur.playback = match &cur.route {
             Route::Watch { id, .. } => {
                 let pl = player(cx).read(cx);
@@ -1665,20 +1748,38 @@ impl AppView {
             }
             _ => None,
         };
+        // Switch players when entering a media tab (or always in independent playback).
+        // Browsing tabs (Home, Search, Subscriptions...) keep the current video in
+        // the mini player / MusicBar instead of pausing it.
+        let switch_player = self.independent_tab_playback || Self::is_media_route(&self.tabs[index].route);
+        if switch_player {
+            let cur_player = player(cx);
+            let same_player = self.tabs[index].player.as_ref() == Some(&cur_player);
+            if !same_player {
+                cur_player.update(cx, |p, cx| {
+                    p.end_boost();
+                    if !self.independent_tab_playback {
+                        p.set_paused(true, cx);
+                    }
+                    p.set_foreground(false, cx);
+                    cx.notify();
+                });
+                self.space_down = false;
+                self.pending_watch_sync = None;
+            }
+        }
         // and show the other one
         self.active_tab = index;
-        if self.independent_tab_playback {
+        if switch_player {
             self.activate_tab_player(index, cx);
         }
         let next = self.tabs[index].clone();
         self.route = next.route;
         self.history = next.history;
         self.forward = next.forward;
-        // a watch page for another video than the one playing is built again,
-        // which starts its video (the same as going back to it)
         let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
         let mut stale = matches!(&self.route, Route::Watch { id, .. } if playing.as_deref() != Some(id.as_str()));
-        if self.independent_tab_playback {
+        if switch_player {
             if stale {
                 if let Some(id) = playing.as_ref() {
                     self.route = Route::Watch { id: id.clone(), playlist: None, start: None };
@@ -1702,26 +1803,42 @@ impl AppView {
         }
         self.page = match next.page {
             Some(p) if !stale => p,
+            Some(p) if matches!(&self.route, Route::Watch { .. }) => {
+                // Keep the already-loaded WatchPage alive instead of rebuilding it and
+                // re-fetching metadata/comments/related videos from scratch
+                let Route::Watch { id, start, .. } = self.route.clone() else { unreachable!() };
+                let start_paused = !self.independent_tab_playback;
+                match p.downcast::<watch::WatchPage>() {
+                    Ok(watch_page) if watch_page.read(cx).matches_video(&id) => {
+                        watch_page.update(cx, |w, cx| w.resume_playback(start, start_paused, cx));
+                        watch_page.into()
+                    }
+                    _ => build_page(&self.route.clone(), window, cx),
+                }
+            }
             _ => build_page(&self.route.clone(), window, cx),
         };
         crate::ui::slot::clear_slot(cx);
         if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
         }
-        window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        self.sync_window_title(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
     fn activate_tab_player(&mut self, index: usize, cx: &mut Context<Self>) {
         self.tabs[index].last_active = std::time::Instant::now();
+        let cur = player(cx);
         let selected = self.tabs[index].player.get_or_insert_with(|| new_tab_player(cx)).clone();
-        set_active_player(selected.clone(), cx);
+        if selected != cur {
+            set_active_player(selected.clone(), cx);
+            self.had_mini_video = Self::mini_video(selected.read(cx)).is_some();
+            self.player_observer = Self::observe_current_player(&selected, cx);
+            self.main_view = cx.new(|cx| PlayerView::new(selected.clone(), false, cx));
+            self.mini_view = cx.new(|cx| PlayerView::new(selected.clone(), true, cx));
+        }
         selected.update(cx, |p, cx| p.set_foreground(true, cx));
-        self.had_mini_video = Self::mini_video(selected.read(cx)).is_some();
-        self.player_observer = Self::observe_current_player(&selected, cx);
-        self.main_view = cx.new(|cx| PlayerView::new(selected.clone(), false, cx));
-        self.mini_view = cx.new(|cx| PlayerView::new(selected.clone(), true, cx));
 
         let pip = crate::ui::pip::owner(cx);
         let mut running: Vec<_> = self.tabs.iter().enumerate().filter_map(|(i, tab)| {
@@ -1733,11 +1850,19 @@ impl AppView {
         for (_, i, player) in running.into_iter().take(excess) {
             let playback = player.read(cx);
             if let Some(video) = &playback.video {
+                let title = (!video.title.is_empty()).then(|| video.title.clone());
+                let vid = video.id.clone();
                 let tab = &mut self.tabs[i];
-                if matches!(&tab.route, Route::Watch { id, .. } if id != &video.id) {
-                    tab.route = Route::Watch { id: video.id.clone(), playlist: None, start: None };
+                if matches!(&tab.route, Route::Watch { id, .. } if id != &vid) {
+                    tab.route = Route::Watch { id: vid.clone(), playlist: None, start: None };
                 }
-                tab.playback = Some((video.id.clone(), playback.queue.clone(), playback.queue_pos, playback.time));
+                if let Some(title) = title.clone() {
+                    tab.cached_title = Some(title);
+                }
+                tab.playback = Some((vid.clone(), playback.queue.clone(), playback.queue_pos, playback.time));
+                if let Some(title) = title {
+                    self.cache_video_title(&vid, &title);
+                }
             }
             player.update(cx, |p, cx| p.release_tab_engine(cx));
         }
@@ -1753,16 +1878,30 @@ impl AppView {
             self.switch_tab(to, window, cx);
         }
         let tab = self.tabs.remove(index);
-        if let Some(player) = tab.player {
-            if crate::ui::pip::owner(cx).as_ref() == Some(&player) {
-                if let Some(pip) = crate::ui::pip::handle(cx) {
-                    let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
-                }
-            }
-            player.update(cx, |p, cx| p.release_tab_engine(cx));
-        }
         if index < self.active_tab {
             self.active_tab -= 1;
+        }
+        if let Some(tab_player) = tab.player {
+            let shared_elsewhere = self.tabs.iter().any(|t| t.player.as_ref() == Some(&tab_player));
+            if !shared_elsewhere {
+                if crate::ui::pip::owner(cx).as_ref() == Some(&tab_player) {
+                    if let Some(pip) = crate::ui::pip::handle(cx) {
+                        let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
+                    }
+                }
+                if player(cx) == tab_player {
+                    let replacement = self.tabs[self.active_tab]
+                        .player
+                        .clone()
+                        .unwrap_or_else(|| new_tab_player(cx));
+                    set_active_player(replacement.clone(), cx);
+                    self.had_mini_video = Self::mini_video(replacement.read(cx)).is_some();
+                    self.player_observer = Self::observe_current_player(&replacement, cx);
+                    self.main_view = cx.new(|cx| PlayerView::new(replacement.clone(), false, cx));
+                    self.mini_view = cx.new(|cx| PlayerView::new(replacement, true, cx));
+                }
+                tab_player.update(cx, |p, cx| p.release_tab_engine(cx));
+            }
         }
         cx.notify();
     }
@@ -1775,14 +1914,123 @@ impl AppView {
         }
     }
 
-    /// A short name for a tab's page.
-    fn tab_label(route: &Route, cx: &App) -> String {
-        match route {
-            Route::Watch { id, .. } => {
-                let p = player(cx).read(cx);
-                p.video.as_ref().filter(|v| &v.id == id && !v.title.is_empty()).map(|v| v.title.clone()).unwrap_or_else(|| t("Video").into())
+    fn cache_video_title(&mut self, id: &str, title: &str) -> bool {
+        if id.is_empty() || title.is_empty() {
+            return false;
+        }
+        let changed = self.video_titles.get(id).map(String::as_str) != Some(title);
+        if changed {
+            if self.video_titles.len() >= 512 && !self.video_titles.contains_key(id) {
+                self.video_titles.clear();
             }
-            Route::Channel(id) => store::subscriptions().into_iter().find(|s| &s.channel_id == id).map(|s| s.name).unwrap_or_else(|| t("Channel").into()),
+            self.video_titles.insert(id.to_string(), title.to_string());
+        }
+        let mut tab_changed = false;
+        for tab in &mut self.tabs {
+            if matches!(&tab.route, Route::Watch { id: tid, .. } if tid == id) && tab.cached_title.as_deref() != Some(title) {
+                tab.cached_title = Some(title.to_string());
+                tab_changed = true;
+            }
+        }
+        changed || tab_changed
+    }
+
+    fn cache_channel_title(&mut self, id: &str, name: &str) -> bool {
+        if id.is_empty() || name.is_empty() {
+            return false;
+        }
+        let changed = self.channel_titles.get(id).map(String::as_str) != Some(name);
+        if changed {
+            if self.channel_titles.len() >= 512 && !self.channel_titles.contains_key(id) {
+                self.channel_titles.clear();
+            }
+            self.channel_titles.insert(id.to_string(), name.to_string());
+        }
+        let mut tab_changed = false;
+        for tab in &mut self.tabs {
+            if matches!(&tab.route, Route::Channel(cid) if cid == id) && tab.cached_title.as_deref() != Some(name) {
+                tab.cached_title = Some(name.to_string());
+                tab_changed = true;
+            }
+        }
+        changed || tab_changed
+    }
+
+    fn set_video_title(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
+        if self.cache_video_title(id, title) {
+            cx.notify();
+        }
+    }
+
+    fn set_channel_title(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        if self.cache_channel_title(id, name) {
+            cx.notify();
+        }
+    }
+
+    fn resolve_video_title(&self, id: &str, tab: Option<&Tab>, cx: &App) -> Option<String> {
+        if let Some(tab_player) = tab.and_then(|t| t.player.as_ref()) {
+            let p = tab_player.read(cx);
+            if let Some(v) = p.video.as_ref().filter(|v| v.id == id && !v.title.is_empty()) {
+                return Some(v.title.clone());
+            }
+        }
+        {
+            let p = player(cx).read(cx);
+            if let Some(v) = p.video.as_ref().filter(|v| v.id == id && !v.title.is_empty()) {
+                return Some(v.title.clone());
+            }
+        }
+        if let Some(title) = self.video_titles.get(id) {
+            return Some(title.clone());
+        }
+        tab.filter(|t| matches!(&t.route, Route::Watch { id: tid, .. } if tid == id))
+            .and_then(|t| t.cached_title.clone())
+    }
+
+    fn resolve_channel_title(&self, id: &str, tab: Option<&Tab>) -> Option<String> {
+        if let Some(name) = self.channel_titles.get(id) {
+            return Some(name.clone());
+        }
+        if let Some(cache) = &self.sidebar_cache {
+            if let Some(sub) = cache.subs.iter().find(|s| s.channel_id == id && !s.name.is_empty()) {
+                return Some(sub.name.clone());
+            }
+        } else if let Some(sub) = store::subscriptions().into_iter().find(|s| s.channel_id == id && !s.name.is_empty()) {
+            return Some(sub.name);
+        }
+        tab.filter(|t| matches!(&t.route, Route::Channel(cid) if cid == id))
+            .and_then(|t| t.cached_title.clone())
+    }
+
+    fn cached_route_title(&self, route: &Route, tab: Option<&Tab>, cx: &App) -> Option<String> {
+        match route {
+            Route::Watch { id, .. } => self.resolve_video_title(id, tab, cx),
+            Route::Channel(id) => self.resolve_channel_title(id, tab),
+            _ => None,
+        }
+    }
+
+    fn window_title(&self, cx: &App) -> String {
+        let tab = self.tabs.get(self.active_tab);
+        let page = self.cached_route_title(&self.route, tab, cx).unwrap_or_else(|| self.route.title());
+        format!("{page} - Stream Tube")
+    }
+
+    fn sync_window_title(&mut self, window: &mut Window, cx: &App) {
+        let title = self.window_title(cx);
+        if self.shown_window_title != title {
+            self.shown_window_title = title.clone();
+            window.set_window_title(&title);
+        }
+    }
+
+    /// A short name for a tab's page.
+    fn tab_label(&self, index: usize, route: &Route, cx: &App) -> String {
+        let tab = self.tabs.get(index);
+        match route {
+            Route::Watch { id, .. } => self.resolve_video_title(id, tab, cx).unwrap_or_else(|| t("Video").into()),
+            Route::Channel(id) => self.resolve_channel_title(id, tab).unwrap_or_else(|| t("Channel").into()),
             r => r.title(),
         }
     }
@@ -1843,7 +2091,7 @@ impl AppView {
             let pinned = self.tabs[i].pinned;
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
-            let label = Self::tab_label(&route, cx);
+            let label = self.tab_label(i, &route, cx);
             strip = strip.child(
                 div()
                     .id(("tab", id))
@@ -1967,6 +2215,26 @@ impl AppView {
         Some(strip.into_any_element())
     }
 
+    fn resume_watch_after_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Self::is_media_route(&self.route) {
+            self.ensure_media_tab_player(cx);
+        }
+        if let Route::Watch { id, .. } = &self.route {
+            let id = id.clone();
+            let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
+            if playing.as_deref() != Some(id.as_str()) {
+                let prev = self.page.clone();
+                self.page = match prev.downcast::<watch::WatchPage>() {
+                    Ok(watch_page) if watch_page.read(cx).matches_video(&id) => {
+                        watch_page.update(cx, |w, cx| w.resume_playback(None, false, cx));
+                        watch_page.into()
+                    }
+                    _ => build_page(&self.route.clone(), window, cx),
+                };
+            }
+        }
+    }
+
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.history.pop() {
             crate::ui::slot::clear_slot(cx);
@@ -1976,14 +2244,8 @@ impl AppView {
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
             }
-            // If we return to a watch page for a different video than is playing, rebuild it
-            if let Route::Watch { id, .. } = &self.route {
-                let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
-                if playing.as_deref() != Some(id.as_str()) {
-                    self.page = build_page(&self.route.clone(), window, cx);
-                }
-            }
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            self.resume_watch_after_history(window, cx);
+            self.sync_window_title(window, cx);
             cx.notify();
         }
     }
@@ -1997,7 +2259,8 @@ impl AppView {
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
             }
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            self.resume_watch_after_history(window, cx);
+            self.sync_window_title(window, cx);
             cx.notify();
         }
     }
@@ -3879,6 +4142,7 @@ impl Render for AppView {
                 }
             }
         }
+        self.sync_window_title(window, cx);
         let p = pal(cx);
         let is_watch = matches!(self.route, Route::Watch { .. });
         let is_shorts = matches!(self.route, Route::Shorts(_));

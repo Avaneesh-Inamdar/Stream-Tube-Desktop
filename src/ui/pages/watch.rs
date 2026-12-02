@@ -194,6 +194,90 @@ impl WatchPage {
         s
     }
 
+    pub fn matches_video(&self, id: &str) -> bool {
+        self.id == id && !matches!(self.info, Load::Error(_))
+    }
+
+    pub fn resume_playback(&mut self, start: Option<f64>, start_paused: bool, cx: &mut Context<Self>) {
+        let pl = player(cx);
+        if self.player != pl {
+            self.player = pl.clone();
+            self._sub = cx.subscribe(&pl, |this: &mut Self, _, ev: &PlayerEvent, cx| {
+                match ev {
+                    PlayerEvent::Ended => this.on_ended(cx),
+                    PlayerEvent::QueueChanged => cx.notify(),
+                    PlayerEvent::Ambient => {
+                        let s = store::settings_snapshot();
+                        if s.ambient_mode && !s.theater_mode && !cx.global::<UiState>().fullscreen && !crate::ui::music::on(cx) {
+                            cx.notify();
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        }
+        let s = store::settings_snapshot();
+        let (video, ready_meta) = if let Some(w) = self.info.ready() {
+            let full = VideoItem {
+                id: w.id.clone(),
+                title: w.title.clone(),
+                channel_name: w.channel.name.clone(),
+                channel_id: Some(w.channel.id.clone()).filter(|c| !c.is_empty()),
+                channel_avatar: w.channel.avatar.clone(),
+                thumbnail: innertube::default_thumb(&w.id),
+                views_text: Some(w.views_text.clone()),
+                published_text: Some(w.date_text.clone()),
+                is_live: w.is_live,
+                ..Default::default()
+            };
+            let next = w
+                .related
+                .iter()
+                .filter_map(|i| i.as_video())
+                .find(|v| !v.is_short && !v.is_live && !store::is_filtered(v, &s))
+                .cloned();
+            let wp_items = w.playlist.as_ref().map(|wp| wp.items.clone()).unwrap_or_default();
+            if let (Some(pid), Some(list)) = (self.playlist_id.as_deref(), w.playlist.as_ref()) {
+                crate::ui::music::note_playlist_title(pid, &list.title, cx);
+            }
+            (full, Some((w.chapters.clone(), w.heatmap.clone(), next, wp_items)))
+        } else {
+            (VideoItem { id: self.id.clone(), thumbnail: innertube::default_thumb(&self.id), ..Default::default() }, None)
+        };
+        crate::ui::music::note_playlist(self.playlist_id.as_deref(), cx);
+        let id = self.id.clone();
+        let local_playlist = self.local_playlist.clone();
+        pl.update(cx, |p, cx| {
+            let mut had_queue = false;
+            if p.queue_pos.and_then(|pos| p.queue.get(pos)).is_some_and(|v| v.id == id) {
+                had_queue = true;
+            } else if let Some(pos) = p.queue.iter().position(|v| v.id == id) {
+                p.queue_pos = Some(pos);
+                had_queue = true;
+            } else if let Some((_, _, items)) = &local_playlist {
+                p.replace_queue(items.clone(), items.iter().position(|v| v.id == id));
+                had_queue = true;
+            } else {
+                p.reset_queue();
+            }
+            if start_paused {
+                p.play_paused(video, start, cx);
+            } else {
+                p.play(video, start, cx);
+            }
+            if let Some((chapters, heatmap, next, wp_items)) = ready_meta {
+                p.chapters = chapters;
+                p.heatmap = heatmap;
+                p.autoplay_next = next;
+                if !had_queue && !wp_items.is_empty() && merge_playlist_window(&mut p.queue, &mut p.queue_pos, &wp_items, &id) {
+                    p.on_queue_replaced();
+                }
+                cx.notify();
+            }
+        });
+        cx.notify();
+    }
+
     fn make_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let signed_in = crate::api::auth::signed_in();
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(translate(if signed_in { "Chat…" } else { "Sign in to chat" })));
@@ -452,6 +536,10 @@ impl WatchPage {
             let _ = this.update(cx, |this, cx| {
                 match info {
                     Ok(w) => {
+                        crate::ui::app::remember_video_title(&w.id, &w.title, cx);
+                        if !w.channel.id.is_empty() && !w.channel.name.is_empty() {
+                            crate::ui::app::remember_channel_title(&w.channel.id, &w.channel.name, cx);
+                        }
                         let s = store::settings_snapshot();
                         let pl = this.player.clone();
                         let chapters = w.chapters.clone();

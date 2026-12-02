@@ -3,7 +3,7 @@ use super::*;
 use crate::i18n::{t, tf};
 use crate::api::types::*;
 use crate::store;
-use crate::ui::app::{MenuItem, Route, navigate, open_in_new_tab, open_menu};
+use crate::ui::app::{MenuItem, Route, navigate, open_in_new_tab, open_menu, remember_channel_title, remember_video_title};
 use crate::ui::widgets::has_text_selection;
 use gpui_kit::component::tooltip::Tooltip;
 use parking_lot::Mutex;
@@ -185,7 +185,10 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     let mut extras = Vec::new();
     {
         let route = if v.is_short { Route::Shorts(Some(v.id.clone())) } else { watch_route(v) };
+        let vid = v.id.clone();
+        let vtitle = v.title.clone();
         extras.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
+            remember_video_title(&vid, &vtitle, cx);
             crate::ui::app::open_in_new_tab(route.clone(), false, window, cx)
         }));
     }
@@ -397,11 +400,20 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
         .child(gpui_kit::base::SelectableText::new(id, title))
 }
 
-fn middle_click_tab(route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+fn remember_route_title(route: &Route, title: &str, cx: &mut App) {
+    match route {
+        Route::Watch { id, .. } => remember_video_title(id, title, cx),
+        Route::Channel(id) => remember_channel_title(id, title, cx),
+        _ => {}
+    }
+}
+
+fn middle_click_tab(route: Route, title: String) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
         if let ClickEvent::Mouse(click) = event {
             if click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle {
                 cx.stop_propagation();
+                remember_route_title(&route, &title, cx);
                 open_in_new_tab(route.clone(), false, window, cx);
             }
         }
@@ -431,6 +443,8 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
     let h = width * (9. / 16.);
     let route = watch_route(v);
     let channel_route = v.channel_id.clone().map(Route::Channel);
+    let channel_name = v.channel_name.clone();
+    let click_title = title.clone();
     let meta = meta_line(v);
     let show_avatar = show_channel && !store::settings_snapshot().hide_channel_avatars;
     div()
@@ -443,12 +457,13 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         .gap_3()
         .cursor_pointer()
         .group("card")
-        .on_aux_click(middle_click_tab(route.clone()))
+        .on_aux_click(middle_click_tab(route.clone(), title.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
             }
+            remember_route_title(&route, &click_title, cx);
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
@@ -460,12 +475,14 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                 .w_full()
                 .when(show_avatar, |d| {
                     let cr = channel_route.clone();
+                    let cn = channel_name.clone();
                     d.child(
                         div()
                             .id(SharedString::from(format!("va-{}", v.id)))
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
                                 if let Some(r) = cr.clone() {
+                                    remember_route_title(&r, &cn, cx);
                                     navigate(r, window, cx);
                                 }
                             })
@@ -487,6 +504,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                         )
                         .when(show_channel && !v.channel_name.is_empty(), |d| {
                             let cr = channel_route.clone();
+                            let cn = channel_name.clone();
                             d.child(
                                 div()
                                     .id(SharedString::from(format!("vn-{}", v.id)))
@@ -500,6 +518,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                             return;
                                         }
                                         if let Some(r) = cr.clone() {
+                                            remember_route_title(&r, &cn, cx);
                                             navigate(r, window, cx);
                                         }
                                     })
@@ -516,6 +535,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
+    let click_title = title.clone();
     let route = if store::settings_snapshot().shorts_in_player {
         watch_route(v)
     } else {
@@ -531,12 +551,13 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         .gap_2()
         .cursor_pointer()
         .group("card")
-        .on_aux_click(middle_click_tab(route.clone()))
+        .on_aux_click(middle_click_tab(route.clone(), title.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
             }
+            remember_route_title(&route, &click_title, cx);
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
@@ -567,6 +588,8 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
     let route = watch_route(v);
     let channel_route = v.channel_id.clone().map(Route::Channel);
     let meta = meta_line(v);
+    let click_title = title.clone();
+    let channel_name = v.channel_name.clone();
     div()
         .id(SharedString::from(format!("vr-{}", v.id)))
         .on_hover(prefetch_hover(&v.id))
@@ -576,12 +599,13 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
         .w_full()
         .cursor_pointer()
         .group("card")
-        .on_aux_click(middle_click_tab(route.clone()))
+        .on_aux_click(middle_click_tab(route.clone(), title.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
             }
+            remember_route_title(&route, &click_title, cx);
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))
@@ -603,6 +627,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                 .child(div().text_xs().text_color(p.text2).child(meta))
                 .when(!v.channel_name.is_empty(), |d| {
                     let cr = channel_route.clone();
+                    let cn = channel_name.clone();
                     d.child(
                         div()
                             .id(SharedString::from(format!("vrc-{}", v.id)))
@@ -619,6 +644,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                                     return;
                                 }
                                 if let Some(r) = cr.clone() {
+                                    remember_route_title(&r, &cn, cx);
                                     navigate(r, window, cx);
                                 }
                             })
@@ -655,6 +681,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
         thumb
     };
     let route = watch_route(v);
+    let click_title = title.clone();
     div()
         .id(SharedString::from(format!("cr-{}", v.id)))
         .on_hover(prefetch_hover(&v.id))
@@ -667,12 +694,13 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
         .group("card")
         .when(active, |d| d.bg(p.hover))
         .hover(move |s| s.bg(p.surface))
-        .on_aux_click(middle_click_tab(route.clone()))
+        .on_aux_click(middle_click_tab(route.clone(), title.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, extra.clone()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
             }
+            remember_route_title(&route, &click_title, cx);
             match &on_click {
                 Some(f) => f(window, cx),
                 None => navigate(route.clone(), window, cx),
@@ -690,6 +718,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 .child({
                     // the channel name opens the channel, like on youtube.com; the rest of the row opens the video
                     let cid = v.channel_id.clone();
+                    let cname = v.channel_name.clone();
                     div()
                         .id(SharedString::from(format!("crc-{}", v.id)))
                         .text_xs()
@@ -702,6 +731,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                             if has_text_selection(window, cx) {
                                 return;
                             }
+                            remember_channel_title(&id, &cname, cx);
                             navigate(Route::Channel(id), window, cx);
                         })
                         .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone()))
@@ -717,6 +747,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
 pub fn channel_row(c: &ChannelItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let id = c.id.clone();
+    let cname = c.name.clone();
     let subscribed = store::is_subscribed(&c.id);
     let c2 = c.clone();
     div()
@@ -727,10 +758,12 @@ pub fn channel_row(c: &ChannelItem, thumb_w: Pixels, cx: &mut App) -> AnyElement
         .w_full()
         .py_2()
         .cursor_pointer()
+        .on_aux_click(middle_click_tab(Route::Channel(id.clone()), cname.clone()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
             }
+            remember_channel_title(&id, &cname, cx);
             navigate(Route::Channel(id.clone()), window, cx)
         })
         .child(div().w(thumb_w).flex_none().flex().justify_center().child(avatar(c.avatar.as_deref(), px(136.).min(thumb_w), &c.name, cx)))
@@ -811,6 +844,7 @@ pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx:
 pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let id = c.id.clone();
+    let cname = c.name.clone();
     let subscribed = store::is_subscribed(&c.id);
     div()
         .id(SharedString::from(format!("cc-{}", c.id)))
@@ -821,10 +855,12 @@ pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement 
         .w(width)
         .py_4()
         .cursor_pointer()
+        .on_aux_click(middle_click_tab(Route::Channel(id.clone()), cname.clone()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
             }
+            remember_channel_title(&id, &cname, cx);
             navigate(Route::Channel(id.clone()), window, cx)
         })
         .child(avatar(c.avatar.as_deref(), px(104.), &c.name, cx))
