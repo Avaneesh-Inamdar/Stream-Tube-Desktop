@@ -106,7 +106,15 @@ impl WatchPage {
         let sub = cx.subscribe_in(&pl, window, |this: &mut Self, _, ev: &PlayerEvent, window, cx| {
             match ev {
                 PlayerEvent::Ended => this.on_ended(window, cx),
-                PlayerEvent::Ambient | PlayerEvent::QueueChanged => cx.notify(),
+                PlayerEvent::QueueChanged => cx.notify(),
+                // Re-rendering the page lays out every comment, queue row and related
+                // video again, so only do it when the glow is actually shown (#307, #332)
+                PlayerEvent::Ambient => {
+                    let s = store::settings_snapshot();
+                    if s.ambient_mode && !s.theater_mode && !crate::ui::app::is_fullscreen(window, cx) && !crate::ui::music::on(cx) {
+                        cx.notify();
+                    }
+                }
                 _ => {}
             }
         });
