@@ -220,6 +220,10 @@ pub(super) fn hls_attr(line: &str, key: &str) -> Option<String> {
 /// ffmpeg opens every playlist a master lists before starting, so serving the
 /// full master (often 30+ playlists) delays the start by many seconds.
 pub(super) fn select_master(text: &str, max_height: u32, audio_name: Option<&str>, prefer_avc: bool) -> Option<String> {
+    select_master_with_policy(text, max_height, audio_name, prefer_avc, crate::display::legacy_nvs_150m())
+}
+
+fn select_master_with_policy(text: &str, max_height: u32, audio_name: Option<&str>, prefer_avc: bool, avc_only: bool) -> Option<String> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let mut header = Vec::new();
     let mut medias = Vec::new();
@@ -229,7 +233,9 @@ pub(super) fn select_master(text: &str, max_height: u32, audio_name: Option<&str
         let l = lines[i];
         if l.starts_with("#EXT-X-STREAM-INF") {
             if let Some(u) = lines.get(i + 1).filter(|u| !u.starts_with('#')) {
-                variants.push((l, u));
+                if !avc_only || hls_attr(l, "CODECS").is_some_and(|c| crate::api::streams::is_avc(&c)) {
+                    variants.push((l, u));
+                }
                 i += 2;
                 continue;
             }
@@ -409,7 +415,11 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
         conn.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return Ok(());
     };
-    let selected = text.contains("#EXT-X-STREAM-INF").then(|| select_master(&text, max_height, audio, prefer_avc)).flatten();
+    let master = text.contains("#EXT-X-STREAM-INF");
+    let selected = master.then(|| select_master(&text, max_height, audio, prefer_avc)).flatten();
+    if master && selected.is_none() && crate::display::legacy_nvs_150m() {
+        return conn.write_all(b"HTTP/1.1 422 Unprocessable Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
     let body = rewrite_playlist(p, url, selected.as_deref().unwrap_or(&text), max_height);
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -983,6 +993,15 @@ fn fetch_bytes(url: &str) -> Option<Body> {
 
 #[cfg(test)]
 mod opening_tests {
+    #[test]
+    fn avc_only_hls_rejects_incompatible_variants() {
+        let incompatible = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=1920x1080,CODECS=\"vp09.00,mp4a.40.2\"\nvp9.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nunknown.m3u8\n";
+        assert!(super::select_master_with_policy(incompatible, 1080, None, false, true).is_none());
+        let mixed = format!("{incompatible}#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1280x720,CODECS=\"avc1.640028,mp4a.40.2\"\navc.m3u8\n");
+        let selected = super::select_master_with_policy(&mixed, 1080, None, false, true).unwrap();
+        assert!(selected.contains("avc.m3u8"));
+        assert!(!selected.contains("vp9.m3u8") && !selected.contains("unknown.m3u8"));
+    }
     use super::opening_media;
 
     const PLAYLIST: &str = "#EXTM3U

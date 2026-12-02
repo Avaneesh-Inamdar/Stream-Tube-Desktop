@@ -100,3 +100,16 @@ This does not cap stream quality, change GPU drawing, or change the hardware
 decoding preference for other adapters or standard builds. To check the actual
 decoder, look for `Using hardware decoding` or `Using software decoding` in
 the mpv log while the video is running.
+
+On that adapter only, the Legacy player selects H.264 for embedded video and
+does not fall back to VP9, AV1 or other video codecs. The quality menu lists
+H.264 variants; some videos or resolutions may not offer one. Other adapters
+and standard builds keep their codec preferences.
+
+A second native comparison used the same local H.264 1080p60 clip for each
+mode, the pinned libmpv software render API at 960x540, and null audio. Across
+roughly 20 seconds of media time, software decoding dropped 104 output frames
+vs. 989 with `dxva2-copy`. Requesting `dxva2` (native) fell back to software in
+that render API. Standalone Direct3D 9 output worked with software decoding,
+but `dxva2-copy` there also failed to keep up. Vulkan initialization returned
+`VK_ERROR_INCOMPATIBLE_DRIVER`; the pinned libmpv has no Direct3D 7 output.

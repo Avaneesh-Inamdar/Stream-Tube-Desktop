@@ -43,11 +43,8 @@ const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 const BACK_CACHE_SIZE: &str = "12MiB";
 
 fn playback_hwdec(enabled: bool) -> &'static str {
-    if !enabled {
-        return "no";
-    }
-    #[cfg(all(windows, feature = "windows-legacy"))]
-    if legacy_decode_is_slow() {
+    // Both hardware copy-back modes are slower than software decoding on the NVS 150M.
+    if !enabled || crate::display::legacy_nvs_150m() {
         return "no";
     }
     "auto-copy"
@@ -59,21 +56,6 @@ mod legacy_decode_tests {
     fn playback_respects_disabled_hardware_decoding() {
         assert_eq!(super::playback_hwdec(false), "no");
     }
-}
-
-#[cfg(all(windows, feature = "windows-legacy"))]
-fn legacy_decode_is_slow() -> bool {
-    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
-    static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SLOW.get_or_init(|| {
-        // On the NVS 150M, both hardware copy-back paths drop far more 1080p60 frames than software decoding.
-        let desc = unsafe {
-            CreateDXGIFactory1::<IDXGIFactory1>()
-                .and_then(|factory| factory.EnumAdapters1(0))
-                .and_then(|adapter| adapter.GetDesc1())
-        };
-        desc.is_ok_and(|desc| (desc.VendorId, desc.DeviceId) == (0x10de, 0x06ea))
-    })
 }
 
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
@@ -1282,7 +1264,7 @@ impl Player {
         );
         let mut opening = 0.0;
         let src = match selection {
-            Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
+            Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short || crate::display::legacy_nvs_150m() => {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
                 let source = super::proxy::playback_hls(url, self.quality, audio.as_deref(), self.recovering_picture);
                 if !is_short && !info.is_live && source != url {
@@ -1540,7 +1522,7 @@ impl Player {
         let mut q: Vec<u32> = self
             .streams
             .as_ref()
-            .map(|s| s.video.iter().filter(|f| f.height > 0).map(streams::fmt_class).collect())
+            .map(|s| s.video.iter().filter(|f| f.height > 0 && (!crate::display::legacy_nvs_150m() || streams::is_avc(&f.codecs))).map(streams::fmt_class).collect())
             .unwrap_or_default();
         q.sort_unstable_by(|a, b| b.cmp(a));
         q.dedup();

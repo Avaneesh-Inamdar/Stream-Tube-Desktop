@@ -255,7 +255,14 @@ impl Preview {
     }
 
     fn start(&mut self, info: &crate::api::types::StreamInfo, cx: &mut Context<Self>) {
-        let src = if info.hls_only {
+        let src = if crate::display::legacy_nvs_150m() {
+            match streams::playback_stream(info, 360, "h264", None, false, false) {
+                Some(streams::PlaybackStream::Hls(u)) => Some(crate::player::proxy::local_hls(u, 360, None)),
+                Some(streams::PlaybackStream::Muxed(m)) => Some(m.url.clone()),
+                Some(streams::PlaybackStream::Adaptive(v, _)) => streams::mpv_source(v, None, info.length_secs),
+                None => None,
+            }
+        } else if info.hls_only {
             info.hls_url.as_deref().map(|u| crate::player::proxy::local_hls(u, 360, None))
         } else if info.is_live || (info.video.is_empty() && info.muxed.is_empty()) {
             info.hls_url.clone()
