@@ -113,3 +113,7 @@ vs. 989 with `dxva2-copy`. Requesting `dxva2` (native) fell back to software in
 that render API. Standalone Direct3D 9 output worked with software decoding,
 but `dxva2-copy` there also failed to keep up. Vulkan initialization returned
 `VK_ERROR_INCOMPATIBLE_DRIVER`; the pinned libmpv has no Direct3D 7 output.
+
+Legacy restored windows draw their own content to the edges instead of showing
+the light Windows resize frame. The edges and corners remain resize handles;
+maximized windows retain the system work-area insets.

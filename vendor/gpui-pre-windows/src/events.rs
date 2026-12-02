@@ -862,7 +862,15 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
-        if !self.hide_title_bar || self.state.is_fullscreen() || wparam.0 == 0 {
+        if !self.hide_title_bar || self.state.is_fullscreen() {
+            return None;
+        }
+
+        // Keep the system's maximized insets, but cover the visible legacy resize frame when restored.
+        if self.is_resizable && crate::compat::legacy_mode() && !self.state.is_maximized() {
+            return Some(0);
+        }
+        if wparam.0 == 0 {
             return None;
         }
 
@@ -1052,6 +1060,38 @@ impl WindowsWindowInner {
             return None;
         }
 
+        let resize = self.hide_title_bar && self.is_resizable && !self.state.is_maximized();
+        let legacy = crate::compat::legacy_mode();
+        if resize && legacy {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(handle, &mut rect) }.is_ok() {
+                let dpi = crate::compat::window_dpi(handle);
+                let x = i32::from(lparam.signed_loword()) - rect.left;
+                let y = i32::from(lparam.signed_hiword()) - rect.top;
+                let frame_x = get_frame_thicknessx(dpi);
+                let frame_y = get_frame_thicknessy(dpi);
+                let hit = match (
+                    x < frame_x,
+                    x >= rect.right - rect.left - frame_x,
+                    y < frame_y,
+                    y >= rect.bottom - rect.top - frame_y,
+                ) {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, _, _, _) => HTLEFT,
+                    (_, true, _, _) => HTRIGHT,
+                    (_, _, true, _) => HTTOP,
+                    (_, _, _, true) => HTBOTTOM,
+                    _ => HTCLIENT,
+                };
+                if hit != HTCLIENT {
+                    return Some(hit as _);
+                }
+            }
+        }
+
         let callback = self.state.callbacks.hit_test_window_control.take();
         let drag_area = if let Some(mut callback) = callback {
             let area = callback();
@@ -1079,6 +1119,10 @@ impl WindowsWindowInner {
             return drag_area;
         }
 
+        if !resize || legacy {
+            return drag_area;
+        }
+
         let dpi = crate::compat::window_dpi(handle);
         // We do not use the OS title bar, so the default `DefWindowProcW` will only register a 1px edge for resizes
         // We need to calculate the frame thickness ourselves and do the hit test manually.
@@ -1090,11 +1134,7 @@ impl WindowsWindowInner {
         };
 
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-        if self.is_resizable
-            && !self.state.is_maximized()
-            && 0 <= cursor_point.y
-            && cursor_point.y <= frame_y
-        {
+        if 0 <= cursor_point.y && cursor_point.y <= frame_y {
             // x-axis actually goes from -frame_x to 0
             return Some(if cursor_point.x <= 0 {
                 HTTOPLEFT
