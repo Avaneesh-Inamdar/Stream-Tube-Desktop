@@ -172,9 +172,131 @@ fn parse_link_time(t: &str) -> Option<f64> {
     (num.is_empty()).then_some(total)
 }
 
+const SESSION_TABS_KEY: &str = "session_tabs";
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SavedTab {
+    route: Route,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    time: Option<f64>,
+    #[serde(default)]
+    paused: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SavedPlayback {
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    channel_name: String,
+    #[serde(default)]
+    channel_id: Option<String>,
+    #[serde(default)]
+    is_short: bool,
+    #[serde(default)]
+    time: f64,
+    #[serde(default)]
+    paused: bool,
+    #[serde(default)]
+    owner_tab: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct SavedSession {
+    tabs: Vec<SavedTab>,
+    #[serde(default)]
+    active_tab: usize,
+    #[serde(default)]
+    active_playback: Option<SavedPlayback>,
+}
+
+fn is_valid_route(route: &Route) -> bool {
+    !matches!(route, Route::Channel(id) | Route::Playlist(id) | Route::Watch { id, .. } if id.is_empty())
+}
+
+fn media_route_video_id(route: &Route) -> Option<&str> {
+    match route {
+        Route::Watch { id, .. } if !id.is_empty() => Some(id.as_str()),
+        Route::Shorts(Some(id)) if !id.is_empty() => Some(id.as_str()),
+        _ => None,
+    }
+}
+
+fn sanitize_saved_time(time: Option<f64>) -> Option<f64> {
+    time.filter(|t| t.is_finite() && *t > 1.0)
+}
+
+fn normalize_saved_session(session: SavedSession, arg_route: Option<Route>) -> Option<SavedSession> {
+    let mut index_map: Vec<Option<usize>> = vec![None; session.tabs.len()];
+    let mut tabs = Vec::new();
+    for (old_idx, mut tab) in session.tabs.into_iter().enumerate() {
+        if !is_valid_route(&tab.route) {
+            continue;
+        }
+        tab.time = sanitize_saved_time(tab.time);
+        if tabs.len() >= MAX_TABS {
+            break;
+        }
+        index_map[old_idx] = Some(tabs.len());
+        tabs.push(tab);
+    }
+    if tabs.is_empty() {
+        return None;
+    }
+    let mut active_tab = index_map
+        .get(session.active_tab)
+        .copied()
+        .flatten()
+        .unwrap_or_else(|| session.active_tab.min(tabs.len() - 1));
+    let mut active_playback = session.active_playback.and_then(|mut pb| {
+        if pb.id.is_empty() {
+            return None;
+        }
+        pb.time = if pb.time.is_finite() && pb.time > 0.0 { pb.time } else { 0.0 };
+        pb.owner_tab = pb.owner_tab.and_then(|old| index_map.get(old).copied().flatten());
+        Some(pb)
+    });
+    if let Some(route) = arg_route.filter(is_valid_route) {
+        if tabs.len() >= MAX_TABS {
+            let drop_idx = tabs
+                .iter()
+                .rposition(|t| !t.pinned)
+                .unwrap_or(tabs.len() - 1);
+            tabs.remove(drop_idx);
+            if drop_idx < active_tab {
+                active_tab -= 1;
+            } else if active_tab >= tabs.len() {
+                active_tab = tabs.len().saturating_sub(1);
+            }
+        }
+        let at = (active_tab + 1).min(tabs.len());
+        tabs.insert(
+            at,
+            SavedTab {
+                route,
+                pinned: false,
+                title: None,
+                time: None,
+                paused: false,
+            },
+        );
+        active_tab = at;
+        active_playback = None;
+    }
+    Some(SavedSession { tabs, active_tab, active_playback })
+}
+
 #[cfg(test)]
 mod link_tests {
-    use super::{Route, owner_tab_matches_target, parse_link_time, route_from_link};
+    use super::{
+        MAX_TABS, Route, SavedPlayback, SavedSession, SavedTab, normalize_saved_session,
+        owner_tab_matches_target, parse_link_time, route_from_link,
+    };
 
     #[test]
     fn links_keep_time_and_playlist() {
@@ -208,6 +330,91 @@ mod link_tests {
         assert!(owner_tab_matches_target(&shorts, &Route::Shorts(None)));
         assert!(!owner_tab_matches_target(&shorts, &standalone));
         assert!(!owner_tab_matches_target(&standalone, &shorts));
+    }
+
+    #[test]
+    fn session_restore_preserves_tabs_active_tab_and_playback_state() {
+        let session = SavedSession {
+            tabs: vec![
+                SavedTab {
+                    route: Route::Watch { id: String::new(), playlist: None, start: None },
+                    pinned: false,
+                    title: None,
+                    time: Some(20.0),
+                    paused: true,
+                },
+                SavedTab {
+                    route: Route::Watch { id: "vid1".into(), playlist: None, start: None },
+                    pinned: true,
+                    title: Some("First video".into()),
+                    time: Some(42.5),
+                    paused: true,
+                },
+                SavedTab {
+                    route: Route::Shorts(Some("sh1".into())),
+                    pinned: false,
+                    title: Some("Short clip".into()),
+                    time: Some(f64::NAN),
+                    paused: false,
+                },
+            ],
+            active_tab: 2,
+            active_playback: Some(SavedPlayback {
+                id: "vid1".into(),
+                title: "First video".into(),
+                channel_name: "Chan".into(),
+                channel_id: None,
+                is_short: false,
+                time: 42.5,
+                paused: true,
+                owner_tab: Some(1),
+            }),
+        };
+        let restored = normalize_saved_session(session, None).expect("valid session");
+        assert_eq!(restored.tabs.len(), 2);
+        assert_eq!(restored.active_tab, 1);
+        assert_eq!(restored.tabs[0].title.as_deref(), Some("First video"));
+        assert!(restored.tabs[0].pinned);
+        assert_eq!(restored.tabs[0].time, Some(42.5));
+        assert!(restored.tabs[0].paused);
+        assert_eq!(restored.tabs[1].time, None);
+        let pb = restored.active_playback.expect("playback kept");
+        assert_eq!(pb.owner_tab, Some(0));
+        assert!(pb.paused);
+    }
+
+    #[test]
+    fn session_restore_with_cli_link_keeps_tabs_and_respects_max_tabs() {
+        let tabs = (0..MAX_TABS)
+            .map(|i| SavedTab {
+                route: Route::Watch { id: format!("v{i}"), playlist: None, start: None },
+                pinned: i == 0,
+                title: Some(format!("Video {i}")),
+                time: Some(10.0),
+                paused: true,
+            })
+            .collect();
+        let session = SavedSession {
+            tabs,
+            active_tab: 1,
+            active_playback: Some(SavedPlayback {
+                id: "v1".into(),
+                title: "Video 1".into(),
+                channel_name: String::new(),
+                channel_id: None,
+                is_short: false,
+                time: 10.0,
+                paused: false,
+                owner_tab: Some(1),
+            }),
+        };
+        let cli = Route::Watch { id: "cli_vid".into(), playlist: None, start: Some(90.0) };
+        let restored = normalize_saved_session(session, Some(cli.clone())).expect("restored");
+        assert_eq!(restored.tabs.len(), MAX_TABS);
+        assert_eq!(restored.tabs[restored.active_tab].route, cli);
+        assert!(!restored.tabs[restored.active_tab].paused);
+        assert!(restored.tabs[0].pinned);
+        assert!(restored.active_playback.is_none());
     }
 }
 
@@ -245,6 +452,12 @@ pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
 pub fn open_in_new_tab(route: Route, switch: bool, window: &mut Window, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.new_tab(route, switch, window, cx));
+    }
+}
+
+pub fn save_session(cx: &App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.read(cx).save_session(cx);
     }
 }
 
@@ -362,6 +575,15 @@ pub fn sync_watch_route(id: String, cx: &mut App) {
                 cx.notify();
             }
         });
+    }
+}
+
+pub fn sync_shorts_route(page: EntityId, id: String, cx: &mut App) {
+    if id.is_empty() {
+        return;
+    }
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.update_shorts_route(page, id, cx));
     }
 }
 
@@ -632,6 +854,7 @@ struct Tab {
     /// left, so coming back resumes it with its queue (one player is shared)
     playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64)>,
     pending_queue: Option<PendingPlaylistQueue>,
+    start_paused: bool,
     pinned: bool,
     player: Option<Entity<Player>>,
     last_active: std::time::Instant,
@@ -647,6 +870,7 @@ impl Tab {
             forward: Vec::new(),
             playback: None,
             pending_queue: None,
+            start_paused: false,
             player: None,
             last_active: std::time::Instant::now(),
         }
@@ -1082,6 +1306,7 @@ impl AppView {
         }));
         window.on_window_should_close(cx, |window, cx| {
             crate::save_window_bounds(window, cx);
+            save_session(cx);
             if hide_to_tray(window) {
                 return false;
             }
@@ -1107,13 +1332,115 @@ impl AppView {
         cx.set_global(crate::ui::slot::PageClip::default());
         // a YouTube link passed on the command line opens directly
         let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
-        let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
-            "subscriptions" => Route::Subscriptions,
-            "history" => Route::History,
-            _ => Route::Home,
-        });
-        crate::perf::mark("app shell");
-        let page = build_page(&start, window, cx);
+        let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
+        let mut video_titles = std::collections::HashMap::new();
+        let mut channel_titles = std::collections::HashMap::new();
+        let mut tabs: Vec<Tab> = Vec::new();
+        let mut next_tab_id = 1u64;
+        let mut had_mini_video = false;
+        let saved_session = store::kv_get(SESSION_TABS_KEY)
+            .and_then(|s| serde_json::from_str::<SavedSession>(&s).ok())
+            .and_then(|s| normalize_saved_session(s, arg_route.clone()));
+        let (active_tab, start, page) = if let Some(session) = saved_session {
+            if let Some(pb) = &session.active_playback {
+                if !pb.id.is_empty() && !pb.title.is_empty() {
+                    video_titles.insert(pb.id.clone(), pb.title.clone());
+                }
+            }
+            for saved in &session.tabs {
+                let mut tab = Tab::new(next_tab_id, saved.route.clone(), saved.pinned);
+                next_tab_id += 1;
+                if let Some(title) = saved.title.clone().filter(|t| !t.is_empty()) {
+                    match &saved.route {
+                        Route::Watch { id, .. } | Route::Shorts(Some(id)) => {
+                            video_titles.insert(id.clone(), title.clone());
+                        }
+                        Route::Channel(id) => {
+                            channel_titles.insert(id.clone(), title.clone());
+                        }
+                        _ => {}
+                    }
+                    tab.cached_title = Some(title);
+                }
+                if let (Some(vid), Some(t)) = (media_route_video_id(&saved.route), saved.time) {
+                    tab.playback = Some((vid.to_string(), Vec::new(), None, t));
+                }
+                tab.start_paused = saved.paused;
+                tabs.push(tab);
+            }
+            let active_tab = session.active_tab;
+            let start = tabs[active_tab].route.clone();
+            crate::perf::mark("app shell");
+            let page = if Self::is_media_route(&start) {
+                tabs[active_tab].player = Some(p.clone());
+                tabs[active_tab].start_paused = false;
+                let matching_pb = session.active_playback.as_ref().filter(|pb| {
+                    pb.owner_tab == Some(active_tab) || media_route_video_id(&start) == Some(pb.id.as_str())
+                });
+                let start_paused = matching_pb
+                    .map(|pb| pb.paused)
+                    .unwrap_or(session.tabs[active_tab].paused);
+                let resume_time = matching_pb
+                    .and_then(|pb| (pb.time > 1.0).then_some(pb.time))
+                    .or(session.tabs[active_tab].time);
+                build_page_with_pause(&start, resume_time, start_paused, window, cx)
+            } else {
+                let page = build_page(&start, window, cx);
+                if let Some(pb) = session.active_playback {
+                    let owner = pb
+                        .owner_tab
+                        .filter(|&i| i < tabs.len() && (!independent_tab_playback || i == active_tab))
+                        .unwrap_or(active_tab);
+                    tabs[owner].player = Some(p.clone());
+                    tabs[owner].start_paused = false;
+                    let video = crate::api::types::VideoItem {
+                        id: pb.id.clone(),
+                        title: pb.title.clone(),
+                        channel_name: pb.channel_name.clone(),
+                        channel_id: pb.channel_id.clone(),
+                        thumbnail: crate::api::innertube::default_thumb(&pb.id),
+                        is_short: pb.is_short,
+                        ..Default::default()
+                    };
+                    let start_t = (pb.time > 1.0).then_some(pb.time);
+                    p.update(cx, |pl, cx| {
+                        if pb.paused {
+                            pl.play_paused(video, start_t, cx);
+                        } else {
+                            pl.play(video, start_t, cx);
+                        }
+                    });
+                    had_mini_video = Self::mini_video(p.read(cx)).is_some();
+                } else if independent_tab_playback {
+                    tabs[active_tab].player = Some(p.clone());
+                }
+                page
+            };
+            (active_tab, start, page)
+        } else {
+            let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
+                "subscriptions" => Route::Subscriptions,
+                "history" => Route::History,
+                _ => Route::Home,
+            });
+            crate::perf::mark("app shell");
+            let page = build_page(&start, window, cx);
+            let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            for r in pinned_routes.into_iter().take(MAX_TABS.saturating_sub(1)) {
+                tabs.push(Tab::new(next_tab_id, r, true));
+                next_tab_id += 1;
+            }
+            let active_tab = tabs.len();
+            let mut first = Tab::new(next_tab_id, start.clone(), false);
+            if independent_tab_playback || Self::is_media_route(&start) {
+                first.player = Some(p.clone());
+            }
+            tabs.push(first);
+            next_tab_id += 1;
+            (active_tab, start, page)
+        };
         super::history::refresh_current(cx, false);
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(super::history::REFRESH_INTERVAL).await;
@@ -1147,29 +1474,12 @@ impl AppView {
                 .detach();
             }
         }
-        let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        let mut tabs: Vec<Tab> = Vec::new();
-        let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
-        let mut next_tab_id = 1u64;
-        for r in pinned_routes.into_iter().take(MAX_TABS.saturating_sub(1)) {
-            tabs.push(Tab::new(next_tab_id, r, true));
-            next_tab_id += 1;
-        }
-        let active_tab = tabs.len();
-        let mut first = Tab::new(next_tab_id, start.clone(), false);
-        if independent_tab_playback || Self::is_media_route(&start) {
-            first.player = Some(p.clone());
-        }
-        tabs.push(first);
-        next_tab_id += 1;
         Self {
             tabs,
             active_tab,
             next_tab_id,
             independent_tab_playback,
-            had_mini_video: false,
+            had_mini_video,
             route: start,
             page,
             history: Vec::new(),
@@ -1191,8 +1501,8 @@ impl AppView {
             images,
             shown_video: None,
             sidebar_cache: None,
-            video_titles: Default::default(),
-            channel_titles: Default::default(),
+            video_titles,
+            channel_titles,
             shown_window_title: String::new(),
             last_bounds_save: std::time::Instant::now(),
             dialog: None,
@@ -1728,6 +2038,7 @@ impl AppView {
         }
         self.forward.clear();
         self.sync_window_title(window, cx);
+        self.save_session(cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1766,6 +2077,7 @@ impl AppView {
         if switch {
             self.switch_tab(at, window, cx);
         } else {
+            self.save_session(cx);
             toast(cx, t("Opened in a new tab"));
             cx.notify();
         }
@@ -1908,6 +2220,7 @@ impl AppView {
             self.activate_tab_player(index, cx);
         }
         let pending_queue = self.tabs[index].pending_queue.take();
+        let tab_start_paused = std::mem::take(&mut self.tabs[index].start_paused);
         let next = self.tabs[index].clone();
         self.route = next.route;
         self.history = next.history;
@@ -1965,16 +2278,23 @@ impl AppView {
                         shorts_page.update(cx, |s, cx| s.resume_playback(resume, start_paused, cx));
                         shorts_page.into()
                     }
-                    _ => build_page(&self.route.clone(), window, cx),
+                    _ => build_page_with_pause(&self.route.clone(), None, start_paused, window, cx),
                 }
             }
-            _ => build_page(&self.route.clone(), window, cx),
+            _ => {
+                let saved_shorts_time = match (&self.route, playback.as_ref()) {
+                    (Route::Shorts(Some(id)), Some((vid, _, _, time))) if id == vid && *time > 1.0 => Some(*time),
+                    _ => None,
+                };
+                build_page_with_pause(&self.route.clone(), saved_shorts_time, tab_start_paused, window, cx)
+            }
         };
         crate::ui::slot::clear_slot(cx);
         if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
         }
         self.sync_window_title(window, cx);
+        self.save_session(cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -2058,6 +2378,7 @@ impl AppView {
                 tab_player.update(cx, |p, cx| p.release_tab_engine(cx));
             }
         }
+        self.save_session(cx);
         cx.notify();
     }
 
@@ -2066,6 +2387,40 @@ impl AppView {
         if n > 1 {
             let i = (self.active_tab as isize + step).rem_euclid(n) as usize;
             self.switch_tab(i, window, cx);
+        }
+    }
+
+    fn update_shorts_route(&mut self, page: EntityId, id: String, cx: &mut Context<Self>) {
+        if self.page.entity_id() == page && matches!(self.route, Route::Shorts(_)) {
+            let next = Route::Shorts(Some(id));
+            if self.route != next {
+                self.route = next;
+                let title = self.cached_route_title(&self.route, self.tabs.get(self.active_tab), cx);
+                if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                    tab.route = self.route.clone();
+                    tab.cached_title = title;
+                }
+                self.save_session(cx);
+                cx.notify();
+            }
+            return;
+        }
+        for i in 0..self.tabs.len() {
+            if i == self.active_tab {
+                continue;
+            }
+            if self.tabs[i].page.as_ref().is_some_and(|p| p.entity_id() == page)
+                && matches!(self.tabs[i].route, Route::Shorts(_))
+            {
+                let next = Route::Shorts(Some(id));
+                if self.tabs[i].route != next {
+                    let title = self.cached_route_title(&next, self.tabs.get(i), cx);
+                    self.tabs[i].route = next;
+                    self.tabs[i].cached_title = title;
+                    cx.notify();
+                }
+                break;
+            }
         }
     }
 
@@ -2082,7 +2437,8 @@ impl AppView {
         }
         let mut tab_changed = false;
         for tab in &mut self.tabs {
-            if matches!(&tab.route, Route::Watch { id: tid, .. } if tid == id) && tab.cached_title.as_deref() != Some(title) {
+            let matches_tab = matches!(&tab.route, Route::Watch { id: tid, .. } | Route::Shorts(Some(tid)) if tid == id);
+            if matches_tab && tab.cached_title.as_deref() != Some(title) {
                 tab.cached_title = Some(title.to_string());
                 tab_changed = true;
             }
@@ -2139,8 +2495,14 @@ impl AppView {
         if let Some(title) = self.video_titles.get(id) {
             return Some(title.clone());
         }
-        tab.filter(|t| matches!(&t.route, Route::Watch { id: tid, .. } if tid == id))
+        tab.filter(|t| matches!(&t.route, Route::Watch { id: tid, .. } | Route::Shorts(Some(tid)) if tid == id))
             .and_then(|t| t.cached_title.clone())
+    }
+
+    fn resolve_shorts_fallback_title(&self, tab: Option<&Tab>, cx: &App) -> Option<String> {
+        let tab_player = tab.and_then(|t| t.player.as_ref())?;
+        let p = tab_player.read(cx);
+        p.video.as_ref().filter(|v| v.is_short && !v.title.is_empty()).map(|v| v.title.clone())
     }
 
     fn resolve_channel_title(&self, id: &str, tab: Option<&Tab>) -> Option<String> {
@@ -2160,7 +2522,8 @@ impl AppView {
 
     fn cached_route_title(&self, route: &Route, tab: Option<&Tab>, cx: &App) -> Option<String> {
         match route {
-            Route::Watch { id, .. } => self.resolve_video_title(id, tab, cx),
+            Route::Watch { id, .. } | Route::Shorts(Some(id)) => self.resolve_video_title(id, tab, cx),
+            Route::Shorts(None) => self.resolve_shorts_fallback_title(tab, cx),
             Route::Channel(id) => self.resolve_channel_title(id, tab),
             _ => None,
         }
@@ -2185,6 +2548,8 @@ impl AppView {
         let tab = self.tabs.get(index);
         match route {
             Route::Watch { id, .. } => self.resolve_video_title(id, tab, cx).unwrap_or_else(|| t("Video").into()),
+            Route::Shorts(Some(id)) => self.resolve_video_title(id, tab, cx).unwrap_or_else(|| route.title()),
+            Route::Shorts(None) => self.resolve_shorts_fallback_title(tab, cx).unwrap_or_else(|| route.title()),
             Route::Channel(id) => self.resolve_channel_title(id, tab).unwrap_or_else(|| t("Channel").into()),
             r => r.title(),
         }
@@ -2216,10 +2581,95 @@ impl AppView {
         store::kv_set("pinned_tabs", &serde_json::to_string(&pinned).unwrap_or_default());
     }
 
+    fn build_saved_session(&self, cx: &App) -> SavedSession {
+        let mut tabs = Vec::with_capacity(self.tabs.len());
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let raw_route = if i == self.active_tab { &self.route } else { &tab.route };
+            let mut route = raw_route.clone();
+            let mut time = None;
+            let mut paused = tab.start_paused;
+            let mut player_title = None;
+            if let Some(tp) = &tab.player {
+                let p = tp.read(cx);
+                if let Some(v) = p.video.as_ref().filter(|v| !v.id.is_empty()) {
+                    if matches!(&route, Route::Watch { id, .. } if id != &v.id) {
+                        route = Route::Watch { id: v.id.clone(), playlist: None, start: None };
+                    } else if matches!(&route, Route::Shorts(cur) if cur.as_deref() != Some(v.id.as_str())) {
+                        route = Route::Shorts(Some(v.id.clone()));
+                    }
+                    if Self::is_media_route(&route) && media_route_video_id(&route) == Some(v.id.as_str()) {
+                        time = if !p.eof && p.time.is_finite() && p.time > 1.0 {
+                            Some(p.time)
+                        } else if p.loading {
+                            tab.playback
+                                .as_ref()
+                                .filter(|(vid, _, _, t)| vid == &v.id && t.is_finite() && *t > 1.0)
+                                .map(|(_, _, _, t)| *t)
+                        } else {
+                            None
+                        };
+                        paused = p.paused || p.eof;
+                        if !v.title.is_empty() {
+                            player_title = Some(v.title.clone());
+                        }
+                    }
+                }
+            }
+            if time.is_none() {
+                if let (Some(vid), Some((pvid, _, _, t))) = (media_route_video_id(&route), tab.playback.as_ref()) {
+                    if vid == pvid && t.is_finite() && *t > 1.0 {
+                        time = Some(*t);
+                        paused = true;
+                    }
+                }
+            }
+            let title = self.cached_route_title(&route, Some(tab), cx).or(player_title);
+            tabs.push(SavedTab { route, pinned: tab.pinned, title, time, paused });
+        }
+        let active_pl = player(cx);
+        let active_playback = {
+            let p = active_pl.read(cx);
+            p.video.as_ref().filter(|v| !v.id.is_empty()).map(|v| {
+                let owner_tab = self.tabs.iter().position(|t| t.player.as_ref() == Some(&active_pl));
+                let saved_time = if !p.eof && p.time.is_finite() && p.time > 1.0 {
+                    p.time
+                } else if p.loading {
+                    owner_tab
+                        .and_then(|idx| self.tabs.get(idx))
+                        .and_then(|t| t.playback.as_ref())
+                        .filter(|(vid, _, _, t)| vid == &v.id && t.is_finite() && *t > 1.0)
+                        .map(|(_, _, _, t)| *t)
+                        .unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                SavedPlayback {
+                    id: v.id.clone(),
+                    title: v.title.clone(),
+                    channel_name: v.channel_name.clone(),
+                    channel_id: v.channel_id.clone(),
+                    is_short: v.is_short,
+                    time: saved_time,
+                    paused: p.paused || p.eof,
+                    owner_tab,
+                }
+            })
+        };
+        SavedSession { tabs, active_tab: self.active_tab, active_playback }
+    }
+
+    pub fn save_session(&self, cx: &App) {
+        let session = self.build_saved_session(cx);
+        if let Ok(json) = serde_json::to_string(&session) {
+            store::kv_set(SESSION_TABS_KEY, &json);
+        }
+    }
+
     fn toggle_pin_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.get_mut(index) {
             tab.pinned = !tab.pinned;
             self.save_pinned_tabs();
+            self.save_session(cx);
             cx.notify();
         }
     }
@@ -2417,6 +2867,7 @@ impl AppView {
             }
             self.resume_watch_after_history(window, cx);
             self.sync_window_title(window, cx);
+            self.save_session(cx);
             cx.notify();
         }
     }
@@ -2432,6 +2883,7 @@ impl AppView {
             }
             self.resume_watch_after_history(window, cx);
             self.sync_window_title(window, cx);
+            self.save_session(cx);
             cx.notify();
         }
     }
@@ -4563,10 +5015,20 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
 }
 
 fn build_page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
+    build_page_with_pause(route, None, false, window, cx)
+}
+
+fn build_page_with_pause(
+    route: &Route,
+    resume_time: Option<f64>,
+    start_paused: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     match route {
         Route::Home => cx.new(|cx| home::HomePage::new(0, window, cx)).into(),
         Route::Explore(i) => cx.new(|cx| home::HomePage::new(i + 1, window, cx)).into(),
-        Route::Shorts(id) => cx.new(|cx| shorts::ShortsPage::new(id.clone(), window, cx)).into(),
+        Route::Shorts(id) => cx.new(|cx| shorts::ShortsPage::new(id.clone(), resume_time, start_paused, window, cx)).into(),
         Route::Subscriptions => cx.new(|cx| subscriptions::FeedPage::new(window, cx)).into(),
         Route::Channels => cx.new(|cx| subscriptions::ChannelsPage::new(window, cx)).into(),
         Route::History => cx.new(|cx| library::HistoryPage::new(window, cx)).into(),
@@ -4576,7 +5038,7 @@ fn build_page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
         Route::Search(q) => cx.new(|cx| search::SearchPage::new(q.clone(), window, cx)).into(),
         Route::Channel(id) => cx.new(|cx| channel::ChannelPage::new(id.clone(), window, cx)).into(),
         Route::Watch { id, playlist, start } => {
-            cx.new(|cx| watch::WatchPage::new(id.clone(), playlist.clone(), *start, window, cx)).into()
+            cx.new(|cx| watch::WatchPage::new(id.clone(), playlist.clone(), resume_time.or(*start), start_paused, window, cx)).into()
         }
         Route::Settings => cx.new(|cx| settings::SettingsPage::new(window, cx)).into(),
         Route::Downloads => cx.new(|cx| downloads::DownloadsPage::new(window, cx)).into(),

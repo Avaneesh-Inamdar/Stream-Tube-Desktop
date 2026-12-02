@@ -402,7 +402,7 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
 
 fn remember_route_title(route: &Route, title: &str, cx: &mut App) {
     match route {
-        Route::Watch { id, .. } => remember_video_title(id, title, cx),
+        Route::Watch { id, .. } | Route::Shorts(Some(id)) => remember_video_title(id, title, cx),
         Route::Channel(id) => remember_channel_title(id, title, cx),
         _ => {}
     }

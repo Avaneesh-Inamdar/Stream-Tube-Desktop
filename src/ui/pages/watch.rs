@@ -101,7 +101,14 @@ fn jump_to(t: f64, window: &mut Window, cx: &mut App) {
 }
 
 impl WatchPage {
-    pub fn new(id: String, playlist_id: Option<String>, start: Option<f64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        id: String,
+        playlist_id: Option<String>,
+        start: Option<f64>,
+        start_paused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let pl = player(cx);
         let sub = cx.subscribe(&pl, |this: &mut Self, _, ev: &PlayerEvent, cx| {
             match ev {
@@ -138,7 +145,11 @@ impl WatchPage {
                 } else {
                     p.reset_queue();
                 }
-                p.play(stub, start, cx);
+                if start_paused {
+                    p.play_paused(stub, start, cx);
+                } else {
+                    p.play(stub, start, cx);
+                }
             });
         } else if let Some(t) = start {
             pl.update(cx, |p, _| p.seek_to(t));

@@ -217,6 +217,10 @@ fn main() {
             })
             .detach();
             cx.on_app_quit(|cx| {
+                ui::app::save_session(cx);
+                for player in player::controller::tab_players(cx) {
+                    player.update(cx, |p, _| p.save_progress(true));
+                }
                 flush_watch_history(cx);
                 async {}
             })

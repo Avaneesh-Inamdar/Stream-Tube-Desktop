@@ -27,6 +27,7 @@ pub struct ShortsPage {
     loading: bool,
     initial_play: bool,
     initial_play_paused: bool,
+    initial_start: Option<f64>,
     next_meta: Option<String>,
     votes: HashMap<String, services::Votes>,
     slide: Option<ShortSlide>,
@@ -54,10 +55,15 @@ impl ShortsPage {
     fn subscribe_player(playback: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
         cx.subscribe(playback, |this: &mut Self, pl, ev: &PlayerEvent, cx| {
             if matches!(ev, PlayerEvent::Loaded) {
-                if let Some(short) = this.list.get_mut(this.idx).filter(|v| v.title.trim().is_empty()) {
+                if let Some(short) = this.list.get_mut(this.idx) {
                     if let Some(video) = pl.read(cx).video.as_ref().filter(|v| v.id == short.id && !v.title.trim().is_empty()) {
-                        short.title.clone_from(&video.title);
-                        cx.notify();
+                        let id = video.id.clone();
+                        let title = video.title.clone();
+                        if short.title.trim().is_empty() {
+                            short.title.clone_from(&title);
+                            cx.notify();
+                        }
+                        cx.defer(move |cx| crate::ui::app::remember_video_title(&id, &title, cx));
                     }
                 }
             }
@@ -72,7 +78,13 @@ impl ShortsPage {
         })
     }
 
-    pub fn new(start: Option<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        start: Option<String>,
+        start_time: Option<f64>,
+        start_paused: bool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let playback = player(cx);
         let sub = Self::subscribe_player(&playback, cx);
         cx.on_release(|this, cx| {
@@ -87,7 +99,8 @@ impl ShortsPage {
             idx: 0,
             loading: true,
             initial_play: true,
-            initial_play_paused: false,
+            initial_play_paused: start_paused,
+            initial_start: start_time.filter(|t| t.is_finite() && *t > 1.0),
             next_meta: None,
             votes: HashMap::new(),
             slide: None,
@@ -199,8 +212,18 @@ impl ShortsPage {
     fn play_current_with_pause(&mut self, start: Option<f64>, start_paused: bool, cx: &mut Context<Self>) {
         self.initial_play = false;
         self.initial_play_paused = false;
+        self.initial_start = None;
         let Some(mut v) = self.list.get(self.idx).cloned() else { return };
         v.is_short = true;
+        let page_id = cx.entity_id();
+        let sync_id = v.id.clone();
+        let sync_title = (!v.title.trim().is_empty()).then(|| v.title.clone());
+        cx.defer(move |cx| {
+            if let Some(title) = sync_title {
+                crate::ui::app::remember_video_title(&sync_id, &title, cx);
+            }
+            crate::ui::app::sync_shorts_route(page_id, sync_id, cx);
+        });
         let pl = self.player.clone();
         pl.update(cx, |p, cx| {
             p.queue.clear();
@@ -293,6 +316,12 @@ impl ShortsPage {
             let _ = this.update(cx, |t, cx| {
                 match res {
                     Ok(w) => {
+                        if !w.title.trim().is_empty() {
+                            crate::ui::app::remember_video_title(&id, &w.title, cx);
+                        }
+                        if !w.channel.id.is_empty() && !w.channel.name.is_empty() {
+                            crate::ui::app::remember_channel_title(&w.channel.id, &w.channel.name, cx);
+                        }
                         if let Some(v) = t.list.iter_mut().find(|v| v.id == id) {
                             if v.title.is_empty() {
                                 v.title = w.title.clone();
@@ -717,7 +746,8 @@ impl Render for ShortsPage {
             // Let the page paint before initializing mpv, including when opening a Short by URL.
             cx.on_next_frame(window, |page, _, cx| {
                 if page.initial_play && crate::ui::app::is_current_page(cx.entity_id(), cx) {
-                    page.play_current_with_pause(Some(0.0), page.initial_play_paused, cx);
+                    let start = page.initial_start.take().or(Some(0.0));
+                    page.play_current_with_pause(start, page.initial_play_paused, cx);
                 }
             });
         }
