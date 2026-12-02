@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod api;
 mod assets;
+mod discord;
 mod display;
 mod downloads;
 mod feed;
@@ -171,6 +172,7 @@ fn main() {
                 cx.new(|_| ui::app::Shell::new(app))
             })
             .expect("failed to open window");
+            discord::init(cx);
             perf::mark("window open");
             ui::app_icon::apply(cx);
             links::register_scheme();

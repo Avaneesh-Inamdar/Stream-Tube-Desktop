@@ -22,6 +22,8 @@ pub struct Settings {
     pub accent: u32,
     pub start_page: String,
     pub minimize_to_tray: bool,
+    /// show the video being watched on the Discord profile
+    pub discord_presence: bool,
     pub grid_columns: u32,
     pub up_next_thumbnail_width: u32,
     // Region
@@ -176,6 +178,7 @@ impl Default for Settings {
             accent: 0xff0033,
             start_page: "home".into(),
             minimize_to_tray: false,
+            discord_presence: true,
             grid_columns: 0,
             up_next_thumbnail_width: DEFAULT_UP_NEXT_THUMBNAIL_WIDTH,
             region: "US".into(),
