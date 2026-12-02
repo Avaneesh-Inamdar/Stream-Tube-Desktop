@@ -225,6 +225,12 @@ pub fn remember_channel_title(id: &str, name: &str, cx: &mut App) {
     }
 }
 
+pub fn prepare_media_tab_player(cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.ensure_media_tab_player(cx));
+    }
+}
+
 pub fn go_back(window: &mut Window, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.back(window, cx));
@@ -1646,6 +1652,9 @@ impl AppView {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
         if Self::is_media_route(&route) {
+            if self.reopen_playing_media_tab(&route, window, cx) {
+                return;
+            }
             self.ensure_media_tab_player(cx);
         }
         let page = build_page(&route, window, cx);
@@ -1691,6 +1700,60 @@ impl AppView {
 
     fn is_media_route(route: &Route) -> bool {
         matches!(route, Route::Watch { .. } | Route::Shorts(_))
+    }
+
+    fn reopen_playing_media_tab(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.independent_tab_playback {
+            return false;
+        }
+        let (target_id, start) = match route {
+            Route::Watch { id, start, .. } => (id.as_str(), *start),
+            Route::Shorts(Some(id)) => (id.as_str(), None),
+            _ => return false,
+        };
+        let active = player(cx);
+        if active.read(cx).video.as_ref().map(|v| v.id.as_str()) != Some(target_id) {
+            return false;
+        }
+        if self.tabs[self.active_tab].player.as_ref() == Some(&active) {
+            return false;
+        }
+        let Some(owner) = self
+            .tabs
+            .iter()
+            .enumerate()
+            .find(|&(i, t)| i != self.active_tab && t.player.as_ref() == Some(&active))
+            .map(|(i, _)| i)
+        else {
+            return false;
+        };
+        let owner_showing_target = match (&self.tabs[owner].route, route) {
+            (Route::Watch { id: oid, .. }, Route::Watch { id, .. }) => oid == id,
+            (Route::Shorts(_), Route::Shorts(_)) => true,
+            _ => false,
+        };
+        if owner_showing_target {
+            if let Some(t) = start {
+                active.update(cx, |p, _| p.seek_to(t));
+            }
+            self.switch_tab(owner, window, cx);
+            return true;
+        }
+        // The former owner tab moved on to a browsing page: hand the live player
+        // to the active tab so `WatchPage::new` reattaches to it seamlessly.
+        self.tabs[owner].player = None;
+        if let Some(old_player) = self.tabs[self.active_tab].player.replace(active) {
+            if !self.tabs.iter().any(|t| t.player.as_ref() == Some(&old_player)) {
+                if crate::ui::pip::owner(cx).as_ref() == Some(&old_player) {
+                    if let Some(pip) = crate::ui::pip::handle(cx) {
+                        let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
+                    }
+                }
+                old_player.update(cx, |p, cx| p.release_tab_engine(cx));
+            }
+        }
+        self.tabs[self.active_tab].last_active = std::time::Instant::now();
+        false
     }
 
     /// Ensures the active tab owns a dedicated player before starting playback
@@ -1895,6 +1958,7 @@ impl AppView {
                         .clone()
                         .unwrap_or_else(|| new_tab_player(cx));
                     set_active_player(replacement.clone(), cx);
+                    replacement.update(cx, |p, cx| p.set_foreground(true, cx));
                     self.had_mini_video = Self::mini_video(replacement.read(cx)).is_some();
                     self.player_observer = Self::observe_current_player(&replacement, cx);
                     self.main_view = cx.new(|cx| PlayerView::new(replacement.clone(), false, cx));
@@ -2219,19 +2283,28 @@ impl AppView {
         if Self::is_media_route(&self.route) {
             self.ensure_media_tab_player(cx);
         }
-        if let Route::Watch { id, .. } = &self.route {
-            let id = id.clone();
-            let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
-            if playing.as_deref() != Some(id.as_str()) {
-                let prev = self.page.clone();
-                self.page = match prev.downcast::<watch::WatchPage>() {
-                    Ok(watch_page) if watch_page.read(cx).matches_video(&id) => {
-                        watch_page.update(cx, |w, cx| w.resume_playback(None, false, cx));
-                        watch_page.into()
-                    }
-                    _ => build_page(&self.route.clone(), window, cx),
-                };
+        match &self.route {
+            Route::Watch { id, start, .. } => {
+                let id = id.clone();
+                let start = *start;
+                let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
+                if playing.as_deref() != Some(id.as_str()) {
+                    let prev = self.page.clone();
+                    self.page = match prev.downcast::<watch::WatchPage>() {
+                        Ok(watch_page) if watch_page.read(cx).matches_video(&id) => {
+                            watch_page.update(cx, |w, cx| w.resume_playback(start, false, cx));
+                            watch_page.into()
+                        }
+                        _ => build_page(&self.route.clone(), window, cx),
+                    };
+                }
             }
+            Route::Shorts(_) => {
+                if player(cx).read(cx).video.is_none() {
+                    self.page = build_page(&self.route.clone(), window, cx);
+                }
+            }
+            _ => {}
         }
     }
 

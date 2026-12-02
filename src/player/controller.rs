@@ -1080,6 +1080,8 @@ impl Player {
             cx.drop_image(old, None);
         }
         let _ = mpv.command(&["stop"]);
+        mpv.set_flag("pause", start_paused);
+        self.update_paused(start_paused);
         store::history_add(&video);
         self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), serial);
         self.sync_idle(cx);
@@ -1170,10 +1172,7 @@ impl Player {
                             .and_then(store::channel_speed)
                             .unwrap_or(s.default_speed);
                         p.speed = speed;
-                        if start_paused {
-                            p.update_paused(true);
-                        }
-                        p.load_current(resume, start_paused, cx);
+                        p.load_current(resume, true, cx);
                     }
                     Err(e) => {
                         p.loading = false;
@@ -1219,7 +1218,7 @@ impl Player {
                 match res {
                     Ok(info) if info.is_live && info.hls_url.is_some() => {
                         p.streams = Some(Arc::new(info));
-                        p.load_current(None, false, cx);
+                        p.load_current(None, true, cx);
                     }
                     _ => {
                         // the broadcast ended: carry on as a finished video
@@ -1255,7 +1254,7 @@ impl Player {
                             p.storyboard = info.storyboard.clone();
                         }
                         p.streams = Some(Arc::new(info));
-                        p.load_current(resume, false, cx);
+                        p.load_current(resume, true, cx);
                     }
                     Err(e) => {
                         p.loading = false;

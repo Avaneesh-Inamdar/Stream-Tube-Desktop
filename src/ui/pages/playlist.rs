@@ -353,16 +353,22 @@ impl PlaylistPage {
             idx = 0;
         }
         let first = q[idx].id.clone();
+        let first_title = q[idx].title.clone();
         let continuation = self.continuation.clone();
         let authed = self.authed;
-        if continuation.is_some() {
-            // Hand off remaining pages to the player so both do not fetch in parallel.
-            self.load_serial += 1;
-            self.loading_more = false;
+        let in_background = window.modifiers().secondary(cx);
+        if !in_background {
+            if continuation.is_some() {
+                // Hand off remaining pages to the player so both do not fetch in parallel.
+                self.load_serial += 1;
+                self.loading_more = false;
+            }
+            crate::ui::app::prepare_media_tab_player(cx);
+            player(cx).update(cx, |p, cx| {
+                p.set_playlist_queue(q, idx, continuation, authed, shuffle, cx);
+            });
         }
-        player(cx).update(cx, |p, cx| {
-            p.set_playlist_queue(q, idx, continuation, authed, shuffle, cx);
-        });
+        crate::ui::app::remember_video_title(&first, &first_title, cx);
         let list = if shuffle { None } else { Some(self.playlist_param()) };
         navigate(Route::Watch { id: first, playlist: list, start: None }, window, cx);
     }
