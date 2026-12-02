@@ -115,17 +115,15 @@ impl Controller {
                     let weak = Rc::downgrade(ctrl);
                     let task = cx.spawn(async move |cx| loop {
                         cx.background_executor().timer(Duration::from_millis(80)).await;
-                        let keep_going = cx
-                            .update(|_| {
-                                let Some(ctrl) = weak.upgrade() else { return false };
-                                let mut this = ctrl.borrow_mut();
-                                if this.throttle.published != ProgressState::Indeterminate {
-                                    return false;
-                                }
-                                this.backend.tick_indeterminate();
-                                true
-                            })
-                            .unwrap_or(false);
+                        let keep_going = cx.update(|_| {
+                            let Some(ctrl) = weak.upgrade() else { return false };
+                            let mut this = ctrl.borrow_mut();
+                            if this.throttle.published != ProgressState::Indeterminate {
+                                return false;
+                            }
+                            this.backend.tick_indeterminate();
+                            true
+                        });
                         if !keep_going {
                             break;
                         }
