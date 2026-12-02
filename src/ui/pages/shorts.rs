@@ -26,6 +26,7 @@ pub struct ShortsPage {
     idx: usize,
     loading: bool,
     initial_play: bool,
+    initial_play_paused: bool,
     next_meta: Option<String>,
     votes: HashMap<String, services::Votes>,
     slide: Option<ShortSlide>,
@@ -50,9 +51,8 @@ pub struct ShortsPage {
 }
 
 impl ShortsPage {
-    pub fn new(start: Option<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let playback = player(cx);
-        let sub = cx.subscribe(&playback, |this: &mut Self, pl, ev: &PlayerEvent, cx| {
+    fn subscribe_player(playback: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(playback, |this: &mut Self, pl, ev: &PlayerEvent, cx| {
             if matches!(ev, PlayerEvent::Loaded) {
                 if let Some(short) = this.list.get_mut(this.idx).filter(|v| v.title.trim().is_empty()) {
                     if let Some(video) = pl.read(cx).video.as_ref().filter(|v| v.id == short.id && !v.title.trim().is_empty()) {
@@ -69,7 +69,12 @@ impl ShortsPage {
                     this.step(1, cx);
                 }
             }
-        });
+        })
+    }
+
+    pub fn new(start: Option<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let playback = player(cx);
+        let sub = Self::subscribe_player(&playback, cx);
         cx.on_release(|this, cx| {
             this.clear_slide(None, cx);
             let l = store::settings_snapshot().loop_video;
@@ -82,6 +87,7 @@ impl ShortsPage {
             idx: 0,
             loading: true,
             initial_play: true,
+            initial_play_paused: false,
             next_meta: None,
             votes: HashMap::new(),
             slide: None,
@@ -167,8 +173,32 @@ impl ShortsPage {
         s
     }
 
+    pub fn resume_playback(&mut self, resume: Option<(&str, f64)>, start_paused: bool, cx: &mut Context<Self>) {
+        let playback = player(cx);
+        if self.player != playback {
+            self.player = playback.clone();
+            self._sub = Self::subscribe_player(&playback, cx);
+        }
+        if let Some(current) = self.list.get(self.idx) {
+            let start = resume
+                .filter(|(vid, time)| *vid == current.id && *time > 1.0)
+                .map(|(_, time)| time)
+                .or(Some(0.0));
+            self.play_current_with_pause(start, start_paused, cx);
+        } else {
+            self.initial_play = true;
+            self.initial_play_paused = start_paused;
+            cx.notify();
+        }
+    }
+
     fn play_current(&mut self, cx: &mut Context<Self>) {
+        self.play_current_with_pause(Some(0.0), false, cx);
+    }
+
+    fn play_current_with_pause(&mut self, start: Option<f64>, start_paused: bool, cx: &mut Context<Self>) {
         self.initial_play = false;
+        self.initial_play_paused = false;
         let Some(mut v) = self.list.get(self.idx).cloned() else { return };
         v.is_short = true;
         let pl = self.player.clone();
@@ -181,8 +211,10 @@ impl ShortsPage {
                 if let Some(cur) = p.video.as_mut() {
                     cur.is_short = true;
                 }
+            } else if start_paused {
+                p.play_paused(v.clone(), start, cx);
             } else {
-                p.play(v.clone(), Some(0.0), cx);
+                p.play(v.clone(), start, cx);
             }
         });
         self.fetch_meta(v.id.clone(), cx);
@@ -685,7 +717,7 @@ impl Render for ShortsPage {
             // Let the page paint before initializing mpv, including when opening a Short by URL.
             cx.on_next_frame(window, |page, _, cx| {
                 if page.initial_play && crate::ui::app::is_current_page(cx.entity_id(), cx) {
-                    page.play_current(cx);
+                    page.play_current_with_pause(Some(0.0), page.initial_play_paused, cx);
                 }
             });
         }

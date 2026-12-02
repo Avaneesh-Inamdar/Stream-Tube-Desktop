@@ -563,6 +563,9 @@ impl Player {
                 }
                 self.loading = false;
                 self.eof = false;
+                if let Some(mpv) = &self.mpv {
+                    mpv.set_flag("pause", self.paused);
+                }
                 self.apply_caption();
                 cx.emit(PlayerEvent::Loaded);
                 cx.notify();
@@ -614,8 +617,10 @@ impl Player {
                     }
                     ("duration", PropValue::Double(d)) => self.duration = d,
                     ("pause", PropValue::Flag(b)) => {
-                        self.update_paused(b);
-                        self.frame_progress = None;
+                        if !self.loading {
+                            self.update_paused(b);
+                            self.frame_progress = None;
+                        }
                     }
                     ("eof-reached", PropValue::Flag(b)) => {
                         if b {
@@ -884,7 +889,7 @@ impl Player {
         } else {
             self.recovering_picture = true;
             eprintln!("[player] Video frames stalled while playback advanced. Reopening at {:.1}s with software decoding.", self.time);
-            self.load_current(Some(self.time), true, cx);
+            self.load_current(Some(self.time), cx);
         }
         true
     }
@@ -1047,6 +1052,7 @@ impl Player {
         self.finish_playback_history();
         let Some(mpv) = self.ensure_mpv(cx) else {
             self.video = Some(video);
+            self.update_paused(start_paused);
             self.sync_idle(cx);
             cx.notify();
             return;
@@ -1172,7 +1178,7 @@ impl Player {
                             .and_then(store::channel_speed)
                             .unwrap_or(s.default_speed);
                         p.speed = speed;
-                        p.load_current(resume, true, cx);
+                        p.load_current(resume, cx);
                     }
                     Err(e) => {
                         p.loading = false;
@@ -1218,7 +1224,7 @@ impl Player {
                 match res {
                     Ok(info) if info.is_live && info.hls_url.is_some() => {
                         p.streams = Some(Arc::new(info));
-                        p.load_current(None, true, cx);
+                        p.load_current(None, cx);
                     }
                     _ => {
                         // the broadcast ended: carry on as a finished video
@@ -1254,7 +1260,7 @@ impl Player {
                             p.storyboard = info.storyboard.clone();
                         }
                         p.streams = Some(Arc::new(info));
-                        p.load_current(resume, true, cx);
+                        p.load_current(resume, cx);
                     }
                     Err(e) => {
                         p.loading = false;
@@ -1269,7 +1275,7 @@ impl Player {
     }
 
     /// (Re)loads current streams into mpv with current quality/audio settings.
-    fn load_current(&mut self, start: Option<f64>, keep_pause: bool, cx: &mut Context<Self>) {
+    fn load_current(&mut self, start: Option<f64>, cx: &mut Context<Self>) {
         // mpv restores file-local options when the previous file closes.
         self.seek_cache_target = None;
         self.seek_disk_bytes = 0;
@@ -1351,11 +1357,12 @@ impl Player {
         if let Some(t) = start.filter(|t| *t > 0.0) {
             opts.push(format!("start={t}"));
         }
-        if keep_pause && was_paused {
+        if was_paused {
             opts.push("pause=yes".into());
         } else {
             opts.push("pause=no".into());
         }
+        mpv.set_flag("pause", was_paused);
         if let Some(v) = &self.video {
             opts.push(mpv_media_title_option(&v.title));
         }
@@ -1530,13 +1537,13 @@ impl Player {
         }
         self.quality = q;
         let t = self.time;
-        self.load_current(Some(t), true, cx);
+        self.load_current(Some(t), cx);
     }
 
     pub fn set_audio_track(&mut self, lang: Option<String>, cx: &mut Context<Self>) {
         self.audio_track = lang;
         let t = self.time;
-        self.load_current(Some(t), true, cx);
+        self.load_current(Some(t), cx);
     }
 
     pub fn set_audio_only(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -1546,7 +1553,7 @@ impl Player {
             cx.drop_image(old, None);
         }
         let t = self.time;
-        self.load_current(Some(t), true, cx);
+        self.load_current(Some(t), cx);
     }
 
     pub fn available_qualities(&self) -> Vec<u32> {

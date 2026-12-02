@@ -1,7 +1,6 @@
 use crate::api::innertube;
 use crate::i18n::{t, tf};
 use crate::api::types::*;
-use crate::player::controller::player;
 use crate::store;
 use crate::ui::app::{Route, confirm, navigate, prompt_text};
 use crate::ui::cards::*;
@@ -353,24 +352,33 @@ impl PlaylistPage {
             idx = 0;
         }
         let first = q[idx].id.clone();
+        if first.is_empty() {
+            return;
+        }
         let first_title = q[idx].title.clone();
         let continuation = self.continuation.clone();
         let authed = self.authed;
         let in_background = window.modifiers().secondary(cx);
-        if !in_background {
-            if continuation.is_some() {
-                // Hand off remaining pages to the player so both do not fetch in parallel.
-                self.load_serial += 1;
-                self.loading_more = false;
-            }
-            crate::ui::app::prepare_media_tab_player(cx);
-            player(cx).update(cx, |p, cx| {
-                p.set_playlist_queue(q, idx, continuation, authed, shuffle, cx);
-            });
+        if !in_background && continuation.is_some() {
+            // Hand off remaining pages to the player so both do not fetch in parallel.
+            self.load_serial += 1;
+            self.loading_more = false;
         }
         crate::ui::app::remember_video_title(&first, &first_title, cx);
         let list = if shuffle { None } else { Some(self.playlist_param()) };
-        navigate(Route::Watch { id: first, playlist: list, start: None }, window, cx);
+        let queue = crate::ui::app::PendingPlaylistQueue {
+            videos: q,
+            start_idx: idx,
+            continuation,
+            authed,
+            shuffle,
+        };
+        crate::ui::app::open_playlist_watch(
+            Route::Watch { id: first, playlist: list, start: None },
+            queue,
+            window,
+            cx,
+        );
     }
 }
 

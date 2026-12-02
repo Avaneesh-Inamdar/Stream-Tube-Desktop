@@ -174,7 +174,7 @@ fn parse_link_time(t: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod link_tests {
-    use super::{Route, parse_link_time, route_from_link};
+    use super::{Route, owner_tab_matches_target, parse_link_time, route_from_link};
 
     #[test]
     fn links_keep_time_and_playlist() {
@@ -186,6 +186,47 @@ mod link_tests {
         assert!(matches!(r, Some(Route::Watch { start: None, playlist: None, .. })), "{r:?}");
         assert_eq!(parse_link_time("1h2m3s"), Some(3723.0));
         assert_eq!(parse_link_time("abc"), None);
+    }
+
+    #[test]
+    fn owner_tab_reuse_requires_compatible_playlist() {
+        let standalone = Route::Watch { id: "vidA".into(), playlist: None, start: None };
+        let list_p = Route::Watch { id: "vidA".into(), playlist: Some("PL_P".into()), start: None };
+        let list_q = Route::Watch { id: "vidA".into(), playlist: Some("PL_Q".into()), start: None };
+        let other = Route::Watch { id: "vidB".into(), playlist: Some("PL_P".into()), start: None };
+        let shorts = Route::Shorts(Some("vidA".into()));
+
+        assert!(owner_tab_matches_target(&standalone, &standalone));
+        assert!(owner_tab_matches_target(&list_p, &list_p));
+        // Expanding mini player (playlist: None) reuses the active playlist owner tab
+        assert!(owner_tab_matches_target(&list_p, &standalone));
+        // Opening a link with list=P must not reuse a standalone or different-playlist tab
+        assert!(!owner_tab_matches_target(&standalone, &list_p));
+        assert!(!owner_tab_matches_target(&list_q, &list_p));
+        assert!(!owner_tab_matches_target(&list_p, &other));
+        // Shorts and Watch must not reuse each other
+        assert!(owner_tab_matches_target(&shorts, &Route::Shorts(None)));
+        assert!(!owner_tab_matches_target(&shorts, &standalone));
+        assert!(!owner_tab_matches_target(&standalone, &shorts));
+    }
+}
+
+#[derive(Clone)]
+pub struct PendingPlaylistQueue {
+    pub videos: Vec<crate::api::types::VideoItem>,
+    pub start_idx: usize,
+    pub continuation: Option<String>,
+    pub authed: bool,
+    pub shuffle: bool,
+}
+
+fn owner_tab_matches_target(owner_route: &Route, target_route: &Route) -> bool {
+    match (owner_route, target_route) {
+        (Route::Watch { id: oid, playlist: opl, .. }, Route::Watch { id, playlist, .. }) => {
+            oid == id && (playlist.is_none() || opl == playlist)
+        }
+        (Route::Shorts(_), Route::Shorts(_)) => true,
+        _ => false,
     }
 }
 
@@ -225,9 +266,18 @@ pub fn remember_channel_title(id: &str, name: &str, cx: &mut App) {
     }
 }
 
-pub fn prepare_media_tab_player(cx: &mut App) {
+/// Opens a watch route from a playlist page, installing its queue on the
+/// destination tab's player (or deferring it when opened in a background tab).
+pub fn open_playlist_watch(route: Route, queue: PendingPlaylistQueue, window: &mut Window, cx: &mut App) {
+    let in_background = window.modifiers().secondary(cx);
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-        app.update(cx, |a, cx| a.ensure_media_tab_player(cx));
+        app.update(cx, |a, cx| {
+            if in_background {
+                a.new_tab_with_queue(route, false, Some(queue), window, cx);
+            } else {
+                a.go_with_queue(route, Some(queue), window, cx);
+            }
+        });
     }
 }
 
@@ -581,6 +631,7 @@ struct Tab {
     /// the queue and position of the video this tab was playing when it was
     /// left, so coming back resumes it with its queue (one player is shared)
     playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64)>,
+    pending_queue: Option<PendingPlaylistQueue>,
     pinned: bool,
     player: Option<Entity<Player>>,
     last_active: std::time::Instant,
@@ -595,6 +646,7 @@ impl Tab {
             history: Vec::new(),
             forward: Vec::new(),
             playback: None,
+            pending_queue: None,
             player: None,
             last_active: std::time::Instant::now(),
         }
@@ -1625,6 +1677,10 @@ impl AppView {
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_with_queue(route, None, window, cx);
+    }
+
+    fn go_with_queue(&mut self, route: Route, pending_queue: Option<PendingPlaylistQueue>, window: &mut Window, cx: &mut Context<Self>) {
         // items without a known channel/video/playlist have nothing to open
         match &route {
             Route::Channel(id) | Route::Playlist(id) | Route::Watch { id, .. } if id.is_empty() => return,
@@ -1634,7 +1690,7 @@ impl AppView {
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
         self.drawer_open = false;
-        if route == self.route {
+        if pending_queue.is_none() && route == self.route {
             // re-navigating to the same place refreshes it (like clicking Home again)
             if !matches!(route, Route::Watch { .. }) {
                 crate::ui::slot::clear_slot(cx);
@@ -1652,10 +1708,15 @@ impl AppView {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
         if Self::is_media_route(&route) {
-            if self.reopen_playing_media_tab(&route, window, cx) {
+            if pending_queue.is_none() && self.reopen_playing_media_tab(&route, window, cx) {
                 return;
             }
             self.ensure_media_tab_player(cx);
+            if let Some(q) = pending_queue {
+                player(cx).update(cx, |p, cx| {
+                    p.set_playlist_queue(q.videos, q.start_idx, q.continuation, q.authed, q.shuffle, cx);
+                });
+            }
         }
         let page = build_page(&route, window, cx);
         let old_route = std::mem::replace(&mut self.route, route);
@@ -1674,6 +1735,17 @@ impl AppView {
     // ───── tabs ─────
 
     pub fn new_tab(&mut self, route: Route, switch: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_tab_with_queue(route, switch, None, window, cx);
+    }
+
+    fn new_tab_with_queue(
+        &mut self,
+        route: Route,
+        switch: bool,
+        pending_queue: Option<PendingPlaylistQueue>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match &route {
             Route::Channel(id) | Route::Playlist(id) | Route::Watch { id, .. } if id.is_empty() => return,
             _ => {}
@@ -1689,6 +1761,7 @@ impl AppView {
         let at = self.active_tab + 1;
         let mut tab = Tab::new(id, route.clone(), false);
         tab.cached_title = self.cached_route_title(&route, None, cx);
+        tab.pending_queue = pending_queue;
         self.tabs.insert(at, tab);
         if switch {
             self.switch_tab(at, window, cx);
@@ -1727,17 +1800,15 @@ impl AppView {
         else {
             return false;
         };
-        let owner_showing_target = match (&self.tabs[owner].route, route) {
-            (Route::Watch { id: oid, .. }, Route::Watch { id, .. }) => oid == id,
-            (Route::Shorts(_), Route::Shorts(_)) => true,
-            _ => false,
-        };
-        if owner_showing_target {
+        if owner_tab_matches_target(&self.tabs[owner].route, route) {
             if let Some(t) = start {
                 active.update(cx, |p, _| p.seek_to(t));
             }
             self.switch_tab(owner, window, cx);
             return true;
+        }
+        if Self::is_media_route(&self.tabs[owner].route) {
+            return false;
         }
         // The former owner tab moved on to a browsing page: hand the live player
         // to the active tab so `WatchPage::new` reattaches to it seamlessly.
@@ -1836,10 +1907,16 @@ impl AppView {
         if switch_player {
             self.activate_tab_player(index, cx);
         }
+        let pending_queue = self.tabs[index].pending_queue.take();
         let next = self.tabs[index].clone();
         self.route = next.route;
         self.history = next.history;
         self.forward = next.forward;
+        if let Some(q) = pending_queue {
+            player(cx).update(cx, |p, cx| {
+                p.set_playlist_queue(q.videos, q.start_idx, q.continuation, q.authed, q.shuffle, cx);
+            });
+        }
         let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
         let mut stale = matches!(&self.route, Route::Watch { id, .. } if playing.as_deref() != Some(id.as_str()));
         if switch_player {
@@ -1850,16 +1927,17 @@ impl AppView {
             }
             stale |= matches!(&self.route, Route::Shorts(_)) && playing.is_none();
         }
+        let playback = next.playback;
         if stale {
             // put back this tab's queue (the watch page keeps a queue its video is in)
             // and carry on where it left off
-            if let (Route::Watch { id, start, .. }, Some((vid, queue, pos, time))) = (&mut self.route, next.playback) {
-                if *id == vid {
-                    if queue.iter().any(|v| v.id == vid) {
-                        player(cx).update(cx, |p, _| p.replace_queue(queue, pos));
+            if let (Route::Watch { id, start, .. }, Some((vid, queue, pos, time))) = (&mut self.route, playback.as_ref()) {
+                if id == vid {
+                    if queue.iter().any(|v| v.id == *vid) {
+                        player(cx).update(cx, |p, _| p.replace_queue(queue.clone(), *pos));
                     }
-                    if time > 1.0 {
-                        *start = Some(time);
+                    if *time > 1.0 {
+                        *start = Some(*time);
                     }
                 }
             }
@@ -1875,6 +1953,17 @@ impl AppView {
                     Ok(watch_page) if watch_page.read(cx).matches_video(&id) => {
                         watch_page.update(cx, |w, cx| w.resume_playback(start, start_paused, cx));
                         watch_page.into()
+                    }
+                    _ => build_page(&self.route.clone(), window, cx),
+                }
+            }
+            Some(p) if matches!(&self.route, Route::Shorts(_)) => {
+                let start_paused = !self.independent_tab_playback;
+                let resume = playback.as_ref().map(|(vid, _, _, time)| (vid.as_str(), *time));
+                match p.downcast::<shorts::ShortsPage>() {
+                    Ok(shorts_page) => {
+                        shorts_page.update(cx, |s, cx| s.resume_playback(resume, start_paused, cx));
+                        shorts_page.into()
                     }
                     _ => build_page(&self.route.clone(), window, cx),
                 }
@@ -1918,6 +2007,8 @@ impl AppView {
                 let tab = &mut self.tabs[i];
                 if matches!(&tab.route, Route::Watch { id, .. } if id != &vid) {
                     tab.route = Route::Watch { id: vid.clone(), playlist: None, start: None };
+                } else if matches!(&tab.route, Route::Shorts(cur) if cur.as_deref() != Some(vid.as_str())) {
+                    tab.route = Route::Shorts(Some(vid.clone()));
                 }
                 if let Some(title) = title.clone() {
                     tab.cached_title = Some(title);
@@ -2301,7 +2392,14 @@ impl AppView {
             }
             Route::Shorts(_) => {
                 if player(cx).read(cx).video.is_none() {
-                    self.page = build_page(&self.route.clone(), window, cx);
+                    let prev = self.page.clone();
+                    self.page = match prev.downcast::<shorts::ShortsPage>() {
+                        Ok(shorts_page) => {
+                            shorts_page.update(cx, |s, cx| s.resume_playback(None, false, cx));
+                            shorts_page.into()
+                        }
+                        _ => build_page(&self.route.clone(), window, cx),
+                    };
                 }
             }
             _ => {}
