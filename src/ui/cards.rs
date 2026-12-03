@@ -414,7 +414,7 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
         .child(gpui_kit::base::SelectableText::new(id, title))
 }
 
-fn middle_click_tab(route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+pub(crate) fn middle_click_tab(route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
         if let ClickEvent::Mouse(click) = event {
             if click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle {
@@ -806,7 +806,7 @@ fn bell_ring(channel_id: &str) -> Option<u64> {
         .map(|(_, serial, _)| *serial)
 }
 
-fn set_subscribed(c: &ChannelItem, on: bool, cx: &mut App) {
+pub(crate) fn set_subscribed(c: &ChannelItem, on: bool, cx: &mut App) {
     if on {
         store::subscribe(&c.id, &c.name, c.avatar.as_deref());
         let mut last = JUST_SUBSCRIBED.lock();
@@ -828,7 +828,7 @@ fn set_subscribed(c: &ChannelItem, on: bool, cx: &mut App) {
 pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx: &App) -> AnyElement {
     let p = pal(cx);
     let c = c.clone();
-    let bell = icon("bell").size_4();
+    let bell = icon("bell").size_4().text_color(p.text);
     let bell = match bell_ring(&c.id).filter(|_| subscribed) {
         Some(serial) => bell
             .with_animation(("bell-ring", serial), Animation::new(std::time::Duration::from_millis(900)), |bell, t| {
