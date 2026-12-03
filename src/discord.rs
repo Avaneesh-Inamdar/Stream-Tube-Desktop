@@ -32,6 +32,7 @@ const DRIFT: f64 = 2.0;
 /// Discord refuses titles longer than this and truncating keeps the JSON small.
 const TEXT_LIMIT: usize = 128;
 
+#[derive(Clone)]
 enum Command {
     Set(Value),
     Clear,
@@ -290,6 +291,8 @@ fn frame(op: u32, payload: &str) -> Vec<u8> {
 fn worker(received: Receiver<Command>) {
     let mut conn: Option<Conn> = None;
     let mut pending: Option<Command> = None;
+    // What Discord was last told, sent again when it comes back after a restart.
+    let mut last: Option<Command> = None;
     let mut retry_at = Instant::now();
     loop {
         match received.recv_timeout(Duration::from_millis(250)) {
@@ -301,6 +304,9 @@ fn worker(received: Receiver<Command>) {
             conn = Conn::connect().ok();
             if conn.is_none() {
                 retry_at = Instant::now() + Duration::from_secs(3);
+            } else if pending.is_none() {
+                // Discord starts empty, so show the last activity again.
+                pending = last.clone();
             }
         }
         let Some(link) = conn.as_mut() else { continue };
@@ -325,6 +331,12 @@ fn worker(received: Receiver<Command>) {
                 // Hold on to it and send it again on the next connection.
                 pending = Some(command);
                 conn = None;
+            } else {
+                // A clear has nothing to restore, so only sets are remembered.
+                last = match command {
+                    Command::Set(activity) => Some(Command::Set(activity)),
+                    Command::Clear => None,
+                };
             }
         }
     }
@@ -346,6 +358,8 @@ struct Conn {
     stream: std::os::unix::net::UnixStream,
     /// Frames can arrive split or joined; bytes wait here until complete.
     buffer: Vec<u8>,
+    /// Discord has answered the handshake with READY.
+    ready: bool,
 }
 
 impl Conn {
@@ -364,6 +378,7 @@ impl Conn {
                 let mut conn = Self {
                     file,
                     buffer: Vec::new(),
+                    ready: false,
                 };
                 if conn.handshake().is_ok() {
                     return Ok(conn);
@@ -394,6 +409,7 @@ impl Conn {
                     let mut conn = Self {
                         stream,
                         buffer: Vec::new(),
+                        ready: false,
                     };
                     if conn.handshake().is_ok() {
                         return Ok(conn);
@@ -408,7 +424,24 @@ impl Conn {
     }
 
     fn handshake(&mut self) -> std::io::Result<()> {
-        self.send(0, &json!({ "v": 1, "client_id": CLIENT_ID }).to_string())
+        self.send(0, &json!({ "v": 1, "client_id": CLIENT_ID }).to_string())?;
+        // Discord drops an activity that arrives before it answers with READY,
+        // so wait for that frame (normally a few milliseconds) before sending.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !self.ready {
+            self.poll()?;
+            if self.ready {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Discord did not send READY",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
     }
 
     fn send(&mut self, op: u32, payload: &str) -> std::io::Result<()> {
@@ -496,6 +529,12 @@ impl Conn {
             ]);
             let payload = self.buffer[8..8 + len].to_vec();
             self.buffer.drain(..8 + len);
+            if op == 1
+                && serde_json::from_slice::<Value>(&payload)
+                    .is_ok_and(|frame| frame["evt"] == "READY")
+            {
+                self.ready = true;
+            }
             if op == 3 {
                 // PING: Discord expects the same payload back as PONG.
                 self.send(4, &String::from_utf8_lossy(&payload))?;
