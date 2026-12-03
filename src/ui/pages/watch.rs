@@ -104,7 +104,7 @@ fn jump_to(t: f64, window: &mut Window, cx: &mut App) {
 }
 
 impl WatchPage {
-    pub fn new(id: String, playlist_id: Option<String>, start: Option<f64>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: String, playlist_id: Option<String>, start: Option<f64>, start_paused: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let pl = player(cx);
         let sub = cx.subscribe(&pl, |this: &mut Self, _, ev: &PlayerEvent, cx| {
             match ev {
@@ -141,10 +141,15 @@ impl WatchPage {
                 } else {
                     p.reset_queue();
                 }
-                p.play(stub, start, cx);
+                p.play_with_pause(stub, start, start_paused, cx);
             });
         } else if let Some(t) = start {
-            pl.update(cx, |p, _| p.seek_to(t));
+            pl.update(cx, |p, cx| {
+                p.seek_to(t);
+                p.set_paused(start_paused, cx);
+            });
+        } else if start_paused {
+            pl.update(cx, |p, cx| p.set_paused(true, cx));
         }
         let (queue_scroll, queue_scrolled_to) = {
             let scroll = ScrollHandle::new();
@@ -515,7 +520,8 @@ impl WatchPage {
                         if let (Some(pid), Some(list)) = (this.playlist_id.clone(), w.playlist.as_ref()) {
                             crate::ui::music::note_playlist_title(&pid, &list.title, cx);
                         }
-                        crate::ui::app::remember_title(&w.id, &w.title);
+                        crate::ui::app::notify_title(&w.channel.id, &w.channel.name, cx);
+                        crate::ui::app::notify_title(&w.id, &w.title, cx);
                         this.info = Load::Ready(w);
                         if has_chat {
                             this.start_chat(cx);
