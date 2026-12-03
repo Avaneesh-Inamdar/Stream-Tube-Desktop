@@ -703,6 +703,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
+                "Smooth scrolling",
+                "Glide the page after each mouse-wheel notch. Turn off if the motion is uncomfortable",
+                switch("smooth-scroll", s.smooth_scrolling, |s, v| s.smooth_scrolling = v, cx),
+                cx,
+            ))
+            .child(row(
                 "Always show tab bar",
                 "Keep the tab bar visible even when only one tab is open",
                 switch("tbar", s.always_show_tab_bar, |s, v| s.always_show_tab_bar = v, cx),

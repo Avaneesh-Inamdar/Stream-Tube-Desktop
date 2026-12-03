@@ -74,6 +74,11 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
 ) -> impl IntoElement + use<H, E> {
     let shared: Rc<dyn PageScrollHandle> = Rc::new(handle.clone());
     ACTIVE_PAGE.with(|a| *a.borrow_mut() = Some((id, shared.clone())));
+    let smooth = crate::store::settings_snapshot().smooth_scrolling;
+    if !smooth {
+        // forget a glide that was in flight when the setting was turned off
+        GLIDES.with(|g| g.borrow_mut().remove(id));
+    }
     let mode = if crate::store::settings_snapshot().always_scrollbars { ScrollbarMode::Always } else { ScrollbarMode::Hover };
     div()
         .id(id)
@@ -81,7 +86,7 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
         .size_full()
         .overflow_hidden()
         // Update the scroll position before the content reads it for this frame.
-        .child(smooth_scroll(id, shared))
+        .when(smooth, move |page| page.child(smooth_scroll(id, shared)))
         .child(content)
         // Keep the scrollbar overlay in viewport coordinates as the content moves underneath it.
         .when(!window.is_inspector_picking(cx), |page| {
@@ -148,21 +153,30 @@ pub fn scroll_page_key(key: &str, shift: bool, window: &mut Window) -> bool {
         _ => return false,
     };
     let now: f32 = handle.offset().y.into();
-    GLIDES.with(|g| {
-        let mut g = g.borrow_mut();
-        let st = g.entry(id).or_insert(Glide { shown: now, target: now, last: std::time::Instant::now(), precise: false, wheel: None });
-        // from where it's already heading, so repeated presses add up
-        let in_flight = (st.target - now).abs() > 0.5 && !st.precise;
-        let from = if in_flight { st.target } else { now };
-        if !in_flight {
-            st.last = std::time::Instant::now();
-        }
-        st.precise = false;
-        st.target = (from + delta).clamp(-max.max(0.0), 0.0);
-        st.shown = now;
-    });
+    if crate::store::settings_snapshot().smooth_scrolling {
+        GLIDES.with(|g| {
+            let mut g = g.borrow_mut();
+            let st = g.entry(id).or_insert(Glide { shown: now, target: now, last: std::time::Instant::now(), precise: false, wheel: None });
+            // from where it's already heading, so repeated presses add up
+            let in_flight = (st.target - now).abs() > 0.5 && !st.precise;
+            let from = if in_flight { st.target } else { now };
+            if !in_flight {
+                st.last = std::time::Instant::now();
+            }
+            st.precise = false;
+            st.target = scroll_target(from, delta, max);
+            st.shown = now;
+        });
+    } else {
+        handle.set_offset(point(handle.offset().x, px(scroll_target(now, delta, max))));
+    }
     window.refresh();
     true
+}
+
+/// Where a scroll key lands, kept inside the page.
+fn scroll_target(now: f32, delta: f32, max: f32) -> f32 {
+    (now + delta).clamp(-max.max(0.0), 0.0)
 }
 
 /// Mouse-wheel scrolling that glides instead of jumping a fixed step per notch.
@@ -682,4 +696,26 @@ pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>,
         .child(div().id(id).flex().gap_3().px_6().overflow_x_scroll().track_scroll(scroll).children(chips))
         .when(scrolled > px(1.), |d| d.child(arrow(true)))
         .when(scrolled < max - px(1.), |d| d.child(arrow(false)))
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::scroll_target;
+
+    #[test]
+    fn direct_scrolling_stays_inside_the_page() {
+        assert_eq!(scroll_target(0.0, -400.0, 1000.0), -400.0);
+        assert_eq!(scroll_target(-900.0, -400.0, 1000.0), -1000.0);
+        assert_eq!(scroll_target(-400.0, 400.0, 1000.0), 0.0);
+        assert_eq!(scroll_target(-400.0, f32::INFINITY, 1000.0), 0.0);
+        assert_eq!(scroll_target(-400.0, f32::NEG_INFINITY, 1000.0), -1000.0);
+        assert_eq!(scroll_target(-400.0, 400.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn smooth_scrolling_is_on_for_new_and_existing_settings() {
+        assert!(crate::store::Settings::default().smooth_scrolling);
+        let old: crate::store::Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert!(old.smooth_scrolling);
+    }
 }

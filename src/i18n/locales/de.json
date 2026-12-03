@@ -113,6 +113,8 @@
   "Start page": "Startseite",
   "Interface size": "Oberflächengröße",
   "Always show scrollbars": "Bildlaufleisten immer anzeigen",
+  "Smooth scrolling": "Sanftes Scrollen",
+  "Glide the page after each mouse-wheel notch. Turn off if the motion is uncomfortable": "Die Seite nach jedem Mausradschritt weich nachführen. Ausschalten, wenn die Bewegung unangenehm ist",
   "Minimize to tray": "In den Infobereich minimieren",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "Stream Tube beim Minimieren oder Schließen im Windows-Infobereich geöffnet lassen",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "Ziehen Sie eine Seite, oder klicken Sie auf die Spur, um sie zu scrollen.",

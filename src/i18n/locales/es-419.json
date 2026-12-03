@@ -113,6 +113,8 @@
   "Start page": "Página de inicio",
   "Interface size": "Tamaño de la interfaz",
   "Always show scrollbars": "Mostrar siempre las barras de desplazamiento",
+  "Smooth scrolling": "Desplazamiento suave",
+  "Glide the page after each mouse-wheel notch. Turn off if the motion is uncomfortable": "Desliza la página después de cada paso de la rueda del ratón. Desactívalo si el movimiento te resulta incómodo",
   "Minimize to tray": "Minimizar a la bandeja",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "Mantén Stream Tube abierto en el área de notificación de Windows cuando lo minimices o lo cierres",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "De lo contrario, aparecen cuando el puntero está sobre una página. Arrastra una o haz clic en su pista para desplazarte",
