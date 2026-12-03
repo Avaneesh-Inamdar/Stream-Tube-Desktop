@@ -30,6 +30,8 @@ pub struct Pal {
     pub text2: Hsla,
     pub text3: Hsla,
     pub accent: Hsla,
+    /// `accent` as 0xRRGGBB, for the logo
+    pub accent_rgb: u32,
     pub link: Hsla,
     pub chip: Hsla,
     pub chip_active_bg: Hsla,
@@ -53,6 +55,7 @@ impl Pal {
                 text2: rgb(0xaaaaaa).into(),
                 text3: rgb(0x717171).into(),
                 accent: rgb(accent).into(),
+                accent_rgb: accent,
                 link: rgb(0x3ea6ff).into(),
                 chip: rgb(0x272727).into(),
                 chip_active_bg: rgb(0xf1f1f1).into(),
@@ -71,6 +74,7 @@ impl Pal {
                 text2: rgb(0x606060).into(),
                 text3: rgb(0x909090).into(),
                 accent: rgb(accent).into(),
+                accent_rgb: accent,
                 link: rgb(0x065fd4).into(),
                 chip: rgb(0xf2f2f2).into(),
                 chip_active_bg: rgb(0x0f0f0f).into(),
@@ -100,7 +104,14 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         "system" => window.as_ref().map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)).unwrap_or(true),
         _ => true,
     };
-    let p = Pal::new(dark, s.accent);
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut p = Pal::new(dark, s.accent);
+    #[cfg(target_os = "linux")]
+    if s.desktop_colors
+        && let Some(colors) = cx.try_global::<crate::desktop_colors::DesktopColors>()
+    {
+        crate::desktop_colors::recolor(&mut p, colors);
+    }
     cx.set_global(p);
     let rem = rem_size_for_scale(s.ui_scale);
     gpui_kit::component::Theme::change(
@@ -438,8 +449,8 @@ pub const BRAND_VIOLET: u32 = 0x7A3CF5;
 
 /// The Stream Tube app logo.
 /// The logo, in the current accent colour.
-pub fn logo(size: Pixels) -> Img {
-    let accent = app_icon::icon_accent(crate::store::settings_snapshot().accent);
+pub fn logo(size: Pixels, cx: &App) -> Img {
+    let accent = app_icon::logo_accent(cx);
     img(SharedString::from(format!("brand/logo-{accent:06x}.svg"))).size(size).flex_none()
 }
 

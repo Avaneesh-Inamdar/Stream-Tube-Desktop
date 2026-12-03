@@ -630,6 +630,10 @@ impl SettingsPage {
 
     fn general(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
+        #[cfg(target_os = "linux")]
+        let desktop_accent = crate::desktop_colors::owns_accent(cx);
+        #[cfg(not(target_os = "linux"))]
+        let desktop_accent = false;
         let account = crate::api::auth::account().filter(|_| crate::api::auth::signed_in());
         let account_ctl = if account.is_some() {
             pill("acct-out", Some("log-out"), "Sign out", cx).on_click(|_, _, cx| crate::ui::app::sign_out(cx))
@@ -663,7 +667,19 @@ impl SettingsPage {
                 cx,
             ))
             .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
-            .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
+            .when(cfg!(target_os = "linux"), |d| {
+                d.child(row(
+                    "Desktop colors",
+                    "Follow your desktop's accent color and the palette in ~/.config/streamtube/theme.json, updating live as they change",
+                    switch("desktop-colors", s.desktop_colors, |s, v| s.desktop_colors = v, cx),
+                    cx,
+                ))
+            })
+            .child(if desktop_accent {
+                row("Accent color", "Your desktop sets the accent. Turn off Desktop colors to pick your own", div(), cx)
+            } else {
+                row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx)
+            })
             .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
             .child(row(
                 "Cast over LAN",

@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod api;
 mod assets;
+#[cfg(target_os = "linux")]
+mod desktop_colors;
 mod display;
 mod downloads;
 mod feed;
@@ -139,6 +141,8 @@ fn main() {
             player::preview::init(cx);
             perf::mark("preview init");
             cx.set_global(ui::Pal::new(true, store::settings_snapshot().accent));
+            #[cfg(target_os = "linux")]
+            desktop_colors::init(cx);
             ui::apply_theme(None, cx);
             player::controller::init(cx);
             perf::mark("player init");

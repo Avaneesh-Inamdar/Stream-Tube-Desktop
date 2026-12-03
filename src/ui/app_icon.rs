@@ -10,6 +10,14 @@ pub const ACCENTS: [u32; 7] = [0xFF0033, 0xF0307E, 0xAB47BC, 0x3EA6FF, 0x00BFA5,
 /// The brand colour: its icon is the original logo.
 pub const BRAND: u32 = 0xF0307E;
 
+/// The accent the in-app logo uses: the desktop's exact color when it sets the accent,
+/// else the closest one with an icon to the chosen accent.
+pub fn logo_accent(cx: &App) -> u32 {
+    let chosen = crate::store::settings_snapshot().accent;
+    let shown = crate::ui::pal(cx).accent_rgb;
+    if shown == chosen { icon_accent(chosen) } else { shown }
+}
+
 /// The closest accent that has an icon.
 pub fn icon_accent(accent: u32) -> u32 {
     if ACCENTS.contains(&accent) {
@@ -87,7 +95,8 @@ pub fn logo_svg(accent: u32) -> String {
 
 /// Applies the icon for the current accent everywhere outside the app's own UI.
 pub fn apply(cx: &mut App) {
-    let accent = icon_accent(crate::store::settings_snapshot().accent);
+    // a desktop accent snaps to the closest one with a ready-made icon
+    let accent = icon_accent(logo_accent(cx));
     #[cfg(windows)]
     {
         for w in cx.windows() {
