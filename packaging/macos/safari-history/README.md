@@ -17,8 +17,9 @@ for both bundles. With the default local ad hoc signing, Safari requires its
 documented developer approval before it will load the extension.
 [Running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
 
-For the signed 1.0.2 download, see [the notarised installation and test
-results](#verified-notarised-102-build-on-safari-273).
+For Developer ID builds, see the installation steps and Safari test results.
+[Notarised 1.0.3 guest verification](#notarised-103-guest-verification) ·
+[Notarised 1.0.2 release](#verified-notarised-102-build-on-safari-273)
 
 1. Open the prototype, then enable **Stream Tube Watch History** in Safari.
 2. In Stream Tube, select **Connect** next to **YouTube watch history and
@@ -375,3 +376,130 @@ watch-time report (`final=1`) carried the same position, and YouTube returned
 Opening the video directly from YouTube Watch History in Safari used
 [`t=50s`](https://www.youtube.com/watch?v=u9lj-c29dxI&t=50s). The player resumed
 at **0:50**, within 0.167 seconds of the saved position.
+
+## Notarised 1.0.3 guest verification
+
+On 1 December 2026, the Developer ID-signed
+`StreamTube-1.0.3-macos-arm64-Safari-Notarised.zip` was tested in an isolated
+Apple Silicon guest running macOS 27.3 (`26C5047e`) and Safari 27.3. Both
+bundles passed strict signature verification after extraction, and the app’s
+stapled Apple notarisation ticket validated. Gatekeeper accepted the installed
+app as `Notarized Developer ID`. The tested ZIP had SHA-256
+`290db845dbc13d4cdf571b59e75930144591fdfbe3739d5cae8ad5bb51d9f92a`.
+
+In Finder, extract the ZIP, drag **Stream Tube Safari Test (macos-103).app**
+into **Applications**, and open it from there. The initial Safari handoff
+stalled while the app and extension were running from a temporary App
+Translocation path. After the Finder move and relaunch, the guest log confirmed
+that both processes ran from the bundle in `/Applications`.
+
+With **Allow unsigned extensions** off, **Connect YouTube** in **Stream Tube
+Watch History (macos-103)** handed off the signed-in Safari session. Stream Tube
+showed **Connected as** under **YouTube watch history and comment reactions**
+on two successive launches.
+
+### First-time Safari connection and comment reactions
+
+A separate test in the same guest used the same notarised ZIP, a new
+`stream tube qa 103` Safari profile and a fresh Stream Tube data directory.
+YouTube initially opened signed out. After sign-in and granting the matching
+extension access to YouTube, the first **Connect YouTube** handoff succeeded.
+Safari ran the extension from the app in **Applications** with **Allow
+unsigned extensions** off, and Stream Tube showed **Connected as**.
+
+The test used one previously unrated comment on the Blender Studio upload of
+[*Elephants Dream [2006]*](https://www.youtube.com/watch?v=ePVe9FzuFfQ).
+All three checks used Stream Tube’s **Reload comments**.
+
+| Check | Result after reload |
+| --- | --- |
+| Like | Like remained selected, with 108 likes compared with 107 before the test. |
+| Dislike | Dislike remained selected and the like count returned to 107. The comment moved out of the initial Top results and was found under **Newest**. |
+| Clear the reaction | Both buttons were unselected, with 107 likes. |
+
+### YouTube History after closing the last window
+
+With watch-history diagnostics enabled, each test closed the last Stream Tube
+window during playback and then opened the video directly from YouTube Watch
+History in Safari.
+
+| Video | Saved locally | Final watch-time report | Safari result |
+| --- | ---: | --- | --- |
+| [Caminandes 3 – Llamigos](https://www.youtube.com/watch?v=L6mLFxGRFI4) | 37.250 seconds | `cmt=37.208`, `final=1`, HTTP `204` | The History link had no timestamp. Playback started at `0:00`. |
+| [Glass Half](https://www.youtube.com/watch?v=trRTiB6WTu4) | 61.833 seconds | `cmt=61.792`, `final=1`, HTTP `204` | The History link contained `t=61s`. Playback resumed at `1:01`. |
+
+Before the repeat, a YouTube Watch History search for *Glass Half* returned no
+videos. After closing Stream Tube, the test waited about a minute before opening
+the new entry. Safari resumed at the whole-second position of the final report.
+The cause of the first video starting at `0:00` remains undetermined.
+
+### Matched Elephants Dream comparison
+
+In the same guest and signed-in Safari profile, both official uploads of
+*Elephants Dream* were absent from YouTube Watch History before testing. The
+test played the Blender upload in Safari and the Blender Studio upload in
+notarised Stream Tube 1.0.3. The delays below start at the Safari pause click
+and the Stream Tube last-window close click, respectively.
+
+| Upload and initial player | Stop position | Delay to History refresh | Delay to opening the History entry | History timestamp | Safari start |
+| --- | ---: | ---: | ---: | --- | ---: |
+| [Blender](https://www.youtube.com/watch?v=TLkA0RELQ1g), Safari | `0:46` | 60.000 seconds | 76.001 seconds | Absent | `0:00` |
+| [Blender Studio](https://www.youtube.com/watch?v=ePVe9FzuFfQ), Stream Tube | 47.167 seconds saved locally | 60.001 seconds | 76.001 seconds | `t=47s` | `0:47` |
+
+Both History thumbnails showed a short red progress bar covering about a tenth
+of the width before the entry was opened. The last periodic Stream Tube report
+had `cmt=45.000`. The final report had `cmt=47.083`, `st=45.000`, `et=47.083`,
+`state=paused` and `final=1`. YouTube returned **HTTP 204** before the app
+exited. The History timestamp matched the final report to the displayed second.
+The uploads have distinct video IDs, and YouTube’s rule for assigning a resume
+timestamp remains unknown.
+
+### Verified on macOS Tahoe 26.6.2
+
+On 2 December 2026, the same notarised 1.0.3 ZIP was tested in an isolated
+Apple Silicon guest running macOS Tahoe 26.6.2 (`25G83`) and Safari 26.6.2
+(`21624.5.1.11.3`). The app was extracted in Finder, dragged into
+**Applications**, and launched from there. The installed app and extension
+passed strict signature verification. Gatekeeper accepted the app as
+`Notarized Developer ID`.
+
+Blender’s *Big Buck Bunny* played through Homebrew mpv 0.42.0. The player
+advanced to `0:11` before it was paused, and the running app had loaded
+Homebrew’s `libmpv.2.dylib`.
+
+Safari listed **Stream Tube Watch History (macos-103)** without a manual
+registration refresh and ran it from the app bundle in **Applications**. The
+first attempt returned “Start a Safari connection in the matching Stream Tube
+build and try again.” On the second attempt, a fresh **Connect** in Stream Tube
+reloaded the signed-in YouTube tab. **Connect YouTube** then reported that the
+session was sent, and Stream Tube showed **Connected as**. Safari’s **Allow
+unsigned extensions** stayed off. The cause of the first failure remains
+undetermined.
+
+#### Safari extension re-enable comparison
+
+On 2 December 2026, the notarised `tahoe-103-handoff` diagnostic build was
+tested in the same Tahoe guest and signed-in Safari profile. After disabling
+and re-enabling the extension, the test clicked **Connect** in Stream Tube
+about 1.5 seconds later. For the retry, the test disconnected in Stream Tube
+and clicked **Connect** again while Safari stayed open with the extension
+enabled. **Allow unsigned extensions** stayed off.
+
+| Check | First attempt after re-enabling | Fresh retry |
+| --- | --- | --- |
+| Time from `app-listener-ready` to `app-dispatch-accepted` | 2.185 seconds | 0.762 seconds |
+| Safari popup | `challenge-received` and `native-handoff-acknowledged` | `challenge-received` and `native-handoff-acknowledged` |
+| YouTube verification | `app-youtube-connected` | `app-youtube-connected` |
+
+Both handoffs completed. The popup was used after YouTube loaded, so the
+immediate step in this test was **Connect** in Stream Tube. The first dispatch
+took 1.423 seconds longer in this pair of trials. The cause of that difference
+remains undetermined.
+
+An earlier diagnostic attempt logged `extension-bootstrap-received` and the
+popup reported `challenge-timed-out`. That trace contained no corresponding
+`app-listener-ready` or SafariServices dispatch event. The comparison shows
+the re-enabled extension can complete the handoff when Stream Tube opens its
+listener and Safari accepts the dispatch. The earlier timeout did not recur,
+and its cause remains undetermined. The original notarised ZIP had handoff
+diagnostics off during its first failed connection.

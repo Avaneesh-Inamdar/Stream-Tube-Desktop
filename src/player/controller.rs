@@ -91,6 +91,8 @@ pub struct Player {
     engine_generation: u64,
     foreground: bool,
     in_pip: bool,
+    /// the main window is minimized or hidden in the tray (see `set_window_hidden`)
+    window_hidden: bool,
     pub init_error: Option<String>,
     pub video: Option<VideoItem>,
     pub streams: Option<Arc<StreamInfo>>,
@@ -122,6 +124,8 @@ pub struct Player {
     skipped: HashSet<String>,
     pub sb_prompt: Option<Segment>,
     muted_by_sb: bool,
+    /// when the ambient colour last changed (see `MpvEvent::Frame`)
+    ambient_at: std::time::Instant,
     pub caption: Option<usize>,
     pub queue: Vec<VideoItem>,
     pub queue_pos: Option<usize>,
@@ -243,6 +247,7 @@ impl Player {
             engine_generation: 0,
             foreground: true,
             in_pip: false,
+            window_hidden: false,
             init_error: None,
             video: None,
             streams: None,
@@ -274,6 +279,7 @@ impl Player {
             skipped: HashSet::new(),
             sb_prompt: None,
             muted_by_sb: false,
+            ambient_at: std::time::Instant::now(),
             caption: None,
             queue: Vec::new(),
             queue_pos: None,
@@ -347,10 +353,25 @@ impl Player {
         self.mpv.is_some()
     }
 
+    /// The picture is on screen somewhere: decoding and converting frames nobody
+    /// sees (a background tab, a minimized or tray-hidden window) only costs CPU and GPU.
+    fn video_visible(&self) -> bool {
+        (self.foreground && !self.window_hidden) || self.in_pip
+    }
+
+    /// Background play with the window minimized or in the tray: audio goes on,
+    /// video decoding stops until the window is back.
+    pub(crate) fn set_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.window_hidden != hidden {
+            self.window_hidden = hidden;
+            self.update_video_output(cx);
+        }
+    }
+
     fn update_video_output(&mut self, cx: &mut Context<Self>) {
-        let visible = self.foreground || self.in_pip;
+        let visible = self.video_visible();
         if let Some(mpv) = &self.mpv {
-            mpv.set("vid", if visible { "auto" } else { "no" });
+            mpv.set("vid", if visible && !self.audio_only { "auto" } else { "no" });
         }
         if !visible {
             self.clear_frame(cx);
@@ -383,7 +404,7 @@ impl Player {
         let hw = hwdec_option(s.hwdec, false);
         let opts: Vec<(&str, &str)> = vec![
             ("vo", "libmpv"),
-            ("vid", if self.foreground || self.in_pip { "auto" } else { "no" }),
+            ("vid", if self.video_visible() { "auto" } else { "no" }),
             ("hwdec", hw),
             ("keep-open", "yes"),
             ("idle", "yes"),
@@ -535,8 +556,9 @@ impl Player {
     }
 
     fn set_ambient(&mut self, c: Rgba, cx: &mut Context<Self>) {
-        let changed = self.ambient.map(|o| (o.r - c.r).abs() + (o.g - c.g).abs() + (o.b - c.b).abs() > 0.04).unwrap_or(true);
+        let changed = self.ambient.is_none_or(|o| (o.r - c.r).abs() + (o.g - c.g).abs() + (o.b - c.b).abs() > 0.08);
         if changed {
+            self.ambient_at = std::time::Instant::now();
             self.ambient = Some(c);
             cx.emit(PlayerEvent::Ambient);
         }
@@ -566,7 +588,7 @@ impl Player {
         );
         match ev {
             MpvEvent::Frame => {
-                if !self.foreground && !self.in_pip {
+                if !self.video_visible() {
                     if let Some(mpv) = &self.mpv { let _ = mpv.take_frame(); }
                     return;
                 }
@@ -582,7 +604,9 @@ impl Player {
                         }
                         self.hold_picture = None;
                         self.ambient_tick += 1;
-                        let ambient = self.ambient_tick % 12 == 1 && store::settings_snapshot().ambient_mode;
+                        // Changing the glow redraws the watch page. Sample it about once a second.
+                        let ambient_due = self.ambient.is_none() || self.ambient_at.elapsed() >= std::time::Duration::from_millis(900);
+                        let ambient = ambient_due && self.ambient_tick % 12 == 1 && store::settings_snapshot().ambient_mode;
                         // a few looks a second are enough to follow the bars
                         let find_bars = self.ambient_tick % 10 == 0 && store::settings_snapshot().aspect_mode == "auto";
                         #[cfg(target_os = "macos")]
@@ -666,10 +690,10 @@ impl Player {
             MpvEvent::Prop(name, val) => {
                 // While frames are flowing, the frame event already redraws the player;
                 // only redraw for clock/cache updates when no video frames arrive.
+                // A hidden window shows no clock either: a couple of updates a second do.
                 let quiet = matches!(name, "time-pos" | "demuxer-cache-time" | "demuxer-cache-state")
                     && !self.paused
-                    && !self.audio_only
-                    && self.frame.is_some()
+                    && ((!self.audio_only && self.frame.is_some()) || self.window_hidden)
                     && self.last_prop_notify.elapsed() < std::time::Duration::from_millis(500);
                 match (name, val) {
                     ("time-pos", PropValue::Double(t)) => {
@@ -720,7 +744,9 @@ impl Player {
                     }
                     ("speed", PropValue::Double(s)) => self.speed = s,
                     ("volume", PropValue::Double(v)) => self.volume = v,
-                    ("mute", PropValue::Flag(m)) => self.muted = m,
+                    // a SponsorBlock mute segment isn't the user muting: keep `muted` the
+                    // user's own choice, or leaving the segment never unmutes (#322)
+                    ("mute", PropValue::Flag(m)) if !self.muted_by_sb => self.muted = m,
                     ("dwidth", PropValue::Double(w)) => self.video_size.0 = w,
                     ("dheight", PropValue::Double(h)) => self.video_size.1 = h,
                     _ => {}
@@ -915,7 +941,7 @@ impl Player {
     /// without an EndFile event. Compare rendered pictures with the media clock.
     fn recover_stalled_picture(&mut self, cx: &mut Context<Self>) -> bool {
         let (Some(mpv), Some(info)) = (&self.mpv, &self.streams) else { return false };
-        if !(self.foreground || self.in_pip) || self.audio_only || self.loading || self.paused || self.buffering || self.seeking || self.eof || self.error.is_some()
+        if !self.video_visible() || self.audio_only || self.loading || self.paused || self.buffering || self.seeking || self.eof || self.error.is_some()
             || info.is_live || (!info.hls_only && info.video.is_empty() && info.muxed.is_empty())
             || (self.duration > 0.0 && self.duration - self.time < 2.0)
         {
@@ -965,7 +991,7 @@ impl Player {
         }
         // progress save
         if !self.loading && !self.eof && (t - self.last_progress_save).abs() >= 5.0 {
-            self.save_progress(false);
+            self.save_progress(self.paused);
             if let Some(report) = &self.history_report {
                 report.progress(t, !self.paused, false);
             }
@@ -977,6 +1003,8 @@ impl Player {
         // SponsorBlock
         let s = store::settings_snapshot();
         if !s.sponsorblock || self.segments.is_empty() {
+            // a new video without segments (or SponsorBlock turned off) mid-segment
+            self.set_muted_by_sb(false);
             return;
         }
         let mut prompt = None;
@@ -1041,13 +1069,17 @@ impl Player {
                 _ => {}
             }
         }
-        if in_mute != self.muted_by_sb {
-            self.muted_by_sb = in_mute;
+        self.set_muted_by_sb(in_mute);
+        self.sb_prompt = prompt;
+    }
+
+    fn set_muted_by_sb(&mut self, on: bool) {
+        if on != self.muted_by_sb {
+            self.muted_by_sb = on;
             if let Some(m) = &self.mpv {
-                m.set_flag("mute", in_mute || self.muted);
+                m.set_flag("mute", on || self.muted);
             }
         }
-        self.sb_prompt = prompt;
     }
 
     pub(crate) fn save_progress(&mut self, force: bool) {
@@ -1417,7 +1449,7 @@ impl Player {
         if let Some(v) = &self.video {
             opts.push(mpv_media_title_option(&v.title));
         }
-        mpv.set("vid", if self.audio_only { "no" } else { "auto" });
+        mpv.set("vid", if self.audio_only || !self.video_visible() { "no" } else { "auto" });
         self.loading = true;
         // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
         let joined = opts.join(",");
@@ -1730,7 +1762,12 @@ impl Player {
     }
 
     fn updated_position_while_paused(&self) -> Option<f64> {
-        if !self.paused || !self.playback_ready || self.loading || self.eof || self.seeking
+        if !store::settings_snapshot().history_enabled
+            || !self.paused
+            || !self.playback_ready
+            || self.loading
+            || self.eof
+            || self.seeking
             || (self.time - self.last_progress_save).abs() >= 0.5
         {
             return None;
@@ -1857,7 +1894,7 @@ impl Player {
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
         if let Some(m) = &self.mpv {
-            m.set_flag("mute", self.muted);
+            m.set_flag("mute", self.muted || self.muted_by_sb);
         }
     }
 
