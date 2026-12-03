@@ -135,7 +135,7 @@
   "Full-height theater mode": "Kinoteatr rejimində tam hündürlük",
   "Fit the video in the space below the top bar and tabs.": "Videonu üst panelin və vərəqlərin altındakı sahəyə yerləşdirir.",
   "Default quality": "Standart keyfiyyət",
-  "Maximum resolution to start videos at": "Video başlayanda istifadə olunan ən yüksək ayırdetmə qabiliyyəti",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "Videoları başlatmaq üçün maksimum keyfiyyət. 4K-dan yuxarı olanlar 4K-a ölçüləndirilir",
   "Preferred codec": "Üstünlük verilən kodek",
   "Default speed": "Ön qurğulu sürət",
   "Remember speed per channel": "Hər kanal üçün sürəti yadda saxla",

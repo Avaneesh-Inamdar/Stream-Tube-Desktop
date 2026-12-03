@@ -135,7 +135,7 @@
   "Full-height theater mode": "Sinema modunda tam yükseklik",
   "Fit the video in the space below the top bar and tabs.": "Videoyu üst çubuğun ve sekmelerin altındaki alana sığdırır.",
   "Default quality": "Varsayılan video kalitesi",
-  "Maximum resolution to start videos at": "Videoların başlayacağı en yüksek çözünürlük",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "Videoları başlatmak için en yüksek çözünürlük. 4K üzeri videolar 4K'ya küçültülür",
   "Preferred codec": "Tercih edilen kodek",
   "Default speed": "Varsayılan oynatma hızı",
   "Remember speed per channel": "Kanal başına hızı hatırla",
