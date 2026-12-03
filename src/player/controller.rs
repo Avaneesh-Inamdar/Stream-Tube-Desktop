@@ -1738,6 +1738,13 @@ impl Player {
         self.seek_interactive(t);
     }
 
+    pub(crate) fn seek_keyboard_step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let step = store::settings_snapshot().seek_step;
+        let before = self.time;
+        self.seek_by(if forward { step } else { -step });
+        self.show_keyboard_feedback(KeyboardFeedback::Seek(self.time - before), cx);
+    }
+
     pub fn keyboard_feedback(&self) -> Option<KeyboardFeedback> {
         self.keyboard_feedback.as_ref().map(|(feedback, _)| *feedback)
     }

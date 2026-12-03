@@ -208,7 +208,6 @@ impl PipView {
             Some(c @ ("-" | "+" | "<" | ">")) => c,
             _ => k,
         };
-        let step = crate::store::settings_snapshot().seek_step;
         let handled = self.player.update(cx, |pl, cx| {
             if pl.video.is_none() {
                 return false;
@@ -222,9 +221,7 @@ impl PipView {
                 ("j", false) => pl.seek_by(-10.0),
                 ("l", false) => pl.seek_by(10.0),
                 ("left" | "right", _) => {
-                    let before = pl.time;
-                    pl.seek_by(if key == "left" { -step } else { step });
-                    pl.show_keyboard_feedback(KeyboardFeedback::Seek(pl.time - before), cx);
+                    pl.seek_keyboard_step(key == "right", cx);
                 }
                 ("up" | "down", _) => {
                     pl.set_volume(pl.volume + if key == "up" { 5.0 } else { -5.0 });
