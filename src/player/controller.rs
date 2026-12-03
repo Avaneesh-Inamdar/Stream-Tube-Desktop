@@ -567,6 +567,8 @@ impl Player {
                 }
             }
             MpvEvent::FileLoaded => {
+                // one read per file: the property event keeps it current afterwards
+                self.fps = self.mpv.as_ref().and_then(|m| m.get_f64("container-fps")).unwrap_or(0.0);
                 if self.video.as_ref().is_some_and(|v| v.is_short) {
                     self.cache_time = 0.0;
                 }
