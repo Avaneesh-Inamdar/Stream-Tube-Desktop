@@ -1214,7 +1214,7 @@ fn speed_text(speed: f64) -> String {
 /// grows and fades out (play, pause, mute, volume, speed), the box near the top
 /// with the volume or speed, the ripple at the side when seeking, and the "2x"
 /// pill while the video is held. `big` is the fullscreen size.
-fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, boost: Option<f64>, big: bool) -> Vec<AnyElement> {
+pub(crate) fn feedback_layers(feedback: Option<KeyboardFeedback>, serial: u64, boost: Option<f64>, big: bool) -> Vec<AnyElement> {
     let k = if big { 1.5 } else { 1.0 };
     let mut layers = Vec::new();
 
@@ -1728,7 +1728,7 @@ impl PlayerView {
             .gap_1()
             .child(ctl_btn("c-play", if paused { "play-fill" } else { "pause-fill" }).tooltip(control_tip(if paused { "Play" } else { "Pause" }, "k")).on_click({
                 let pp = pp.clone();
-                move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_pause(cx); cx.notify() })
+                move |_, _, cx| pp.update(cx, |p, cx| p.toggle_pause_with_feedback(cx))
             }))
             .when(has_next, |d| {
                 let playback = self.player.clone();
