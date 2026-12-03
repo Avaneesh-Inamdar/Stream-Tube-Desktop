@@ -111,6 +111,9 @@ pub struct Player {
     /// black bars found in recent frames, for the "Auto" aspect mode
     pub auto_crop: super::aspect::AutoCrop,
     pub loop_video: bool,
+    /// A-B repeat: the start and end of the looped section, in seconds.
+    pub ab_a: Option<f64>,
+    pub ab_b: Option<f64>,
     load_serial: u64,
     last_progress_save: f64,
     history_report: Option<crate::api::web::PlaybackReport>,
@@ -259,6 +262,8 @@ impl Player {
             ambient_tick: 0,
             auto_crop: Default::default(),
             loop_video: s.loop_video,
+            ab_a: None,
+            ab_b: None,
             load_serial: 0,
             history_report: None,
             last_progress_save: 0.0,
@@ -439,6 +444,7 @@ impl Player {
             Ok(m) => {
                 self.mpv = Some(m.clone());
                 self.engine_generation += 1;
+                self.apply_ab_loop();
                 let generation = self.engine_generation;
                 cx.spawn(async move |this, cx| {
                     use futures::StreamExt;
@@ -1049,6 +1055,8 @@ impl Player {
         self.last_progress_save = 0.0;
         self.duration = video.duration_secs.unwrap_or(0) as f64;
         self.eof = false;
+        self.ab_a = None;
+        self.ab_b = None;
         self.segments.clear();
         self.skipped.clear();
         self.sb_prompt = None;
@@ -1065,6 +1073,7 @@ impl Player {
             cx.drop_image(old, None);
         }
         let _ = mpv.command(&["stop"]);
+        self.apply_ab_loop();
         store::history_add(&video);
         self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), serial);
         self.sync_idle(cx);
@@ -1839,6 +1848,84 @@ impl Player {
         self.loop_video = l;
     }
 
+    /// The A-B loop, once both points are set: `(start, end)` in seconds.
+    pub fn ab_loop(&self) -> Option<(f64, f64)> {
+        ab_range(self.ab_a, self.ab_b)
+    }
+
+    /// Sets the A point at the current position, or moves it there.
+    pub fn ab_mark_a(&mut self, cx: &mut Context<Self>) {
+        let a = clamp_ab_point(self.time, self.duration);
+        self.ab_a = Some(a);
+        // A moved past B: keep A and ask for B again instead of looping backwards.
+        if self.ab_b.is_some_and(|b| ab_range(Some(a), Some(b)).is_none()) {
+            self.ab_b = None;
+        }
+        self.apply_ab_loop();
+        let a_label = crate::api::json::format_duration(a as u64);
+        if let Some(b) = self.ab_b {
+            let b_label = crate::api::json::format_duration(b as u64);
+            toast(cx, tf!("Repeating {0} to {1}", a_label, b_label));
+        } else {
+            toast(cx, tf!("A at {0}. Mark B to repeat.", a_label));
+        }
+        cx.notify();
+    }
+
+    /// Sets the B point at the current position and starts looping.
+    pub fn ab_mark_b(&mut self, cx: &mut Context<Self>) {
+        let Some(a) = self.ab_a else {
+            toast(cx, translate("Mark A first"));
+            return;
+        };
+        let b = clamp_ab_point(self.time, self.duration);
+        if b - a < AB_MIN_LEN {
+            toast(cx, translate("B must come after A"));
+            return;
+        }
+        self.ab_b = Some(b);
+        self.apply_ab_loop();
+        toast(
+            cx,
+            tf!(
+                "Repeating {0} to {1}",
+                crate::api::json::format_duration(a as u64),
+                crate::api::json::format_duration(b as u64)
+            ),
+        );
+        cx.notify();
+    }
+
+    pub fn ab_clear(&mut self, cx: &mut Context<Self>) {
+        if self.ab_a.is_none() && self.ab_b.is_none() {
+            return;
+        }
+        self.ab_a = None;
+        self.ab_b = None;
+        self.apply_ab_loop();
+        toast(cx, translate("A-B repeat off"));
+        cx.notify();
+    }
+
+    /// Pushes the A-B points to mpv; mpv jumps from B back to A itself.
+    fn apply_ab_loop(&self) {
+        let Some(m) = &self.mpv else { return };
+        match (self.ab_a, self.ab_b) {
+            (Some(a), Some(b)) if b > a => {
+                m.set("ab-loop-a", &format!("{a:.3}"));
+                m.set("ab-loop-b", &format!("{b:.3}"));
+            }
+            (Some(a), _) => {
+                m.set("ab-loop-a", &format!("{a:.3}"));
+                m.set("ab-loop-b", "no");
+            }
+            _ => {
+                m.set("ab-loop-a", "no");
+                m.set("ab-loop-b", "no");
+            }
+        }
+    }
+
     pub fn frame_step(&mut self, forward: bool) {
         if let Some(m) = &self.mpv {
             let _ = m.command(&[if forward { "frame-step" } else { "frame-back-step" }]);
@@ -1871,6 +1958,9 @@ impl Player {
         if let Some(m) = &self.mpv {
             let _ = m.command(&["stop"]);
         }
+        self.ab_a = None;
+        self.ab_b = None;
+        self.apply_ab_loop();
         self.video = None;
         self.streams = None;
         self.loading = false;
@@ -2343,6 +2433,26 @@ fn premature_eof(position: f64, duration: f64) -> bool {
 }
 
 #[cfg(test)]
+mod ab_repeat_tests {
+    #[::core::prelude::v1::test]
+    fn clamps_points_to_the_video() {
+        assert_eq!(super::clamp_ab_point(-1.0, 60.0), 0.0);
+        assert_eq!(super::clamp_ab_point(75.0, 60.0), 60.0);
+        assert_eq!(super::clamp_ab_point(12.0, 0.0), 12.0);
+        assert_eq!(super::clamp_ab_point(-2.0, 0.0), 0.0);
+    }
+
+    #[::core::prelude::v1::test]
+    fn needs_both_points_and_a_usable_section() {
+        assert_eq!(super::ab_range(None, Some(4.0)), None);
+        assert_eq!(super::ab_range(Some(2.0), None), None);
+        assert_eq!(super::ab_range(Some(2.0), Some(2.2)), None);
+        assert_eq!(super::ab_range(Some(2.0), Some(1.0)), None);
+        assert_eq!(super::ab_range(Some(2.0), Some(2.5)), Some((2.0, 2.5)));
+    }
+}
+
+#[cfg(test)]
 mod playback_end_tests {
     #[::core::prelude::v1::test]
     fn distinguishes_truncated_playback_from_a_normal_end() {
@@ -2422,6 +2532,27 @@ fn clamp_seek(t: f64, duration: f64) -> f64 {
         t.clamp(0.0, (duration - 0.1).max(0.0))
     } else {
         t.max(0.0)
+    }
+}
+
+/// Shortest section A-B repeat accepts: a shorter one would retrigger the seek
+/// constantly and sound like a stutter.
+const AB_MIN_LEN: f64 = 0.5;
+
+/// Keeps an A-B point inside the video, or at a non-negative time while the
+/// duration isn't known yet (live streams and the first moments of a load).
+fn clamp_ab_point(t: f64, duration: f64) -> f64 {
+    if duration > 0.0 {
+        t.clamp(0.0, duration)
+    } else {
+        t.max(0.0)
+    }
+}
+
+fn ab_range(a: Option<f64>, b: Option<f64>) -> Option<(f64, f64)> {
+    match (a, b) {
+        (Some(a), Some(b)) if b - a >= AB_MIN_LEN => Some((a, b)),
+        _ => None,
     }
 }
 
