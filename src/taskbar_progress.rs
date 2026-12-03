@@ -3,9 +3,9 @@
 //! - Playing: normal / accent progress bar (`0..=100%` of `time / duration`).
 //! - Paused: yellow progress bar (Windows `TBPF_PAUSED`, macOS `NSDockTile`; Linux's
 //!   Unity LauncherEntry D-Bus API has no paused-color flag so it keeps the bar visible).
-//! - Loading / live stream: indeterminate indicator on Windows (`TBPF_INDETERMINATE`)
+//! - Loading / playing live stream: indeterminate indicator on Windows (`TBPF_INDETERMINATE`)
 //!   and macOS (animated `NSDockTile` pill); hidden on Linux.
-//! - Stopped / idle / error: clears the indicator.
+//! - Stopped / idle / error / paused live stream: clears the indicator.
 
 use crate::player::controller::{Player, PlayerHandle, player};
 use gpui_kit::{App, Entity, Subscription, Window};
@@ -41,8 +41,11 @@ impl ProgressState {
     }
 
     fn from_values(time: f64, duration: f64, paused: bool, live: bool, loading: bool) -> Self {
-        if loading || live {
+        if loading {
             return Self::Indeterminate;
+        }
+        if live {
+            return if paused { Self::None } else { Self::Indeterminate };
         }
         if !duration.is_finite() || duration <= 0.0 {
             return Self::None;
@@ -647,10 +650,13 @@ mod tests {
         assert_eq!(ProgressState::from_values(-5.0, 120.0, false, false, false), ProgressState::Playing(0));
         assert_eq!(ProgressState::from_values(150.0, 120.0, false, false, false), ProgressState::Playing(1000));
         assert_eq!(ProgressState::from_values(f64::NAN, 120.0, false, false, false), ProgressState::Playing(0));
-        // Live streams and loading videos report indeterminate progress (shown on Windows/macOS, hidden on Linux).
+        // Playing live streams and loading videos report indeterminate progress (shown on Windows/macOS, hidden on Linux).
         assert_eq!(ProgressState::from_values(30.0, 120.0, false, true, false), ProgressState::Indeterminate);
         assert_eq!(ProgressState::from_values(0.0, 0.0, false, false, true), ProgressState::Indeterminate);
         assert_eq!(ProgressState::from_values(0.0, 120.0, true, false, true), ProgressState::Indeterminate);
+        // Paused live streams clear the indicator on all platforms.
+        assert_eq!(ProgressState::from_values(30.0, 120.0, true, true, false), ProgressState::None);
+        assert_eq!(ProgressState::from_values(0.0, 0.0, true, true, false), ProgressState::None);
         // Unknown/invalid duration when not loading or live clears the indicator.
         assert_eq!(ProgressState::from_values(30.0, 0.0, false, false, false), ProgressState::None);
         assert_eq!(ProgressState::from_values(30.0, f64::NAN, false, false, false), ProgressState::None);
