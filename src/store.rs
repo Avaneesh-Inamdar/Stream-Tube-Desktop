@@ -20,6 +20,8 @@ pub struct Settings {
     pub theme: String,
     pub app_language: AppLanguage,
     pub accent: u32,
+    /// Linux: follow the desktop accent and ~/.config/streamtube/theme.json (desktop_colors.rs)
+    pub desktop_colors: bool,
     pub start_page: String,
     pub minimize_to_tray: bool,
     pub grid_columns: u32,
@@ -174,6 +176,7 @@ impl Default for Settings {
             theme: "dark".into(),
             app_language: AppLanguage::default(),
             accent: 0xff0033,
+            desktop_colors: true,
             start_page: "home".into(),
             minimize_to_tray: false,
             grid_columns: 0,

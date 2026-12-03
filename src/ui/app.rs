@@ -2712,7 +2712,7 @@ impl AppView {
                             .ml_2()
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| this.go(Route::Home, window, cx)))
-                            .child(crate::ui::logo(px(28.)))
+                            .child(crate::ui::logo(px(28.), cx))
                             .child(crate::ui::wordmark(cx)),
                     ),
             )
@@ -3366,7 +3366,7 @@ impl AppView {
         let has_installer = cfg!(windows) && rel.asset.is_some();
         let size = rel.asset.as_ref().map(|a| a.size).filter(|s| *s > 0).map(|s| format!("{:.0} MB", s as f64 / 1_048_576.0));
         let version = rel.name.trim_start_matches("Stream Tube").trim().trim_start_matches('v').to_string();
-        let accent = crate::ui::app_icon::icon_accent(store::settings_snapshot().accent);
+        let accent = crate::ui::app_icon::logo_accent(cx);
         let [c0, _, c2] = crate::ui::app_icon::accent_stops(accent);
         let mut meta = vec![tf!("You have {0}", crate::updater::current_version())];
         if rel.prerelease {
@@ -3405,7 +3405,7 @@ impl AppView {
                             |d, t| d.opacity(0.25 + 0.55 * t),
                         ),
                     )
-                    .child(crate::ui::logo(px(64.))),
+                    .child(crate::ui::logo(px(64.), cx)),
             )
             .child(
                 div()
