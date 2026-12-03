@@ -24,7 +24,23 @@ cargo test --locked --lib
 ./tools/build-account-apk.ps1
 ```
 
+On macOS or Linux, run the shell version of the script instead:
+
+```sh
+tools/build-account-apk.sh
+```
+
+It needs `python3` and reads the same environment variables. Set `GRADLE` to point at Gradle 8.14.3 if `gradle` on your `PATH` is a different version, and `ANDROID_BUILD_TOOLS` to use a Build Tools directory other than 36.0.0 (the newest installed 36.x is used if 36.0.0 is missing).
+
 Run the commands from `mobile/android`. The script builds the Rust libraries and Android bridge with RustFerry, packages Google Play services with the Android Gradle plugin, and signs `target/google-play/Stream-Tube-Android-0.1.0.apk` with the local RustFerry signing identity.
+
+## Releases and updates
+
+Each desktop release also ships `StreamTube-<version>-android.apk`, built by `.github/workflows/android.yml` from the release tag. The APK holds arm64-v8a and x86_64 libraries and installs on Android 8.0 and newer. The app takes its version from the release, so the Android build of 1.0.2 reports 1.0.2.
+
+*Settings → Check for updates* asks GitHub for the latest release. When it is newer and has an Android APK, *Install update* downloads it and opens the system install prompt. The first time, Android asks to allow Stream Tube to install apps. Builds from a fork can follow their own releases with `STREAM_TUBE_UPDATE_REPO=owner/repo`.
+
+Android installs an update only when it is signed with the same key as the installed app. Store the release key in the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and optionally `ANDROID_KEY_PASSWORD`. Without them the workflow signs with a throwaway key, and every release has to be installed fresh. Locally, `tools/build-account-apk.sh` reads the same values from `ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
 
 ## Google authorization
 

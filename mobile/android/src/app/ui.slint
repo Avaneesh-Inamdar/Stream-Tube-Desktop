@@ -360,6 +360,13 @@ export component StreamTube inherits Window {
     in property <bool> account-busy;
     in property <string> account-name;
     in property <string> account-message;
+    in property <string> app-version;
+    // 0 idle, 1 checking, 2 up to date, 3 update ready, 4 release has no APK,
+    // 5 downloading, 6 waiting for the system prompt, 7 install permission needed,
+    // 8 check failed, 9 install failed
+    in property <int> update-state;
+    in property <string> update-version;
+    in property <int> update-progress;
     in-out property <string> search-query;
     in-out property <int> category: 0;
     in-out property <bool> history-mode: false;
@@ -386,6 +393,8 @@ export component StreamTube inherits Window {
     callback toggle-thumbnails;
     callback toggle-extra(int);
     callback open-source;
+    callback check-update;
+    callback install-update;
     callback authorize-account;
     callback refresh-account;
     callback disconnect-account;
@@ -664,11 +673,39 @@ export component StreamTube inherits Window {
                     pressed => { root.toggle-extra(3); }
                 }
                 Text {
-                    text: "Stream Tube 0.1.0";
+                    text: "Stream Tube " + root.app-version;
                     color: #faf9fb;
                     font-size: 16px;
                     font-weight: 700;
                     height: 28px;
+                }
+                Action {
+                    property <bool> offers-install: root.update-state == 3 || root.update-state == 6
+                        || root.update-state == 7 || root.update-state == 9;
+                    label: root.update-state == 1 ? UiText.tr("Checking for updates…")
+                        : root.update-state == 5 ? UiText.tr("Downloading update…") + " " + root.update-progress + "%"
+                        : self.offers-install ? UiText.tr("Install update") + " " + root.update-version
+                        : UiText.tr("Check for updates");
+                    active: root.update-state != 1 && root.update-state != 5;
+                    accent: self.offers-install;
+                    pressed => {
+                        if self.offers-install {
+                            root.install-update();
+                        } else {
+                            root.check-update();
+                        }
+                    }
+                }
+                if root.update-state == 2 || root.update-state == 4 || root.update-state >= 6: Text {
+                    text: root.update-state == 2 ? UiText.tr("You have the latest version")
+                        : root.update-state == 4 ? UiText.tr("The new release has no Android build yet")
+                        : root.update-state == 6 ? UiText.tr("Confirm the installation in the system dialog")
+                        : root.update-state == 7 ? UiText.tr("Allow Stream Tube to install apps, then tap the button again")
+                        : root.update-state == 8 ? UiText.tr("Could not check for updates")
+                        : UiText.tr("Could not install the update");
+                    color: root.update-state >= 8 ? #ff9cac : #c3c2ce;
+                    font-size: 13px;
+                    wrap: word-wrap;
                 }
                 Action {
                     label: UiText.tr("Source code");

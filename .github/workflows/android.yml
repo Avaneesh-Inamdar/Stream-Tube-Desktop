@@ -1,0 +1,130 @@
+name: Android build
+
+# Builds the Android app in mobile/android into one APK (arm64-v8a and x86_64,
+# Android 8.0 and newer). release.yml calls this to put the APK on each release.
+#
+# Release signing: add these repository secrets so every published APK carries
+# the same key. Without them Android refuses to install a new release over the
+# previous one, so the in-app updater can't work.
+#   ANDROID_KEYSTORE_BASE64    base64 of the .jks/.keystore file
+#   ANDROID_KEYSTORE_PASSWORD  keystore password
+#   ANDROID_KEY_ALIAS          key alias
+#   ANDROID_KEY_PASSWORD       key password (optional, defaults to the keystore password)
+# Without the secrets the APK is signed with a throwaway key made on the runner.
+
+on:
+  pull_request:
+    paths: ["mobile/android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: mobile/android
+    env:
+      NDK_VERSION: "29.0.14206865"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        # the unit tests build Slint for the host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libfreetype-dev libxkbcommon-dev
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/android
+
+      - name: cargo-ferry
+        run: |
+          if ! command -v cargo-ferry > /dev/null; then
+            cargo install cargo-ferry --version 0.1.0 --locked
+          fi
+
+      - name: Version
+        id: v
+        run: |
+          # The app carries the version of the desktop release it ships in, so the
+          # in-app updater can compare it with the latest GitHub release.
+          version=$(grep -m1 '^version' ../../Cargo.toml | cut -d'"' -f2)
+          core=${version%%-*}
+          sed -i -E "s/^version = \".*\"/version = \"$core\"/; s/^display_version = \".*\"/display_version = \"$version\"/" ferry.toml
+          grep -E '^(display_)?version' ferry.toml
+          echo "STREAM_TUBE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Test
+        run: cargo test --locked --lib
+
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; the APK is signed with a throwaway key and can't update an installed copy"
+            exit 0
+          fi
+          keystore="$RUNNER_TEMP/release.keystore"
+          echo "$KEYSTORE" | base64 -d > "$keystore"
+          {
+            echo "ANDROID_KEYSTORE=$keystore"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK
+        id: apk
+        run: |
+          tools/build-account-apk.sh
+          version="${{ steps.v.outputs.version }}"
+          # the updater looks for the release file ending in -android.apk
+          name="StreamTube-$version-android.apk"
+          mkdir -p dist
+          cp "target/google-play/Stream-Tube-Android-$version.apk" "dist/$name"
+          echo "file=mobile/android/dist/$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: ${{ steps.apk.outputs.file }}
+          if-no-files-found: error
