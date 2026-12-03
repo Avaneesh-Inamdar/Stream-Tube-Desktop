@@ -251,7 +251,7 @@ fn kde_accent() -> Option<u32> {
     let text = read_small(&dirs::config_dir()?.join("kdeglobals"))?;
     parse_color(
         &ini_value(&text, "General", "AccentColor")
-            .or_else(|| ini_value(&text, "Colors:View", "SelectionBackground"))?,
+            .or_else(|| ini_value(&text, "Colors:Selection", "BackgroundNormal"))?,
     )
 }
 
@@ -298,9 +298,18 @@ struct FileState {
 /// Rereads theme.json when its mtime changes. A malformed file keeps the last good colors,
 /// a failed read is retried on the next check, and a removed file clears them.
 fn poll_file(path: &Path, state: &mut FileState) {
-    let Ok(meta) = std::fs::metadata(path) else {
-        *state = FileState::default();
-        return;
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        // only a missing file drops the palette
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            *state = FileState::default();
+            return;
+        }
+        // anything else (a permission blip) keeps the colors and retries
+        Err(_) => {
+            state.stamp = None;
+            return;
+        }
     };
     let stamp = meta.modified().ok();
     if stamp.is_some() && stamp == state.stamp {
@@ -375,6 +384,14 @@ mod tests {
             state.colors,
             HashMap::from([("accent".into(), 0xff0000), ("bg".into(), 0x101010)])
         );
+
+        // an unreadable directory is a passing failure, not a removed file
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(&dir, mode(0o000)).unwrap();
+        poll_file(&path, &mut state);
+        std::fs::set_permissions(&dir, mode(0o755)).unwrap();
+        assert_eq!(state.colors.len(), 2, "a permission error keeps the colors");
 
         write("{not json", 2);
         poll_file(&path, &mut state);
