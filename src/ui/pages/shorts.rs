@@ -27,6 +27,8 @@ pub struct ShortsPage {
     idx: usize,
     loading: bool,
     initial_play: bool,
+    initial_start: Option<f64>,
+    initial_paused: bool,
     next_meta: Option<String>,
     votes: HashMap<String, services::Votes>,
     slide: Option<ShortSlide>,
@@ -56,13 +58,21 @@ pub struct ShortsPage {
 }
 
 impl ShortsPage {
-    pub fn new(start: Option<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(start: Option<String>, start_time: Option<f64>, start_paused: bool, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let playback = player(cx);
         let sub = cx.subscribe(&playback, |this: &mut Self, pl, ev: &PlayerEvent, cx| {
             if matches!(ev, PlayerEvent::Loaded) {
-                if let Some(short) = this.list.get_mut(this.idx).filter(|v| v.title.trim().is_empty()) {
-                    if let Some(video) = pl.read(cx).video.as_ref().filter(|v| v.id == short.id && !v.title.trim().is_empty()) {
-                        short.title.clone_from(&video.title);
+                if let Some(short) = this.list.get_mut(this.idx) {
+                    if let Some(video) = pl.read(cx).video.as_ref().filter(|v| v.id == short.id).cloned() {
+                        if short.title.trim().is_empty() && !video.title.trim().is_empty() {
+                            short.title.clone_from(&video.title);
+                        }
+                        if !video.title.trim().is_empty() {
+                            crate::ui::app::notify_title(&video.id, &video.title, cx);
+                        }
+                        if let Some(cid) = video.channel_id.as_deref() {
+                            crate::ui::app::notify_title(cid, &video.channel_name, cx);
+                        }
                         cx.notify();
                     }
                 }
@@ -88,6 +98,8 @@ impl ShortsPage {
             idx: 0,
             loading: true,
             initial_play: true,
+            initial_start: start_time,
+            initial_paused: start_paused,
             next_meta: None,
             votes: HashMap::new(),
             slide: None,
@@ -188,22 +200,49 @@ impl ShortsPage {
         }
     }
 
+    pub fn restore_playback(&mut self, start: Option<f64>, start_paused: bool, cx: &mut Context<Self>) {
+        if self.list.is_empty() {
+            self.initial_play = true;
+            self.initial_start = start;
+            self.initial_paused = start_paused;
+            return;
+        }
+        self.play_current_with_state(start, start_paused, cx);
+    }
+
     fn play_current(&mut self, cx: &mut Context<Self>) {
+        let start = self.initial_start.take();
+        let paused = std::mem::take(&mut self.initial_paused);
+        self.play_current_with_state(start, paused, cx);
+    }
+
+    fn play_current_with_state(&mut self, start_time: Option<f64>, start_paused: bool, cx: &mut Context<Self>) {
         self.initial_play = false;
         let Some(mut v) = self.list.get(self.idx).cloned() else { return };
         v.is_short = true;
+        if let Some(cid) = v.channel_id.as_deref() {
+            crate::ui::app::notify_title(cid, &v.channel_name, cx);
+        }
+        crate::ui::app::notify_title(&v.id, &v.title, cx);
+        crate::ui::app::sync_shorts_route(cx.entity_id(), v.id.clone(), cx);
         let pl = self.player.clone();
         pl.update(cx, |p, cx| {
             p.queue.clear();
             p.queue_pos = None;
             p.set_loop(!store::settings_snapshot().shorts_autoadvance);
-            let same_playing = p.video.as_ref().map(|cur| cur.id.as_str()) == Some(v.id.as_str());
+            let same_playing = p.video.as_ref().is_some_and(|cur| cur.id == v.id && cur.is_short);
             if same_playing {
                 if let Some(cur) = p.video.as_mut() {
                     cur.is_short = true;
                 }
+                if let Some(t) = start_time.filter(|t| t.is_finite() && *t > 0.0) {
+                    p.seek_to(t);
+                }
+                if p.paused != start_paused {
+                    p.set_paused(start_paused, cx);
+                }
             } else {
-                p.play(v.clone(), Some(0.0), cx);
+                p.play_with_pause(v.clone(), Some(start_time.filter(|t| t.is_finite() && *t > 0.0).unwrap_or(0.0)), start_paused, cx);
             }
         });
         self.fetch_meta(v.id.clone(), cx);
@@ -298,6 +337,8 @@ impl ShortsPage {
                             // it went into the history before its title was known
                             store::history_fill_details(v);
                         }
+                        crate::ui::app::notify_title(&w.channel.id, &w.channel.name, cx);
+                        crate::ui::app::notify_title(&id, &w.title, cx);
                         t.meta.insert(id.clone(), w);
                         let current = t.list.get(t.idx).map(|v| v.id == id).unwrap_or(false);
                         if t.show_comments && current && t.comments.is_none() {
@@ -902,7 +943,7 @@ impl ShortsPage {
             self.slide = Some(ShortSlide { previous: self.idx, started: Instant::now(), frame });
         }
         self.idx = next;
-        self.play_current(cx);
+        self.play_current_with_state(None, false, cx);
     }
 }
 

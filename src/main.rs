@@ -207,6 +207,7 @@ fn main() {
                 // the picture-in-picture window alone doesn't keep the app running
                 let pip = ui::pip::handle(cx);
                 if cx.windows().iter().all(|w| Some(*w) == pip) {
+                    ui::app::save_session(cx);
                     for player in player::controller::tab_players(cx) {
                         player.update(cx, |p, _| p.save_progress(true));
                     }
@@ -217,6 +218,7 @@ fn main() {
             })
             .detach();
             cx.on_app_quit(|cx| {
+                ui::app::save_session(cx);
                 flush_watch_history(cx);
                 async {}
             })
