@@ -39,10 +39,10 @@ end-to-end performance gain.
 After preparing `dist\windows-legacy-x64` as above, use Inno Setup 6.7.4:
 
 ```powershell
-ISCC.exe /DAppVersion=1.0.2 installer\streamtube-legacy.iss
+ISCC.exe /DAppVersion=1.0.3 installer\streamtube-legacy.iss
 ```
 
-The result is `dist\StreamTube-1.0.2-windows-legacy-x64-setup.exe`. It bundles
+The result is `dist\StreamTube-1.0.3-windows-legacy-x64-setup.exe`. It bundles
 the executable and pinned libmpv, installs per user into
 `%LOCALAPPDATA%\Programs\Stream Tube Legacy`, and offers an optional desktop
 shortcut. It leaves the legacy profile in `%APPDATA%` on uninstall. Windows

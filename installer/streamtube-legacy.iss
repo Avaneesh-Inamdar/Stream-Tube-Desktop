@@ -1,6 +1,6 @@
 ; Package the payload prepared by tools/prepare-windows-legacy.ps1.
 #ifndef AppVersion
-  #define AppVersion "1.0.2"
+  #define AppVersion "1.0.3"
 #endif
 #define AppName "Stream Tube Legacy"
 #define AppExe "streamtube.exe"
