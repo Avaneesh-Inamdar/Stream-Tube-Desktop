@@ -114,7 +114,7 @@
   "Interface size": "Cỡ giao diện",
   "Always show scrollbars": "Luôn hiện thanh cuộn",
   "Smooth scrolling": "Cuộn mượt",
-  "Glide the page after each mouse-wheel notch. Turn off if the motion is uncomfortable": "Cuộn trang mượt sau mỗi nấc lăn chuột. Tắt nếu chuyển động gây khó chịu",
+  "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable": "Cuộn trang mượt sau mỗi nấc lăn chuột hoặc phím cuộn. Tắt nếu chuyển động gây khó chịu",
   "Minimize to tray": "Thu nhỏ xuống khay hệ thống",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "Giữ Stream Tube mở trong vùng thông báo của Windows khi bạn thu nhỏ hoặc đóng nó",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "Nếu không, thanh cuộn chỉ hiện khi con trỏ ở trên trang. Kéo thanh cuộn, hoặc nhấp vào rãnh của nó, để cuộn",

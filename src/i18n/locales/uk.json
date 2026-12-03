@@ -114,7 +114,7 @@
   "Interface size": "Масштаб інтерфейсу",
   "Always show scrollbars": "Завжди показувати смуги прокручування",
   "Smooth scrolling": "Плавне прокручування",
-  "Glide the page after each mouse-wheel notch. Turn off if the motion is uncomfortable": "Прокручувати сторінку з плавним уповільненням після кожного кроку колеса. Вимкніть, якщо рух викликає дискомфорт",
+  "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable": "Прокручувати сторінку з плавним уповільненням після кожного кроку колеса або клавіші прокрутки. Вимкніть, якщо рух викликає дискомфорт",
   "Minimize to tray": "Згортати в область сповіщень",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "Залишати Stream Tube в області сповіщень Windows, якщо згорнути або закрити вікно",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "Інакше вони з’ являться, коли вказівник буде поміщено на сторінку. Перетягніть один з них або клацніть його слід, щоб прокрутити",

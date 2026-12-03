@@ -74,12 +74,13 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
 ) -> impl IntoElement + use<H, E> {
     let shared: Rc<dyn PageScrollHandle> = Rc::new(handle.clone());
     ACTIVE_PAGE.with(|a| *a.borrow_mut() = Some((id, shared.clone())));
-    let smooth = crate::store::settings_snapshot().smooth_scrolling;
+    let s = crate::store::settings_snapshot();
+    let smooth = s.smooth_scrolling;
     if !smooth {
         // forget a glide that was in flight when the setting was turned off
         GLIDES.with(|g| g.borrow_mut().remove(id));
     }
-    let mode = if crate::store::settings_snapshot().always_scrollbars { ScrollbarMode::Always } else { ScrollbarMode::Hover };
+    let mode = if s.always_scrollbars { ScrollbarMode::Always } else { ScrollbarMode::Hover };
     div()
         .id(id)
         .relative()
@@ -117,6 +118,12 @@ thread_local! {
     /// the page scroll area drawn last, which is the page on screen
     static ACTIVE_PAGE: std::cell::RefCell<Option<ActivePage>> = const { std::cell::RefCell::new(None) };
     static GLIDES: std::cell::RefCell<std::collections::HashMap<&'static str, Glide>> = Default::default();
+}
+
+/// Forget any glide in flight, so the page stops moving as soon as smooth
+/// scrolling is turned off.
+pub fn stop_glides() {
+    GLIDES.with(|g| g.borrow_mut().clear());
 }
 
 struct Glide {
@@ -168,6 +175,8 @@ pub fn scroll_page_key(key: &str, shift: bool, window: &mut Window) -> bool {
             st.shown = now;
         });
     } else {
+        // a glide left over from when the setting was on must not move the page
+        GLIDES.with(|g| g.borrow_mut().remove(id));
         handle.set_offset(point(handle.offset().x, px(scroll_target(now, delta, max))));
     }
     window.refresh();
@@ -717,5 +726,15 @@ mod scroll_tests {
         assert!(crate::store::Settings::default().smooth_scrolling);
         let old: crate::store::Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         assert!(old.smooth_scrolling);
+    }
+
+    #[test]
+    fn stopping_glides_forgets_in_flight_motion() {
+        super::GLIDES.with(|g| {
+            g.borrow_mut()
+                .insert("page", super::Glide { shown: -100.0, target: -400.0, last: std::time::Instant::now(), precise: false, wheel: None });
+        });
+        super::stop_glides();
+        assert!(super::GLIDES.with(|g| g.borrow().is_empty()));
     }
 }

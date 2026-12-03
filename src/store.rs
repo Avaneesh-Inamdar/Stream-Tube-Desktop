@@ -151,7 +151,7 @@ pub struct Settings {
     pub aspect_mode: String,
     /// keep page scrollbars on screen instead of showing them on hover
     pub always_scrollbars: bool,
-    /// glide the page after each mouse-wheel notch instead of jumping a step
+    /// glide the page after each mouse-wheel notch or scroll key instead of jumping a step
     pub smooth_scrolling: bool,
     /// show the video title in the upper-left corner of the player when controls are visible
     pub show_player_title: bool,

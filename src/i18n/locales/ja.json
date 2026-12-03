@@ -114,7 +114,7 @@
   "Interface size": "インターフェースの拡大率",
   "Always show scrollbars": "スクロールバーを常に表示",
   "Smooth scrolling": "スムーズスクロール",
-  "Glide the page after each mouse-wheel notch. Turn off if the motion is uncomfortable": "マウスホイールの1ノッチごとにページを滑らかに動かします。動きが不快な場合はオフにしてください",
+  "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable": "マウスホイールの1ノッチやスクロールキーの後にページを滑らかに動かします。動きが不快な場合はオフにしてください",
   "Minimize to tray": "通知領域に最小化",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "ウィンドウを最小化または閉じたときに Stream Tube を Windows の通知領域に残す",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "それ以外の場合、ポインタがページ上にあるときに表示されます。スクロールするには、ドラッグまたはクリックしてください。",

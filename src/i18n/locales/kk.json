@@ -114,7 +114,7 @@
   "Interface size": "Интерфейс өлшемі",
   "Always show scrollbars": "Айналдыру жолақтарын әрдайым көрсету",
   "Smooth scrolling": "Жұмсақ жылжыту",
-  "Glide the page after each mouse-wheel notch. Turn off if the motion is uncomfortable": "Тінтуір дөңгелегінің әр қадамынан кейін бетті жұмсақ жылжыту. Қозғалыс жайсыз болса, өшіріңіз",
+  "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable": "Тінтуір дөңгелегінің әр қадамынан немесе скролл пернесінен кейін бетті жұмсақ жылжыту. Қозғалыс жайсыз болса, өшіріңіз",
   "Minimize to tray": "Хабарландыру аймағына кішірейту",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "Терезе кішірейтілгенде немесе жабылғанда Stream Tube қолданбасын Windows хабарландыру аймағында ашық қалдыру",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "Әйтпесе, меңзер беттің үстінде тұрғанда олар көрінеді. Жүргізу үшін біреуін сүйреп апарыңыз немесе жолын түртіңіз",
