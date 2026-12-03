@@ -749,7 +749,7 @@ impl SettingsPage {
             .child(row(
                 "Default quality",
                 "Maximum resolution to start videos at",
-                self.choice("q", &[(2160u32, "4K"), (1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p"), (360, "360p")], s.default_quality, |s, v| s.default_quality = v, cx),
+                self.choice("q", &[(4320u32, "8K"), (2160, "4K"), (1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p"), (360, "360p")], s.default_quality, |s, v| s.default_quality = v, cx),
                 cx,
             ))
             .child(row(

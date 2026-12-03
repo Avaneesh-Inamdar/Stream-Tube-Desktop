@@ -1574,6 +1574,25 @@ impl Player {
         streams::quality_class(self.video_size.0 as u32, self.video_size.1 as u32)
     }
 
+    /// Frame rate mpv is playing, for the "60fps" quality readout.
+    pub fn current_fps(&self) -> f64 {
+        self.mpv.as_ref().and_then(|m| m.get_f64("container-fps")).unwrap_or(0.0)
+    }
+
+    /// Highest frame rate offered at a quality class, for the quality menu.
+    pub fn quality_fps(&self, q: u32) -> f64 {
+        self.streams
+            .as_ref()
+            .map(|s| {
+                s.video
+                    .iter()
+                    .filter(|f| f.height > 0 && streams::fmt_class(f) == q)
+                    .map(|f| f.fps as f64)
+                    .fold(0.0, f64::max)
+            })
+            .unwrap_or(0.0)
+    }
+
     /// Playback details for the "Stats for nerds" overlay, read from mpv.
     pub fn stats(&self) -> Vec<(&'static str, String)> {
         let Some(m) = &self.mpv else { return Vec::new() };

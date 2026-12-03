@@ -161,6 +161,38 @@ mod render_scale_tests {
     }
 }
 
+/// YouTube's "60fps" marker: only high frame rates get the suffix.
+fn fps_suffix(fps: f64) -> &'static str {
+    if fps >= 50.0 { "60" } else { "" }
+}
+
+/// Quality menu label: "1080p60 HD", "2160p 4K", "4320p60 8K".
+fn quality_label(q: u32, fps: f64) -> String {
+    let badge = match q {
+        4320.. => " 8K",
+        2160.. => " 4K",
+        720.. => " HD",
+        _ => "",
+    };
+    format!("{q}p{}{badge}", fps_suffix(fps))
+}
+
+#[cfg(test)]
+mod quality_label_tests {
+    use super::{fps_suffix, quality_label};
+
+    #[test]
+    fn marks_high_frame_rates_and_resolutions() {
+        assert_eq!(quality_label(1080, 60.0), "1080p60 HD");
+        assert_eq!(quality_label(2160, 59.94), "2160p60 4K");
+        assert_eq!(quality_label(4320, 60.0), "4320p60 8K");
+        assert_eq!(quality_label(1080, 30.0), "1080p HD");
+        assert_eq!(quality_label(480, 0.0), "480p");
+        assert_eq!(fps_suffix(50.0), "60");
+        assert_eq!(fps_suffix(49.9), "");
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
     Main,
@@ -2180,11 +2212,12 @@ impl PlayerView {
                     translate("Audio only").to_string()
                 } else {
                     let h = pl.current_height();
+                    let fps = pl.current_fps();
                     match (pl.quality, h) {
                         (_, 0) => translate("Auto").into(),
-                        // like youtube.com: "Auto (1080p)" while Auto picks
-                        (0, h) => format!("{} ({h}p)", translate("Auto")),
-                        (_, h) => format!("{h}p"),
+                        // like youtube.com: "Auto (1080p60)" while Auto picks
+                        (0, h) => format!("{} ({h}p{})", translate("Auto"), fps_suffix(fps)),
+                        (_, h) => format!("{h}p{}", fps_suffix(fps)),
                     }
                 };
                 let caption = pl
@@ -2235,12 +2268,13 @@ impl PlayerView {
             }
             Menu::Quality => {
                 let cur = pl.quality;
-                let quals = pl.available_qualities();
+                let quals: Vec<(u32, f64)> = pl.available_qualities().into_iter().map(|q| (q, pl.quality_fps(q))).collect();
                 let playing = pl.current_height();
+                let playing_fps = pl.current_fps();
                 panel = panel.child(header("Quality", Menu::Main, cx));
-                for q in quals {
+                for (q, fps) in quals {
                     panel = panel.child(
-                        row(SharedString::from(format!("q-{q}")), None, format!("{q}p{}", if q >= 2160 { " 4K" } else if q >= 720 { " HD" } else { "" }), None, q == cur)
+                        row(SharedString::from(format!("q-{q}")), None, quality_label(q, fps), None, q == cur)
                             .on_click(cx.listener(move |t, _, _, cx| {
                                 t.menu = None;
                                 // set_quality keeps it as the default only when "Remember last quality" is on
@@ -2249,7 +2283,11 @@ impl PlayerView {
                     );
                 }
                 // last, like youtube.com: the best the video offers, showing what plays now
-                let auto = if cur == 0 && playing > 0 { format!("{} ({playing}p)", translate("Auto")) } else { translate("Auto").to_string() };
+                let auto = if cur == 0 && playing > 0 {
+                    format!("{} ({playing}p{})", translate("Auto"), fps_suffix(playing_fps))
+                } else {
+                    translate("Auto").to_string()
+                };
                 panel = panel.child(row("q-auto".into(), None, auto, None, cur == 0).on_click(cx.listener(|t, _, _, cx| {
                     t.menu = None;
                     t.player.update(cx, |p, cx| p.set_quality(0, cx));
