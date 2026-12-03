@@ -145,6 +145,9 @@ pub fn set_window_icon(window: &Window, accent: u32) {
 /// Points the app's shortcuts (desktop, Start menu, taskbar pin) at the matching icon.
 #[cfg(windows)]
 fn update_shortcuts(accent: u32) {
+    if crate::store::is_portable() {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else { return };
     // an update reinstalls the shortcuts with the default icon, so the version and
     // the exe's timestamp are part of what "already done" means
@@ -189,6 +192,9 @@ foreach ($d in $dirs) {{
 /// The user's icon theme folder wins over the system one, so the menu icon can follow the accent.
 #[cfg(target_os = "linux")]
 fn update_menu_icon(accent: u32) {
+    if crate::store::is_portable() {
+        return;
+    }
     let png: &[u8] = match accent {
         0xFF0033 => include_bytes!("../../assets/accent/ff0033.png"),
         0xAB47BC => include_bytes!("../../assets/accent/ab47bc.png"),

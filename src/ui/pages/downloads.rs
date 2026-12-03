@@ -21,7 +21,7 @@ impl Render for DownloadsPage {
         // read, not `default_global` (that counts as a change and redrew the
         // window on every frame while this page was open)
         let jobs = cx.try_global::<Downloads>().map(|d| d.jobs.lock().clone()).unwrap_or_default();
-        let dir = store::settings_snapshot().download_dir.clone();
+        let dir = store::download_dir(&store::settings_snapshot());
         let ytdlp = crate::api::streams::ytdlp_path().is_some();
         let radius = rems(0.5 * thumbnail_corner_scale());
         let mut list = div().flex().flex_col().gap_3();
@@ -110,7 +110,7 @@ impl Render for DownloadsPage {
                                             if let Ok(Ok(Some(paths))) = rx.await {
                                                 if let Some(d) = paths.into_iter().next() {
                                                     store::update_settings(|s| {
-                                                        s.download_dir = d.to_string_lossy().into_owned();
+                                                        s.download_dir = store::store_path(&d);
                                                         s.download_dir_chosen = true;
                                                     });
                                                     let _ = cx.update(|cx| cx.refresh_windows());
@@ -125,7 +125,7 @@ impl Render for DownloadsPage {
                                     })),
                             ),
                     )
-                    .child(selectable_text("dl-dir-info", tf!("Saving to {0}. Engine {1}", dir, if ytdlp { t("yt-dlp (all qualities, SponsorBlock chapters)") } else { t("built-in (combined 360p/720p or audio only). Install yt-dlp for more") })).text_sm().text_color(p.text2))
+                    .child(selectable_text("dl-dir-info", tf!("Saving to {0}. Engine {1}", dir.display(), if ytdlp { t("yt-dlp (all qualities, SponsorBlock chapters)") } else { t("built-in (combined 360p/720p or audio only). Install yt-dlp for more") })).text_sm().text_color(p.text2))
                     .child(list),
             ),
         )

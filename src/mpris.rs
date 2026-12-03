@@ -298,6 +298,9 @@ async fn emit(player: &InterfaceRef<Player>, what: Emit) -> zbus::Result<()> {
 /// Where the current video's thumbnail is kept for the widgets (they read files
 /// more reliably than http URLs).
 fn art_dir() -> Option<PathBuf> {
+    if crate::store::is_portable() {
+        return Some(crate::store::data_dir().join("mpris"));
+    }
     Some(dirs::cache_dir()?.join("streamtube").join("mpris"))
 }
 

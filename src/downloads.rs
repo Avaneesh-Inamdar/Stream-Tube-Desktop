@@ -65,7 +65,7 @@ pub fn start_many(videos: Vec<VideoItem>, cx: &mut App) {
             let _ = cx.update(|cx| match picked {
                 Some(dir) => {
                     store::update_settings(|s| {
-                        s.download_dir = dir.to_string_lossy().into_owned();
+                        s.download_dir = store::store_path(&dir);
                         s.download_dir_chosen = true;
                     });
                     start_many(videos, cx);
@@ -103,7 +103,7 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
             let _ = cx.update(|cx| match picked {
                 Some(dir) => {
                     store::update_settings(|s| {
-                        s.download_dir = dir.to_string_lossy().into_owned();
+                        s.download_dir = store::store_path(&dir);
                         s.download_dir_chosen = true;
                     });
                     start_with_track(video, format, track, cx);
@@ -306,7 +306,7 @@ fn run_job(job: &Job, track: Option<&CaptionTrack>, cancel: &AtomicBool, progres
     // yt-dlp reads % in the output name as a template
     let custom = custom_name(&job.video, &s.download_name);
     let ytdlp_name = custom.as_ref().map(|n| n.replace('%', "%%"));
-    let dir = std::path::PathBuf::from(if s.download_dir.is_empty() { ".".into() } else { s.download_dir.clone() });
+    let dir = store::download_dir(&s);
     std::fs::create_dir_all(&dir)?;
     if TRANSCRIPTS.iter().any(|(format, _)| *format == job.format) {
         return transcript::export(job, &dir, track, cancel);
@@ -759,7 +759,12 @@ fn save_history(cx: &mut App) {
     let saved: Vec<Saved> = jobs
         .iter()
         .filter_map(|j| match &j.status {
-            JobStatus::Done(p) => Some(Saved { video: j.video.clone(), format: j.format.clone(), path: Some(p.clone()), error: None }),
+            JobStatus::Done(p) => Some(Saved {
+                video: j.video.clone(),
+                format: j.format.clone(),
+                path: Some(store::store_path(std::path::Path::new(p))),
+                error: None,
+            }),
             JobStatus::Failed(e) => Some(Saved { video: j.video.clone(), format: j.format.clone(), path: None, error: Some(e.clone()) }),
             _ => None,
         })
@@ -782,7 +787,7 @@ pub fn load_history(cx: &mut App) {
             video: s.video,
             format: s.format,
             status: match (s.path, s.error) {
-                (Some(p), _) => JobStatus::Done(p),
+                (Some(p), _) => JobStatus::Done(store::resolve_data_path(&p).to_string_lossy().into_owned()),
                 (None, e) => JobStatus::Failed(e.unwrap_or_default()),
             },
             progress: 1.0,

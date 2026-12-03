@@ -2508,9 +2508,9 @@ impl AppView {
                                     .border_t_1()
                                     .border_color(p.border)
                                     .child(footer_btn("dlp-folder", "Open folder").on_click(|_, _, _| {
-                                        let d = store::settings_snapshot().download_dir.clone();
+                                        let d = store::download_dir(&store::settings_snapshot());
                                         let _ = std::fs::create_dir_all(&d);
-                                        let _ = open::that(d);
+                                        let _ = open::that(&d);
                                     }))
                                     .child(footer_btn("dlp-page", "Open downloads page").on_click(cx.listener(|this, _, window, cx| {
                                         this.dl_panel = false;
