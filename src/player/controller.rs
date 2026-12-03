@@ -1848,6 +1848,12 @@ impl Player {
         self.loop_video = l;
     }
 
+    /// A live stream has no fixed timeline to loop a section of.
+    pub fn is_live(&self) -> bool {
+        self.streams.as_ref().is_some_and(|s| s.is_live)
+            || self.video.as_ref().is_some_and(|v| v.is_live)
+    }
+
     /// The A-B loop, once both points are set: `(start, end)` in seconds.
     pub fn ab_loop(&self) -> Option<(f64, f64)> {
         ab_range(self.ab_a, self.ab_b)
@@ -1855,6 +1861,10 @@ impl Player {
 
     /// Sets the A point at the current position, or moves it there.
     pub fn ab_mark_a(&mut self, cx: &mut Context<Self>) {
+        if self.is_live() {
+            toast(cx, translate("A-B repeat is not available on live streams"));
+            return;
+        }
         let a = clamp_ab_point(self.time, self.duration);
         self.ab_a = Some(a);
         // A moved past B: keep A and ask for B again instead of looping backwards.
@@ -1874,6 +1884,10 @@ impl Player {
 
     /// Sets the B point at the current position and starts looping.
     pub fn ab_mark_b(&mut self, cx: &mut Context<Self>) {
+        if self.is_live() {
+            toast(cx, translate("A-B repeat is not available on live streams"));
+            return;
+        }
         let Some(a) = self.ab_a else {
             toast(cx, translate("Mark A first"));
             return;

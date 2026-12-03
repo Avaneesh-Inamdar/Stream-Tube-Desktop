@@ -960,7 +960,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     let ab_a = pl.ab_a;
     let ab_b = pl.ab_b;
     let stats = pl.show_stats;
-    let live = pl.streams.as_ref().is_some_and(|s| s.is_live) || pl.video.as_ref().is_some_and(|v| v.is_live);
+    let live = pl.is_live();
     let can_step = pl.video.is_some() && !pl.loading && !pl.audio_only;
     let fill = ui.windowed;
     let debug = {
