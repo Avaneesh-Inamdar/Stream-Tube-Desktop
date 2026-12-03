@@ -161,12 +161,19 @@ mod render_scale_tests {
     }
 }
 
-/// YouTube's "60fps" marker: only high frame rates get the suffix.
+/// YouTube's frame-rate marker: 60 fps (59.94 included) and 50 fps get a
+/// suffix, ordinary rates do not. A 50 fps stream must not be labelled "60".
 fn fps_suffix(fps: f64) -> &'static str {
-    if fps >= 50.0 { "60" } else { "" }
+    if fps >= 59.5 {
+        "60"
+    } else if fps >= 49.5 {
+        "50"
+    } else {
+        ""
+    }
 }
 
-/// Quality menu label: "1080p60 HD", "2160p 4K", "4320p60 8K".
+/// Quality menu label: "1080p50 HD", "2160p60 4K", "4320p 8K".
 fn quality_label(q: u32, fps: f64) -> String {
     let badge = match q {
         4320.. => " 8K",
@@ -188,8 +195,14 @@ mod quality_label_tests {
         assert_eq!(quality_label(4320, 60.0), "4320p60 8K");
         assert_eq!(quality_label(1080, 30.0), "1080p HD");
         assert_eq!(quality_label(480, 0.0), "480p");
-        assert_eq!(fps_suffix(50.0), "60");
-        assert_eq!(fps_suffix(49.9), "");
+    }
+
+    #[test]
+    fn fifty_fps_is_not_labelled_sixty() {
+        assert_eq!(fps_suffix(50.0), "50");
+        assert_eq!(fps_suffix(59.94), "60");
+        assert_eq!(fps_suffix(49.4), "");
+        assert_eq!(quality_label(1080, 50.0), "1080p50 HD");
     }
 }
 

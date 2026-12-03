@@ -440,6 +440,7 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("mute", MPV_FORMAT_FLAG),
     ("dwidth", MPV_FORMAT_DOUBLE),
     ("dheight", MPV_FORMAT_DOUBLE),
+    ("container-fps", MPV_FORMAT_DOUBLE),
     ("core-idle", MPV_FORMAT_FLAG),
 ];
 

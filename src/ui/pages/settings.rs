@@ -748,7 +748,7 @@ impl SettingsPage {
             .child(row("Show video title in player", "Display the title in the upper-left corner of the player", switch("spt", s.show_player_title, |s, v| s.show_player_title = v, cx), cx))
             .child(row(
                 "Default quality",
-                "Maximum resolution to start videos at",
+                "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K",
                 self.choice("q", &[(4320u32, "8K"), (2160, "4K"), (1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p"), (360, "360p")], s.default_quality, |s, v| s.default_quality = v, cx),
                 cx,
             ))

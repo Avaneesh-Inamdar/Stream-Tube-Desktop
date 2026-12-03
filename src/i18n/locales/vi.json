@@ -135,7 +135,7 @@
   "Full-height theater mode": "Chế độ rạp hát toàn chiều cao",
   "Fit the video in the space below the top bar and tabs.": "Vừa video vào khoảng trống bên dưới thanh trên cùng và các thẻ.",
   "Default quality": "Chất lượng mặc định",
-  "Maximum resolution to start videos at": "Độ phân giải tối đa khi bắt đầu phát video",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "Độ phân giải tối đa khi bắt đầu video. Trên 4K, video được thu nhỏ về 4K",
   "Preferred codec": "Codec ưu tiên",
   "Default speed": "Tốc độ mặc định",
   "Remember speed per channel": "Nhớ tốc độ theo từng kênh",
