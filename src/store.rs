@@ -172,6 +172,16 @@ impl Default for Settings {
             };
             sb.insert(c.to_string(), a.to_string());
         }
+        let (download_dir, download_dir_chosen) = if is_portable() {
+            ("downloads".into(), true)
+        } else {
+            (
+                dirs::download_dir()
+                    .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                false,
+            )
+        };
         Self {
             theme: "dark".into(),
             app_language: AppLanguage::default(),
@@ -240,10 +250,8 @@ impl Default for Settings {
             show_player_title: false,
             eq_preset: "flat".into(),
             always_show_tab_bar: false,
-            download_dir: dirs::download_dir()
-                .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            download_dir_chosen: false,
+            download_dir,
+            download_dir_chosen,
             download_format: "1080".into(),
             download_name: String::new(),
             external_player: String::new(),
@@ -428,15 +436,136 @@ fn make_private(dir: &std::path::Path) {
 #[cfg(not(unix))]
 fn make_private(_dir: &std::path::Path) {}
 
-/// The "Data" folder next to the executable, when a `portable.txt` sits beside it.
-/// (The release zip's `streamtube.portable` only tells the updater how the app
-/// was installed; it doesn't move the profile.)
-pub fn portable_data_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+fn portable_exe_path() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(appimage));
+    }
+    std::env::current_exe().ok()
+}
+
+/// Returns the folder holding `<Name>.app` when `exe` sits inside a macOS bundle
+/// (`<dir>/<Name>.app/Contents/MacOS/<bin>`).
+fn app_bundle_parent(exe: &std::path::Path) -> Option<&std::path::Path> {
+    let macos_dir = exe.parent()?;
+    if !macos_dir.file_name()?.to_str()?.eq_ignore_ascii_case("MacOS") {
+        return None;
+    }
+    let contents_dir = macos_dir.parent()?;
+    if !contents_dir.file_name()?.to_str()?.eq_ignore_ascii_case("Contents") {
+        return None;
+    }
+    let app_dir = contents_dir.parent()?;
+    if !app_dir.extension()?.to_str()?.eq_ignore_ascii_case("app") {
+        return None;
+    }
+    app_dir.parent()
+}
+
+fn portable_data_dir_for(exe: &std::path::Path) -> Option<PathBuf> {
+    if let Some(bundle_parent) = app_bundle_parent(exe) {
+        if bundle_parent.join("portable.txt").is_file() {
+            return Some(bundle_parent.join("Data"));
+        }
+    }
     let dir = exe.parent()?;
     dir.join("portable.txt").is_file().then(|| dir.join("Data"))
 }
 
+/// The "Data" folder next to the executable (or next to the `.app` bundle on macOS /
+/// `.AppImage` on Linux), when a `portable.txt` sits beside it.
+/// (The release zip's `streamtube.portable` only tells the updater how the app
+/// was installed; it doesn't move the profile.)
+pub fn portable_data_dir() -> Option<PathBuf> {
+    portable_exe_path().and_then(|e| portable_data_dir_for(&e))
+}
+
+/// Returns true when the running app is using portable mode (`portable.txt` next to the exe).
+pub fn is_portable() -> bool {
+    static PORTABLE: OnceLock<bool> = OnceLock::new();
+    *PORTABLE.get_or_init(|| {
+        if cfg!(test) || std::env::var_os("STREAMTUBE_DATA_DIR").is_some_and(|d| !d.is_empty()) {
+            return false;
+        }
+        portable_data_dir().is_some()
+    })
+}
+
+fn strip_prefix_compat(path: &std::path::Path, base: &std::path::Path) -> Option<PathBuf> {
+    if let Ok(rel) = path.strip_prefix(base) {
+        return Some(rel.to_path_buf());
+    }
+    #[cfg(windows)]
+    {
+        let p_comps: Vec<_> = path.components().collect();
+        let b_comps: Vec<_> = base.components().collect();
+        if p_comps.len() >= b_comps.len()
+            && p_comps.iter().zip(b_comps.iter()).all(|(a, b)| {
+                a.as_os_str().to_string_lossy().eq_ignore_ascii_case(&b.as_os_str().to_string_lossy())
+            })
+        {
+            return Some(p_comps[b_comps.len()..].iter().collect());
+        }
+    }
+    None
+}
+
+fn relativize_path(path: &std::path::Path, base: &std::path::Path) -> String {
+    if let Some(rel) = strip_prefix_compat(path, base) {
+        let parts: Vec<_> = rel
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        return if parts.is_empty() { ".".into() } else { parts.join("/") };
+    }
+    #[cfg(windows)]
+    if path.is_relative() {
+        return path.to_string_lossy().replace('\\', "/");
+    }
+    path.to_string_lossy().into_owned()
+}
+
+fn resolve_path(raw: &str, base: &std::path::Path) -> PathBuf {
+    let p = std::path::Path::new(raw);
+    if raw.is_empty() {
+        base.to_path_buf()
+    } else if p.is_relative() {
+        p.components().fold(base.to_path_buf(), |mut acc, c| {
+            if !matches!(c, std::path::Component::CurDir) {
+                acc.push(c);
+            }
+            acc
+        })
+    } else {
+        p.to_path_buf()
+    }
+}
+
+/// Converts a filesystem path into a portable-safe string when running in portable mode.
+pub fn store_path(path: &std::path::Path) -> String {
+    if is_portable() {
+        relativize_path(path, &data_dir())
+    } else {
+        path.to_string_lossy().into_owned()
+    }
+}
+
+/// Resolves a stored path (relative to `data_dir()` in portable mode) to an absolute path.
+pub fn resolve_data_path(raw: &str) -> PathBuf {
+    resolve_path(raw, &data_dir())
+}
+
+/// Effective download folder for the given settings.
+pub fn download_dir(s: &Settings) -> PathBuf {
+    if s.download_dir.is_empty() {
+        if is_portable() { data_dir().join("downloads") } else { PathBuf::from(".") }
+    } else {
+        resolve_path(&s.download_dir, &data_dir())
+    }
+}
 pub fn data_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -457,17 +586,18 @@ pub fn data_dir() -> PathBuf {
         // portable mode (#371): with a portable.txt next to the executable, everything
         // stays in a "Data" folder beside it, so the folder can move between drives
         // and computers
-        if let Some(d) = portable_data_dir() {
-            let _ = std::fs::create_dir_all(&d);
-            return d;
-        }
-        let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-        let d = base.join("StreamTube");
-        // carry over data from the app's previous name
-        let old = base.join("Ferrotube");
-        if !d.exists() && old.exists() {
-            let _ = std::fs::rename(&old, &d);
-        }
+        let d = if let Some(d) = portable_data_dir() {
+            d
+        } else {
+            let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+            let d = base.join("StreamTube");
+            // carry over data from the app's previous name
+            let old = base.join("Ferrotube");
+            if !d.exists() && old.exists() {
+                let _ = std::fs::rename(&old, &d);
+            }
+            d
+        };
         let _ = std::fs::create_dir_all(&d);
         make_private(&d);
         // A -wal/-shm left without its database belongs to some other copy of it;
@@ -1733,5 +1863,71 @@ mod progress_queue_tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert_eq!(read(), Some(77.0));
+    }
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::{portable_data_dir_for, relativize_path, resolve_path};
+
+    #[test]
+    fn portable_marker_selects_adjacent_data_dir() {
+        let dir = std::env::temp_dir().join(format!("st-portable-marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("streamtube.exe");
+
+        assert_eq!(portable_data_dir_for(&exe), None);
+
+        // A folder named portable.txt must not trigger portable mode.
+        std::fs::create_dir_all(dir.join("portable.txt")).unwrap();
+        assert_eq!(portable_data_dir_for(&exe), None);
+        std::fs::remove_dir(dir.join("portable.txt")).unwrap();
+
+        std::fs::write(dir.join("portable.txt"), []).unwrap();
+        assert_eq!(portable_data_dir_for(&exe), Some(dir.join("Data")));
+        let appimage = dir.join("StreamTube-1.0.3-x86_64.AppImage");
+        assert_eq!(portable_data_dir_for(&appimage), Some(dir.join("Data")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn macos_app_bundle_places_data_dir_beside_bundle() {
+        let dir = std::env::temp_dir().join(format!("st-portable-macos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let macos = dir.join("Stream Tube.app").join("Contents").join("MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let exe = macos.join("streamtube");
+
+        assert_eq!(portable_data_dir_for(&exe), None);
+
+        std::fs::write(dir.join("portable.txt"), []).unwrap();
+        assert_eq!(portable_data_dir_for(&exe), Some(dir.join("Data")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relativize_and_resolve_survive_drive_move() {
+        let base_a = std::env::temp_dir().join("st-drive-d").join("Data");
+        let base_b = std::env::temp_dir().join("st-drive-e").join("Data");
+        let clip_in_a = base_a.join("downloads").join("clip.mp4");
+
+        let stored = relativize_path(&clip_in_a, &base_a);
+        assert_eq!(stored, "downloads/clip.mp4");
+        assert_eq!(relativize_path(&base_a, &base_a), ".");
+
+        #[cfg(windows)]
+        assert_eq!(relativize_path(std::path::Path::new(r"downloads\sub"), &base_a), "downloads/sub");
+
+        assert_eq!(resolve_path(&stored, &base_b), base_b.join("downloads").join("clip.mp4"));
+        assert_eq!(resolve_path(".", &base_b), base_b);
+        assert_eq!(resolve_path("", &base_b), base_b);
+
+        let outside = std::env::temp_dir().join("st-outside").join("clip.mp4");
+        let kept = relativize_path(&outside, &base_a);
+        assert_eq!(kept, outside.to_string_lossy());
+        assert_eq!(resolve_path(&kept, &base_b), outside);
     }
 }

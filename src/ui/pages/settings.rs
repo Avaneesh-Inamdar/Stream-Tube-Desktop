@@ -69,7 +69,7 @@ impl SettingsPage {
             ("ytdlp", s.ytdlp_path.clone(), "yt-dlp (from PATH)", |s, v| s.ytdlp_path = v),
             ("proxy", s.proxy.clone(), "e.g. socks5://127.0.0.1:9050 or http://host:port", |s, v| s.proxy = v),
             ("external", s.external_player.clone(), "Automatic", |s, v| s.external_player = v),
-            ("download_dir", s.download_dir.clone(), "Download folder", |s, v| s.download_dir = v),
+            ("download_dir", s.download_dir.clone(), "Download folder", |s, v| s.download_dir = if v.is_empty() { v } else { store::store_path(std::path::Path::new(&v)) }),
             ("download_name", s.download_name.clone(), "{title} [{id}]", |s, v| s.download_name = v),
             ("captions_lang", s.captions_lang.clone(), "en", |s, v| s.captions_lang = v),
             ("sb_min", format!("{}", s.sb_min_duration), "0", |s, v| s.sb_min_duration = v.parse().unwrap_or(0.0)),
@@ -1321,7 +1321,11 @@ enum ExportKind {
 
 fn export_button(id: &'static str, name: &'static str, kind: ExportKind, cx: &App) -> Stateful<Div> {
     pill(id, Some("download"), "Export…", cx).on_click(move |_, _, cx| {
-        let dir = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
+        let dir = if store::is_portable() {
+            store::data_dir()
+        } else {
+            dirs::document_dir().unwrap_or_else(std::env::temp_dir)
+        };
         let rx = cx.prompt_for_new_path(&dir, Some(name));
         cx.spawn(async move |cx| {
             if let Ok(Ok(Some(path))) = rx.await {

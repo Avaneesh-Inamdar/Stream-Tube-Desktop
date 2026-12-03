@@ -215,6 +215,12 @@ your own risk.
 It needs `brew install mpv`, and since it isn't notarised, macOS will warn before
 opening it.
 
+**Portable mode (Linux and macOS too)**: placing an empty `portable.txt` next to
+the `streamtube` binary, `.AppImage`, or `Stream Tube.app` enables the same `Data`
+folder mode. In portable mode, downloads, screenshots, cache, and stored paths inside
+`Data` stay relative to that folder, and host shortcuts or registry entries are not
+written.
+
 Downloads above 360p need yt-dlp and FFmpeg. The app offers to fetch both the first
 time you need them, on Windows and Linux, or get them any time from *Settings → Downloads*.
 You can also install them with your package manager instead.

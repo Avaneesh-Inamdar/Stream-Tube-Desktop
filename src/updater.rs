@@ -304,7 +304,7 @@ fn installer_command(path: &std::path::Path, executable: Option<&std::path::Path
 fn portable_dir(executable: &std::path::Path) -> Option<&std::path::Path> {
     let dir = executable.parent()?;
     let name = executable.file_name()?.to_str()?;
-    let portable = dir.join("streamtube.portable").is_file() || dir.join("README.md").is_file();
+    let portable = dir.join("portable.txt").is_file() || dir.join("streamtube.portable").is_file() || dir.join("README.md").is_file();
     (name.eq_ignore_ascii_case("streamtube.exe") && portable && dir.join("libmpv-2.dll").is_file()).then_some(dir)
 }
 
@@ -344,6 +344,24 @@ mod tests {
         destination.push(dir);
         assert!(command.get_args().any(|arg| arg == "/PORTABLEUPDATE=1"));
         assert!(command.get_args().any(|arg| arg == destination));
+    }
+
+    #[test]
+    fn portable_txt_enables_portable_update() {
+        let dir = crate::store::data_dir().join("PortableTxt Update");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let executable = dir.join("streamtube.exe");
+        let setup = std::path::Path::new("update-setup.exe");
+        std::fs::write(dir.join("libmpv-2.dll"), []).unwrap();
+        std::fs::write(dir.join("portable.txt"), []).unwrap();
+
+        let command = installer_command(setup, Some(&executable));
+        let mut destination = std::ffi::OsString::from("/DIR=");
+        destination.push(&dir);
+        assert!(command.get_args().any(|arg| arg == "/PORTABLEUPDATE=1"));
+        assert!(command.get_args().any(|arg| arg == destination));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn versions() {

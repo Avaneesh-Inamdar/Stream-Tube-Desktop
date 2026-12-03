@@ -93,6 +93,6 @@ begin
   if (ExpandConstant('{param:DIR|}') = '') or
      not FileExists(AppDir + '{#AppExe}') or
      not FileExists(AppDir + 'libmpv-2.dll') or
-     (not FileExists(AppDir + 'streamtube.portable') and not FileExists(AppDir + 'README.md')) then
+     (not FileExists(AppDir + 'portable.txt') and not FileExists(AppDir + 'streamtube.portable') and not FileExists(AppDir + 'README.md')) then
     Result := 'Select the folder containing your extracted Stream Tube portable copy.';
 end;
