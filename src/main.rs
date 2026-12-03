@@ -20,6 +20,7 @@ mod perf;
 mod player;
 mod recommend;
 mod store;
+mod taskbar_progress;
 #[cfg(windows)]
 mod tray;
 mod ui;
@@ -167,6 +168,7 @@ fn main() {
                 media_controls::init(window, cx);
                 #[cfg(target_os = "linux")]
                 mpris::init(cx);
+                taskbar_progress::init(window, cx);
                 let app = cx.new(|cx| ui::app::AppView::new(window, cx));
                 cx.new(|_| ui::app::Shell::new(app))
             })
