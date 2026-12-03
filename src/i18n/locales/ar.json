@@ -113,6 +113,8 @@
   "Start page": "صفحة البداية",
   "Interface size": "حجم الواجهة",
   "Always show scrollbars": "إظهار أشرطة التمرير دائماً",
+  "Smooth scrolling": "التمرير السلس",
+  "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable": "حرّك الصفحة بسلاسة بعد كل نقرة من عجلة الفأرة أو مفتاح تمرير. أوقف الخيار إذا كانت الحركة تزعجك",
   "Minimize to tray": "التصغير إلى شريط المهام",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "إبقاء Stream Tube قيد التشغيل في منطقة إعلامات Windows عند تصغيره أو إغلاقه",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "بخلاف ذلك تظهر عند مرور المؤشر فوق الصفحة. اسحب الشريط أو انقر على مساره للتمرير",
