@@ -856,6 +856,7 @@ fn repaint_while(flag: &'static AtomicBool, cx: &mut App) {
     .detach();
 }
 
+#[cfg(test)]
 fn download_github_asset((repo, release, name): (&str, &str, &str), dest: &std::path::Path) -> anyhow::Result<()> {
     download_github_asset_progress((repo, release, name), dest, None)
 }
