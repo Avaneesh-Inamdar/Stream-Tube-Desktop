@@ -521,6 +521,15 @@ impl Mpv {
                 let v = CString::new(*v)?;
                 (f.set_option_string)(h, k.as_ptr(), v.as_ptr());
             }
+            // Media-only HLS playlists can reach mpv without a CODECS declaration.
+            if crate::display::legacy_nvs_150m() {
+                // The final '-' disables the pinned libmpv's automatic decoder fallback.
+                let rc = (f.set_option_string)(h, c"vd".as_ptr(), c"h264,-".as_ptr());
+                if rc < 0 {
+                    (f.terminate_destroy)(h);
+                    return Err(anyhow!("H.264 decoder selection: {}", err_str(rc)));
+                }
+            }
             let rc = (f.initialize)(h);
             if rc < 0 {
                 return Err(anyhow!("mpv_initialize failed: {}", err_str(rc)));

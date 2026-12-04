@@ -51,6 +51,22 @@ pub enum KeyboardFeedback {
 const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 const BACK_CACHE_SIZE: &str = "12MiB";
 
+fn playback_hwdec(enabled: bool) -> &'static str {
+    // Both hardware copy-back modes are slower than software decoding on the NVS 150M.
+    if !enabled || crate::display::legacy_nvs_150m() {
+        return "no";
+    }
+    "auto-copy"
+}
+
+#[cfg(all(test, windows, feature = "windows-legacy"))]
+mod legacy_decode_tests {
+    #[test]
+    fn playback_respects_disabled_hardware_decoding() {
+        assert_eq!(super::playback_hwdec(false), "no");
+    }
+}
+
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
 pub const CAPTION_MARGIN: u32 = 40;
 
@@ -375,9 +391,12 @@ impl Player {
         let (tx, rx) = futures::channel::mpsc::unbounded::<MpvEvent>();
         let vol = format!("{}", s.volume.round());
         let ua = crate::api::http::BROWSER_UA;
-        let hw = if s.hwdec { "auto-copy" } else { "no" };
+        let hw = playback_hwdec(s.hwdec);
         let opts: Vec<(&str, &str)> = vec![
             ("vo", "libmpv"),
+            // The pinned legacy mpv can stall in WASAPI initialization on Windows 8.1.
+            #[cfg(all(windows, feature = "windows-legacy"))]
+            ("ao", "sdl,wasapi,"),
             ("vid", if self.video_visible() { "auto" } else { "no" }),
             ("hwdec", hw),
             ("keep-open", "yes"),
@@ -1293,7 +1312,7 @@ impl Player {
         );
         let mut opening = 0.0;
         let src = match selection {
-            Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
+            Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short || crate::display::legacy_nvs_150m() => {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
                 let source = super::proxy::playback_hls(url, self.quality, audio.as_deref(), self.recovering_picture);
                 if !is_short && !info.is_live && source != url {
@@ -1426,7 +1445,7 @@ impl Player {
         let s = store::settings_snapshot();
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
-            m.set("hwdec", if s.hwdec { "auto-copy" } else { "no" });
+            m.set("hwdec", playback_hwdec(s.hwdec));
         }
         self.apply_caption_style();
         if self.video.is_some() {
@@ -1552,7 +1571,7 @@ impl Player {
         let mut q: Vec<u32> = self
             .streams
             .as_ref()
-            .map(|s| s.video.iter().filter(|f| f.height > 0).map(streams::fmt_class).collect())
+            .map(|s| s.video.iter().filter(|f| f.height > 0 && (!crate::display::legacy_nvs_150m() || streams::is_avc(&f.codecs))).map(streams::fmt_class).collect())
             .unwrap_or_default();
         q.sort_unstable_by(|a, b| b.cmp(a));
         q.dedup();

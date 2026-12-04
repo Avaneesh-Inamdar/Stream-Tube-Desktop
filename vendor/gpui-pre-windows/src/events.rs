@@ -9,7 +9,6 @@ use windows::{
         System::SystemServices::*,
         UI::{
             Controls::*,
-            HiDpi::*,
             Input::{Ime::*, KeyboardAndMouse::*, Touch::*},
             WindowsAndMessaging::*,
         },
@@ -106,6 +105,9 @@ impl WindowsWindowInner {
             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),
             WM_PAINT => self.handle_paint_msg(handle),
+            // The legacy swap chain paints the whole client area itself. Erasing
+            // it with the window's black brush exposes a flash during live resize.
+            WM_ERASEBKGND if crate::compat::legacy_mode() => Some(1),
             WM_CLOSE => self.handle_close_msg(),
             WM_DESTROY => self.handle_destroy_msg(handle),
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
@@ -261,11 +263,13 @@ impl WindowsWindowInner {
         should_resize_renderer: bool,
     ) {
         let new_logical_size = device_size.to_pixels(scale_factor);
+        let mut resize_succeeded = true;
 
         self.state.logical_size.set(new_logical_size);
         if should_resize_renderer
             && let Err(e) = self.state.renderer.borrow_mut().resize(device_size)
         {
+            resize_succeeded = false;
             log::error!("Failed to resize renderer, invalidating devices: {}", e);
             self.state
                 .invalidate_devices
@@ -275,9 +279,23 @@ impl WindowsWindowInner {
             callback(new_logical_size, scale_factor);
             self.state.callbacks.resize.set(Some(callback));
         }
+        if crate::compat::legacy_mode() && resize_succeeded {
+            // ResizeBuffers discards the previous contents. A normal frame can
+            // be skipped by GPUI's dirty check, leaving the resized buffer black.
+            // Update layout first, then force a complete frame before WM_SIZE
+            // returns, even inside Windows' modal sizing loop. If drawing is
+            // re-entrant, draw_window preserves this flag for the next paint.
+            self.state.force_render_pending.set(true);
+            let handle = self.platform_window_handle;
+            unsafe { InvalidateRect(Some(handle), None, false).ok().log_err() };
+            // Do not present from inside the modal resize loop (see
+            // `in_size_move_loop`); the forced repaint happens on exit.
+        }
     }
 
     fn handle_size_move_loop(&self, handle: HWND) -> Option<isize> {
+        // WIN7: defer presenting while Windows runs its modal move/size loop.
+        self.state.in_size_move_loop.set(true);
         unsafe {
             let ret = SetTimer(
                 Some(handle),
@@ -296,8 +314,18 @@ impl WindowsWindowInner {
     }
 
     fn handle_size_move_loop_exit(&self, handle: HWND) -> Option<isize> {
+        self.state.in_size_move_loop.set(false);
         unsafe {
             KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
+        }
+        if crate::compat::legacy_mode() {
+            // WIN7: the bitblt swap chain's back buffer is undefined after
+            // Present/ResizeBuffers and DWM may keep a stale surface while the
+            // window is being moved/resized. Force one complete repaint as soon
+            // as the modal move/size loop ends.
+            self.state.force_render_pending.set(true);
+            unsafe { InvalidateRect(Some(handle), None, false).ok().log_err() };
+            self.draw_window(handle, true);
         }
         None
     }
@@ -834,7 +862,15 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
-        if !self.hide_title_bar || self.state.is_fullscreen() || wparam.0 == 0 {
+        if !self.hide_title_bar || self.state.is_fullscreen() {
+            return None;
+        }
+
+        // Keep the system's maximized insets, but cover the visible legacy resize frame when restored.
+        if self.is_resizable && crate::compat::legacy_mode() && !self.state.is_maximized() {
+            return Some(0);
+        }
+        if wparam.0 == 0 {
             return None;
         }
 
@@ -844,7 +880,7 @@ impl WindowsWindowInner {
             let result = DefWindowProcW(handle, WM_NCCALCSIZE, wparam, lparam);
             (*params).rgrc[0].top = saved_top;
             if self.state.is_maximized() {
-                let dpi = GetDpiForWindow(handle);
+                let dpi = crate::compat::window_dpi(handle);
                 (*params).rgrc[0].top += get_frame_thicknessx(dpi);
             }
             Some(result.0 as isize)
@@ -1024,6 +1060,38 @@ impl WindowsWindowInner {
             return None;
         }
 
+        let resize = self.hide_title_bar && self.is_resizable && !self.state.is_maximized();
+        let legacy = crate::compat::legacy_mode();
+        if resize && legacy {
+            let mut rect = RECT::default();
+            if unsafe { GetWindowRect(handle, &mut rect) }.is_ok() {
+                let dpi = crate::compat::window_dpi(handle);
+                let x = i32::from(lparam.signed_loword()) - rect.left;
+                let y = i32::from(lparam.signed_hiword()) - rect.top;
+                let frame_x = get_frame_thicknessx(dpi);
+                let frame_y = get_frame_thicknessy(dpi);
+                let hit = match (
+                    x < frame_x,
+                    x >= rect.right - rect.left - frame_x,
+                    y < frame_y,
+                    y >= rect.bottom - rect.top - frame_y,
+                ) {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, _, _, _) => HTLEFT,
+                    (_, true, _, _) => HTRIGHT,
+                    (_, _, true, _) => HTTOP,
+                    (_, _, _, true) => HTBOTTOM,
+                    _ => HTCLIENT,
+                };
+                if hit != HTCLIENT {
+                    return Some(hit as _);
+                }
+            }
+        }
+
         let callback = self.state.callbacks.hit_test_window_control.take();
         let drag_area = if let Some(mut callback) = callback {
             let area = callback();
@@ -1051,7 +1119,11 @@ impl WindowsWindowInner {
             return drag_area;
         }
 
-        let dpi = unsafe { GetDpiForWindow(handle) };
+        if !resize || legacy {
+            return drag_area;
+        }
+
+        let dpi = crate::compat::window_dpi(handle);
         // We do not use the OS title bar, so the default `DefWindowProcW` will only register a 1px edge for resizes
         // We need to calculate the frame thickness ourselves and do the hit test manually.
         let frame_y = get_frame_thicknessx(dpi);
@@ -1062,11 +1134,7 @@ impl WindowsWindowInner {
         };
 
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
-        if self.is_resizable
-            && !self.state.is_maximized()
-            && 0 <= cursor_point.y
-            && cursor_point.y <= frame_y
-        {
+        if 0 <= cursor_point.y && cursor_point.y <= frame_y {
             // x-axis actually goes from -frame_x to 0
             return Some(if cursor_point.x <= 0 {
                 HTTOPLEFT
@@ -1421,6 +1489,15 @@ impl WindowsWindowInner {
             unsafe { ValidateRect(Some(handle), None).ok().log_err() };
             return Some(0);
         };
+        if crate::compat::legacy_mode()
+            && self.state.in_size_move_loop.get()
+            && !force_render
+        {
+            // WIN7: presenting a bitblt swap chain during Windows' modal
+            // move/size loop produces smeared frames; repaint after the loop.
+            unsafe { ValidateRect(Some(handle), None).ok().log_err() };
+            return Some(0);
+        }
         let mut request_frame = self.state.callbacks.request_frame.take()?;
 
         self.state.direct_manipulation.update();
@@ -1857,14 +1934,14 @@ pub(crate) fn current_capslock() -> Capslock {
 // - SM_CXSIZEFRAME: The resize handle.
 // - SM_CXPADDEDBORDER: Additional border space that isn't part of the resize handle.
 fn get_frame_thicknessx(dpi: u32) -> i32 {
-    let resize_frame_thickness = unsafe { GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) };
-    let padding_thickness = unsafe { GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) };
+    let resize_frame_thickness = crate::compat::metrics_for_dpi(SM_CXSIZEFRAME, dpi);
+    let padding_thickness = crate::compat::metrics_for_dpi(SM_CXPADDEDBORDER, dpi);
     resize_frame_thickness + padding_thickness
 }
 
 fn get_frame_thicknessy(dpi: u32) -> i32 {
-    let resize_frame_thickness = unsafe { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) };
-    let padding_thickness = unsafe { GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) };
+    let resize_frame_thickness = crate::compat::metrics_for_dpi(SM_CYSIZEFRAME, dpi);
+    let padding_thickness = crate::compat::metrics_for_dpi(SM_CXPADDEDBORDER, dpi);
     resize_frame_thickness + padding_thickness
 }
 

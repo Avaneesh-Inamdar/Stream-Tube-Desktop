@@ -8,6 +8,24 @@
 //! that setting.
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub fn legacy_nvs_150m() -> bool {
+    #[cfg(all(windows, feature = "windows-legacy"))]
+    {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+        static MATCHES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *MATCHES.get_or_init(|| {
+            let desc = unsafe {
+                CreateDXGIFactory1::<IDXGIFactory1>()
+                    .and_then(|factory| factory.EnumAdapters1(0))
+                    .and_then(|adapter| adapter.GetDesc1())
+            };
+            desc.is_ok_and(|desc| (desc.VendorId, desc.DeviceId) == (0x10de, 0x06ea))
+        })
+    }
+    #[cfg(not(all(windows, feature = "windows-legacy")))]
+    false
+}
+
 /// Set once the main window has drawn its first frame.
 static DRAWN: AtomicBool = AtomicBool::new(false);
 /// Set in the environment of a copy started by the fallback.

@@ -1,0 +1,52 @@
+name: Windows Legacy x64
+
+on:
+  push:
+    branches: [windows-legacy]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      TARGET: x86_64-win7-windows-msvc
+      BINDGEN_EXTRA_CLANG_ARGS: --target=x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust nightly with standard library sources
+        run: rustup toolchain install nightly-2026-12-01 --profile minimal --component rust-src
+      - name: Find libclang for QuickJS bindings
+        run: |
+          $clang = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path (Join-Path $clang 'libclang.dll'))) { throw 'LLVM libclang.dll not found' }
+          "LIBCLANG_PATH=$clang" >> $env:GITHUB_ENV
+      - name: Build
+        run: cargo +nightly-2026-12-01 build --release --locked --target $env:TARGET '-Zbuild-std=std,panic_abort,test' --features windows-legacy
+      - name: Test
+        run: cargo +nightly-2026-12-01 test --release --locked --target $env:TARGET '-Zbuild-std=std,panic_abort,test' --features windows-legacy
+      - name: Package the online installer
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $compiler = Join-Path $env:RUNNER_TEMP 'Inno Setup 6'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ine 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Unexpected Inno Setup checksum' }
+          $process = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /PORTABLE=1 /DIR=`"$compiler`"" -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Inno Setup install failed: $($process.ExitCode)" }
+          Remove-Item -LiteralPath $setup
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([0-9.]+)"').Groups[1].Value
+          if (!$version) { throw 'Cargo.toml version not found' }
+          New-Item -ItemType Directory -Path dist/windows-legacy-x64 | Out-Null
+          Copy-Item "target/$env:TARGET/release/streamtube.exe" dist/windows-legacy-x64/
+          & (Join-Path $compiler 'ISCC.exe') "/DAppVersion=$version" /DFetchMpv=1 installer/streamtube-legacy.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+          if (!(Test-Path "dist/StreamTube-$version-windows-legacy-x64-online-setup.exe" -PathType Leaf)) { throw 'Installer was not produced' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streamtube-windows-legacy-x64
+          path: |
+            target/x86_64-win7-windows-msvc/release/streamtube.exe
+            dist/*-online-setup.exe
+          if-no-files-found: error

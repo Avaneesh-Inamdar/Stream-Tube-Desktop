@@ -21,6 +21,20 @@
   <img src="docs/screenshots/home.png" alt="Home feed" width="900">
 </p>
 
+## Windows Legacy x64 (experimental)
+
+The optional legacy build targets Windows 7 SP1, 8 and 8.1 x64 for older PCs
+where mainstream browsers such as Chrome no longer ship new versions. Native
+launch, 480p YouTube playback and WASAPI audio were verified on Windows Embedded
+8.1 x64 without VxKex. Windows 7 SP1 and Windows 8 still need native testing.
+
+Use a separate Windows Legacy installer, not the standard Windows installer.
+The online installer downloads and verifies the pinned libmpv archive. It
+installs without administrator rights and offers an optional desktop shortcut.
+The legacy profile is separate and defaults to 480p with H.264 preferred. See
+the [legacy build and packaging guide](patches/README.md) for required Windows
+updates, build instructions and limitations.
+
 ## Why
 
 I wanted YouTube on my desktop without keeping a browser tab open, and without the
@@ -221,7 +235,7 @@ You can also install them with your package manager instead.
 
 ### Verifying a download
 
-Every file on a release is built by the public [Release workflow](.github/workflows/release.yml)
+The standard upstream releases are built by the public [Release workflow](.github/workflows/release.yml)
 on GitHub's runners. Each release lists the files' SHA-256 checksums in `SHA256SUMS.txt`,
 and each file has a signed build provenance attestation that ties it to the workflow
 run that built it. With the [GitHub CLI](https://cli.github.com):
@@ -232,6 +246,9 @@ gh attestation verify StreamTube-1.0.4-setup.exe --repo Avaneesh-Inamdar/Stream-
 
 Check a download against those before running it. The in-app updater also checks
 the installer's SHA-256 before running it.
+
+The experimental Windows Legacy package is separate and may be unsigned and
+unattested. Verify it against the accompanying SHA-256 file before running it.
 
 ## Building
 

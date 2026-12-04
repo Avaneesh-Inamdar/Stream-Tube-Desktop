@@ -423,6 +423,7 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
     let mut audio: Vec<StreamFormat> = Vec::new();
     let mut hls_orig_lang: Option<String> = None;
     let mut lines = text.lines();
+    let avc_only = crate::display::legacy_nvs_150m();
     while let Some(l) = lines.next() {
         if l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO") {
             let lang_code = attr(l, "LANGUAGE").and_then(|c| clean_lang(&c)).unwrap_or_default();
@@ -459,6 +460,9 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
         let bitrate = attr(l, "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
         let class = quality_class(w, h);
         let codecs = attr(l, "CODECS").unwrap_or_default();
+        if avc_only && !is_avc(&codecs) {
+            continue;
+        }
         // one entry per quality: keep SDR over HDR, then the higher-bitrate variant
         if let Some(e) = out.iter_mut().find(|e| quality_class(e.width, e.height) == class && e.fps == fps) {
             let key = |c: &str, b: u64| (!is_hdr_codecs(c), b);
@@ -1275,7 +1279,7 @@ pub fn fmt_class(f: &StreamFormat) -> u32 {
 }
 
 pub fn is_avc(codecs: &str) -> bool {
-    codecs.to_ascii_lowercase().split(',').map(str::trim).any(|c| c.starts_with("avc1") || c.starts_with("avc3") || c == "h264")
+    codecs.to_ascii_lowercase().split(',').map(str::trim).any(|c| matches!(c.split('.').next(), Some("avc1" | "avc3" | "h264")))
 }
 
 /// Whether a codecs string (one codec or an HLS `CODECS` list) is HDR video:
@@ -1352,22 +1356,43 @@ pub fn playback_stream<'a>(
     audio_only: bool,
     prefer_avc: bool,
 ) -> Option<PlaybackStream<'a>> {
+    playback_stream_with_policy(info, quality, codec, language, audio_only, prefer_avc, crate::display::legacy_nvs_150m())
+}
+
+fn playback_stream_with_policy<'a>(
+    info: &'a StreamInfo,
+    quality: u32,
+    codec: &str,
+    language: Option<&str>,
+    audio_only: bool,
+    prefer_avc: bool,
+    avc_only: bool,
+) -> Option<PlaybackStream<'a>> {
     if info.hls_only || info.is_live || (info.video.is_empty() && info.muxed.is_empty()) {
         return info.hls_url.as_deref().map(PlaybackStream::Hls);
     }
     let (video, audio) = pick_formats(info, quality, codec, language);
+    let avc_only = avc_only && !audio_only;
+    let eligible = |f: &&StreamFormat| !avc_only || is_avc(&f.codecs);
     let best_variant = |formats: &'a [StreamFormat]| {
-        formats.iter()
+        formats.iter().filter(eligible)
             .filter(|f| quality == 0 || fmt_class(f) <= quality)
             .max_by_key(|f| (prefer_avc && is_avc(&f.codecs), fmt_class(f), f.fps, f.bitrate))
     };
-    let video = if prefer_avc { best_variant(&info.video).or(video) } else { video };
+    let video = if avc_only {
+        best_variant(&info.video).or_else(|| info.video.iter().filter(eligible).min_by_key(|f| fmt_class(f)))
+    } else if prefer_avc {
+        best_variant(&info.video).or(video)
+    } else {
+        video
+    };
     let video = video.filter(|_| !audio_only);
     if video.is_none() && (!audio_only || audio.is_none()) {
         // Some responses have separate audio and muxed video, with no video-only track.
         return best_variant(&info.muxed)
-            .or_else(|| info.muxed.iter().min_by_key(|f| fmt_class(f)))
-            .map(PlaybackStream::Muxed);
+            .or_else(|| info.muxed.iter().filter(eligible).min_by_key(|f| fmt_class(f)))
+            .map(PlaybackStream::Muxed)
+            .or_else(|| if avc_only { info.hls_url.as_deref().map(PlaybackStream::Hls) } else { None });
     }
     Some(PlaybackStream::Adaptive(video, audio))
 }
@@ -1419,6 +1444,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn avc_only_does_not_fall_back_to_other_video_codecs() {
+        fn select(info: &StreamInfo, quality: u32, audio_only: bool) -> Option<PlaybackStream<'_>> {
+            playback_stream_with_policy(info, quality, "vp9", None, audio_only, false, true)
+        }
+        let format = |height, codec: &str| StreamFormat { height, codecs: codec.into(), ..Default::default() };
+        let mut info = StreamInfo {
+            video: vec![format(1080, "vp09.00.40.08"), format(720, "avc1.640028")],
+            muxed: vec![format(360, "av01.0.04M.08")],
+            audio: vec![format(0, "opus")],
+            ..Default::default()
+        };
+        assert!(matches!(select(&info, 1080, false), Some(PlaybackStream::Adaptive(Some(f), _)) if f.height == 720));
+        assert!(matches!(select(&info, 480, false), Some(PlaybackStream::Adaptive(Some(f), _)) if f.height == 720));
+        info.video.pop();
+        assert!(select(&info, 1080, false).is_none());
+        info.muxed.push(format(720, "avc1.640028,mp4a.40.2"));
+        assert!(matches!(select(&info, 480, false), Some(PlaybackStream::Muxed(f)) if f.height == 720));
+        assert!(matches!(select(&info, 1080, true), Some(PlaybackStream::Adaptive(None, Some(_)))));
+    }
     #[test]
     #[ignore]
     fn live_streams() {

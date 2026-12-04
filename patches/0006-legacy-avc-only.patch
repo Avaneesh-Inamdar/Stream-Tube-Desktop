@@ -1,0 +1,306 @@
+diff --git a/src/api/streams.rs b/src/api/streams.rs
+index 4128e5fc7df3c3bec7a7f26de187285f3ab1e7b4..0208f60772d95b181e787ffcf8f8ff39403b00d4 100644
+--- a/src/api/streams.rs
++++ b/src/api/streams.rs
+@@ -379,6 +379,7 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
+     let mut audio: Vec<StreamFormat> = Vec::new();
+     let mut hls_orig_lang: Option<String> = None;
+     let mut lines = text.lines();
++    let avc_only = crate::display::legacy_nvs_150m();
+     while let Some(l) = lines.next() {
+         if l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO") {
+             let lang_code = attr(l, "LANGUAGE").and_then(|c| clean_lang(&c)).unwrap_or_default();
+@@ -415,6 +416,9 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
+         let bitrate = attr(l, "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
+         let class = quality_class(w, h);
+         let codecs = attr(l, "CODECS").unwrap_or_default();
++        if avc_only && !is_avc(&codecs) {
++            continue;
++        }
+         // one entry per quality: keep SDR over HDR, then the higher-bitrate variant
+         if let Some(e) = out.iter_mut().find(|e| quality_class(e.width, e.height) == class && e.fps == fps) {
+             let key = |c: &str, b: u64| (!is_hdr_codecs(c), b);
+@@ -1231,7 +1235,7 @@ pub fn fmt_class(f: &StreamFormat) -> u32 {
+ }
+ 
+ pub fn is_avc(codecs: &str) -> bool {
+-    codecs.to_ascii_lowercase().split(',').map(str::trim).any(|c| c.starts_with("avc1") || c.starts_with("avc3") || c == "h264")
++    codecs.to_ascii_lowercase().split(',').map(str::trim).any(|c| matches!(c.split('.').next(), Some("avc1" | "avc3" | "h264")))
+ }
+ 
+ /// Whether a codecs string (one codec or an HLS `CODECS` list) is HDR video:
+@@ -1307,23 +1311,44 @@ pub fn playback_stream<'a>(
+     language: Option<&str>,
+     audio_only: bool,
+     prefer_avc: bool,
++) -> Option<PlaybackStream<'a>> {
++    playback_stream_with_policy(info, quality, codec, language, audio_only, prefer_avc, crate::display::legacy_nvs_150m())
++}
++
++fn playback_stream_with_policy<'a>(
++    info: &'a StreamInfo,
++    quality: u32,
++    codec: &str,
++    language: Option<&str>,
++    audio_only: bool,
++    prefer_avc: bool,
++    avc_only: bool,
+ ) -> Option<PlaybackStream<'a>> {
+     if info.hls_only || info.is_live || (info.video.is_empty() && info.muxed.is_empty()) {
+         return info.hls_url.as_deref().map(PlaybackStream::Hls);
+     }
+     let (video, audio) = pick_formats(info, quality, codec, language);
++    let avc_only = avc_only && !audio_only;
++    let eligible = |f: &&StreamFormat| !avc_only || is_avc(&f.codecs);
+     let best_variant = |formats: &'a [StreamFormat]| {
+-        formats.iter()
++        formats.iter().filter(eligible)
+             .filter(|f| quality == 0 || fmt_class(f) <= quality)
+             .max_by_key(|f| (prefer_avc && is_avc(&f.codecs), fmt_class(f), f.fps, f.bitrate))
+     };
+-    let video = if prefer_avc { best_variant(&info.video).or(video) } else { video };
++    let video = if avc_only {
++        best_variant(&info.video).or_else(|| info.video.iter().filter(eligible).min_by_key(|f| fmt_class(f)))
++    } else if prefer_avc {
++        best_variant(&info.video).or(video)
++    } else {
++        video
++    };
+     let video = video.filter(|_| !audio_only);
+     if video.is_none() && (!audio_only || audio.is_none()) {
+         // Some responses have separate audio and muxed video, with no video-only track.
+         return best_variant(&info.muxed)
+-            .or_else(|| info.muxed.iter().min_by_key(|f| fmt_class(f)))
+-            .map(PlaybackStream::Muxed);
++            .or_else(|| info.muxed.iter().filter(eligible).min_by_key(|f| fmt_class(f)))
++            .map(PlaybackStream::Muxed)
++            .or_else(|| if avc_only { info.hls_url.as_deref().map(PlaybackStream::Hls) } else { None });
+     }
+     Some(PlaybackStream::Adaptive(video, audio))
+ }
+@@ -1349,6 +1374,26 @@ pub fn mpv_source(video: Option<&StreamFormat>, audio: Option<&StreamFormat>, du
+ mod tests {
+     use super::*;
+     #[test]
++    fn avc_only_does_not_fall_back_to_other_video_codecs() {
++        fn select(info: &StreamInfo, quality: u32, audio_only: bool) -> Option<PlaybackStream<'_>> {
++            playback_stream_with_policy(info, quality, "vp9", None, audio_only, false, true)
++        }
++        let format = |height, codec: &str| StreamFormat { height, codecs: codec.into(), ..Default::default() };
++        let mut info = StreamInfo {
++            video: vec![format(1080, "vp09.00.40.08"), format(720, "avc1.640028")],
++            muxed: vec![format(360, "av01.0.04M.08")],
++            audio: vec![format(0, "opus")],
++            ..Default::default()
++        };
++        assert!(matches!(select(&info, 1080, false), Some(PlaybackStream::Adaptive(Some(f), _)) if f.height == 720));
++        assert!(matches!(select(&info, 480, false), Some(PlaybackStream::Adaptive(Some(f), _)) if f.height == 720));
++        info.video.pop();
++        assert!(select(&info, 1080, false).is_none());
++        info.muxed.push(format(720, "avc1.640028,mp4a.40.2"));
++        assert!(matches!(select(&info, 480, false), Some(PlaybackStream::Muxed(f)) if f.height == 720));
++        assert!(matches!(select(&info, 1080, true), Some(PlaybackStream::Adaptive(None, Some(_)))));
++    }
++    #[test]
+     #[ignore]
+     fn live_streams() {
+         let id = std::env::var("VID").unwrap_or_else(|_| "dQw4w9WgXcQ".into());
+diff --git a/src/display.rs b/src/display.rs
+index 175a0a886b6d125e629ab930e3a6a3c7afce9947..334e332329cbb0ae6bb83354a764b0dff4100912 100644
+--- a/src/display.rs
++++ b/src/display.rs
+@@ -8,6 +8,24 @@
+ //! that setting.
+ use std::sync::atomic::{AtomicBool, Ordering};
+ 
++pub fn legacy_nvs_150m() -> bool {
++    #[cfg(all(windows, feature = "windows-legacy"))]
++    {
++        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
++        static MATCHES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++        *MATCHES.get_or_init(|| {
++            let desc = unsafe {
++                CreateDXGIFactory1::<IDXGIFactory1>()
++                    .and_then(|factory| factory.EnumAdapters1(0))
++                    .and_then(|adapter| adapter.GetDesc1())
++            };
++            desc.is_ok_and(|desc| (desc.VendorId, desc.DeviceId) == (0x10de, 0x06ea))
++        })
++    }
++    #[cfg(not(all(windows, feature = "windows-legacy")))]
++    false
++}
++
+ /// Set once the main window has drawn its first frame.
+ static DRAWN: AtomicBool = AtomicBool::new(false);
+ /// Set in the environment of a copy started by the fallback.
+diff --git a/src/player/controller.rs b/src/player/controller.rs
+index 9e98108ea7d0c38cbf8ccd04174e0e1b5f549693..69e5e29d5a21c696184225f42d375050548c7b9d 100644
+--- a/src/player/controller.rs
++++ b/src/player/controller.rs
+@@ -43,11 +43,8 @@ const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
+ const BACK_CACHE_SIZE: &str = "12MiB";
+ 
+ fn playback_hwdec(enabled: bool) -> &'static str {
+-    if !enabled {
+-        return "no";
+-    }
+-    #[cfg(all(windows, feature = "windows-legacy"))]
+-    if legacy_decode_is_slow() {
++    // Both hardware copy-back modes are slower than software decoding on the NVS 150M.
++    if !enabled || crate::display::legacy_nvs_150m() {
+         return "no";
+     }
+     "auto-copy"
+@@ -61,21 +58,6 @@ mod legacy_decode_tests {
+     }
+ }
+ 
+-#[cfg(all(windows, feature = "windows-legacy"))]
+-fn legacy_decode_is_slow() -> bool {
+-    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+-    static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    *SLOW.get_or_init(|| {
+-        // On the NVS 150M, both hardware copy-back paths drop far more 1080p60 frames than software decoding.
+-        let desc = unsafe {
+-            CreateDXGIFactory1::<IDXGIFactory1>()
+-                .and_then(|factory| factory.EnumAdapters1(0))
+-                .and_then(|adapter| adapter.GetDesc1())
+-        };
+-        desc.is_ok_and(|desc| (desc.VendorId, desc.DeviceId) == (0x10de, 0x06ea))
+-    })
+-}
+-
+ /// The caption margin (mpv's 720-line scale) while the controls are hidden.
+ pub const CAPTION_MARGIN: u32 = 40;
+ 
+@@ -1282,7 +1264,7 @@ impl Player {
+         );
+         let mut opening = 0.0;
+         let src = match selection {
+-            Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
++            Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short || crate::display::legacy_nvs_150m() => {
+                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
+                 let source = super::proxy::playback_hls(url, self.quality, audio.as_deref(), self.recovering_picture);
+                 if !is_short && !info.is_live && source != url {
+@@ -1540,7 +1522,7 @@ impl Player {
+         let mut q: Vec<u32> = self
+             .streams
+             .as_ref()
+-            .map(|s| s.video.iter().filter(|f| f.height > 0).map(streams::fmt_class).collect())
++            .map(|s| s.video.iter().filter(|f| f.height > 0 && (!crate::display::legacy_nvs_150m() || streams::is_avc(&f.codecs))).map(streams::fmt_class).collect())
+             .unwrap_or_default();
+         q.sort_unstable_by(|a, b| b.cmp(a));
+         q.dedup();
+diff --git a/src/player/mpv.rs b/src/player/mpv.rs
+index a4ea2e936b8074b12ffbbbe88fb2a1287a798ad1..dab51a34cc678fd4c237dc46fbe85dcf2823963e 100644
+--- a/src/player/mpv.rs
++++ b/src/player/mpv.rs
+@@ -521,6 +521,15 @@ impl Mpv {
+                 let v = CString::new(*v)?;
+                 (f.set_option_string)(h, k.as_ptr(), v.as_ptr());
+             }
++            // Media-only HLS playlists can reach mpv without a CODECS declaration.
++            if crate::display::legacy_nvs_150m() {
++                // The final '-' disables the pinned libmpv's automatic decoder fallback.
++                let rc = (f.set_option_string)(h, c"vd".as_ptr(), c"h264,-".as_ptr());
++                if rc < 0 {
++                    (f.terminate_destroy)(h);
++                    return Err(anyhow!("H.264 decoder selection: {}", err_str(rc)));
++                }
++            }
+             let rc = (f.initialize)(h);
+             if rc < 0 {
+                 return Err(anyhow!("mpv_initialize failed: {}", err_str(rc)));
+diff --git a/src/player/preview.rs b/src/player/preview.rs
+index b6d6cd9400449a09b736fbe19d65fecaaf6d22ac..d89bedae59d8b0a4b2489424ac3b0497870cb87d 100644
+--- a/src/player/preview.rs
++++ b/src/player/preview.rs
+@@ -255,7 +255,14 @@ impl Preview {
+     }
+ 
+     fn start(&mut self, info: &crate::api::types::StreamInfo, cx: &mut Context<Self>) {
+-        let src = if info.hls_only {
++        let src = if crate::display::legacy_nvs_150m() {
++            match streams::playback_stream(info, 360, "h264", None, false, false) {
++                Some(streams::PlaybackStream::Hls(u)) => Some(crate::player::proxy::local_hls(u, 360, None)),
++                Some(streams::PlaybackStream::Muxed(m)) => Some(m.url.clone()),
++                Some(streams::PlaybackStream::Adaptive(v, _)) => streams::mpv_source(v, None, info.length_secs),
++                None => None,
++            }
++        } else if info.hls_only {
+             info.hls_url.as_deref().map(|u| crate::player::proxy::local_hls(u, 360, None))
+         } else if info.is_live || (info.video.is_empty() && info.muxed.is_empty()) {
+             info.hls_url.clone()
+diff --git a/src/player/proxy.rs b/src/player/proxy.rs
+index f255b96d0ea0e708753209a1793c45802b7c2ca4..861b160c78b60d70bf737f75acf1b912709bbd2b 100644
+--- a/src/player/proxy.rs
++++ b/src/player/proxy.rs
+@@ -220,6 +220,10 @@ pub(super) fn hls_attr(line: &str, key: &str) -> Option<String> {
+ /// ffmpeg opens every playlist a master lists before starting, so serving the
+ /// full master (often 30+ playlists) delays the start by many seconds.
+ pub(super) fn select_master(text: &str, max_height: u32, audio_name: Option<&str>, prefer_avc: bool) -> Option<String> {
++    select_master_with_policy(text, max_height, audio_name, prefer_avc, crate::display::legacy_nvs_150m())
++}
++
++fn select_master_with_policy(text: &str, max_height: u32, audio_name: Option<&str>, prefer_avc: bool, avc_only: bool) -> Option<String> {
+     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+     let mut header = Vec::new();
+     let mut medias = Vec::new();
+@@ -229,7 +233,9 @@ pub(super) fn select_master(text: &str, max_height: u32, audio_name: Option<&str
+         let l = lines[i];
+         if l.starts_with("#EXT-X-STREAM-INF") {
+             if let Some(u) = lines.get(i + 1).filter(|u| !u.starts_with('#')) {
+-                variants.push((l, u));
++                if !avc_only || hls_attr(l, "CODECS").is_some_and(|c| crate::api::streams::is_avc(&c)) {
++                    variants.push((l, u));
++                }
+                 i += 2;
+                 continue;
+             }
+@@ -409,7 +415,11 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
+         conn.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+         return Ok(());
+     };
+-    let selected = text.contains("#EXT-X-STREAM-INF").then(|| select_master(&text, max_height, audio, prefer_avc)).flatten();
++    let master = text.contains("#EXT-X-STREAM-INF");
++    let selected = master.then(|| select_master(&text, max_height, audio, prefer_avc)).flatten();
++    if master && selected.is_none() && crate::display::legacy_nvs_150m() {
++        return conn.write_all(b"HTTP/1.1 422 Unprocessable Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
++    }
+     let body = rewrite_playlist(p, url, selected.as_deref().unwrap_or(&text), max_height);
+     let head = format!(
+         "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+@@ -983,6 +993,15 @@ fn fetch_bytes(url: &str) -> Option<Body> {
+ 
+ #[cfg(test)]
+ mod opening_tests {
++    #[test]
++    fn avc_only_hls_rejects_incompatible_variants() {
++        let incompatible = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=1920x1080,CODECS=\"vp09.00,mp4a.40.2\"\nvp9.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nunknown.m3u8\n";
++        assert!(super::select_master_with_policy(incompatible, 1080, None, false, true).is_none());
++        let mixed = format!("{incompatible}#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1280x720,CODECS=\"avc1.640028,mp4a.40.2\"\navc.m3u8\n");
++        let selected = super::select_master_with_policy(&mixed, 1080, None, false, true).unwrap();
++        assert!(selected.contains("avc.m3u8"));
++        assert!(!selected.contains("vp9.m3u8") && !selected.contains("unknown.m3u8"));
++    }
+     use super::opening_media;
+ 
+     const PLAYLIST: &str = "#EXTM3U
+diff --git a/src/ui/pages/settings.rs b/src/ui/pages/settings.rs
+index 149808ec7bdc5c0133e32981d0e717892c7dd62d..3b09cd5192f1a6082710a26d71b5a80f83c0d0ab 100644
+--- a/src/ui/pages/settings.rs
++++ b/src/ui/pages/settings.rs
+@@ -757,7 +757,11 @@ impl SettingsPage {
+                 self.choice("aspect", &crate::player::aspect::MODES.iter().map(|&(v, l)| (v.to_string(), l)).collect::<Vec<_>>(), s.aspect_mode.clone(), |s, v| s.aspect_mode = v, cx),
+                 cx,
+             ))
+-            .child(row("Preferred codec", "", self.choice("codec", &[("vp9".to_string(), "VP9"), ("av1".to_string(), "AV1"), ("h264".to_string(), "H.264")], s.codec_pref.clone(), |s, v| s.codec_pref = v, cx), cx))
++            .child(if crate::display::legacy_nvs_150m() {
++                row("Preferred codec", "", div().child("H.264"), cx)
++            } else {
++                row("Preferred codec", "", self.choice("codec", &[("vp9".to_string(), "VP9"), ("av1".to_string(), "AV1"), ("h264".to_string(), "H.264")], s.codec_pref.clone(), |s, v| s.codec_pref = v, cx), cx)
++            })
+             .child(row("Default speed", "", self.choice("speed", &[(0.75f64, "0.75x"), (1.0, "1x"), (1.25, "1.25x"), (1.5, "1.5x"), (1.75, "1.75x"), (2.0, "2x")], s.default_speed, |s, v| s.default_speed = v, cx), cx))
+             .child(row("Remember speed per channel", "", switch("rsp", s.remember_speed_per_channel, |s, v| s.remember_speed_per_channel = v, cx), cx))
+             .child(row("Autoplay next video", "", switch("autoplay", s.autoplay_next, |s, v| s.autoplay_next = v, cx), cx))

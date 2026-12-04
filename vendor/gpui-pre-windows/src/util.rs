@@ -3,10 +3,6 @@ use std::sync::OnceLock;
 use anyhow::Context;
 use gpui_util::ResultExt;
 use windows::{
-    UI::{
-        Color,
-        ViewManagement::{UIColorType, UISettings},
-    },
     Win32::{
         Foundation::*, Graphics::Dwm::*, System::LibraryLoader::LoadLibraryA,
         UI::WindowsAndMessaging::*,
@@ -132,6 +128,11 @@ pub(crate) fn load_cursor(style: CursorStyle) -> Option<HCURSOR> {
 
 /// This function is used to configure the dark mode for the window built-in title bar.
 pub(crate) fn configure_dwm_dark_mode(hwnd: HWND, appearance: WindowAppearance) {
+    // DWMWA_USE_IMMERSIVE_DARK_MODE was added in Windows 10 1809; Windows 7
+    // returns E_INVALIDARG for it, so skip the call on the legacy path.
+    if crate::compat::legacy_mode() {
+        return;
+    }
     let dark_mode_enabled: BOOL = match appearance {
         WindowAppearance::Dark | WindowAppearance::VibrantDark => true.into(),
         WindowAppearance::Light | WindowAppearance::VibrantLight => false.into(),
@@ -155,23 +156,26 @@ pub(crate) fn logical_point(x: f32, y: f32, scale_factor: f32) -> Point<Pixels> 
     }
 }
 
-// https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/apply-windows-themes
+// WIN7: `UISettings` is a WinRT class and the whole WinRT stack is Windows 8+.
+// Windows 8+ stores the same preference the Settings app writes in the registry;
+// Windows 7 has no system-wide dark mode, so it always reports Light.
 #[inline]
 pub(crate) fn system_appearance() -> Result<WindowAppearance> {
-    let ui_settings = UISettings::new()?;
-    let foreground_color = ui_settings.GetColorValue(UIColorType::Foreground)?;
-    // If the foreground is light, then is_color_light will evaluate to true,
-    // meaning Dark mode is enabled.
-    if is_color_light(&foreground_color) {
+    if crate::compat::legacy_mode() {
+        return Ok(WindowAppearance::Light);
+    }
+    let personalize =
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    let dark = windows_registry::CURRENT_USER
+        .open(personalize)
+        .and_then(|key| key.get_u32("AppsUseLightTheme"))
+        .map(|value| value == 0)
+        .unwrap_or(false);
+    if dark {
         Ok(WindowAppearance::Dark)
     } else {
         Ok(WindowAppearance::Light)
     }
-}
-
-#[inline(always)]
-fn is_color_light(color: &Color) -> bool {
-    ((5 * color.G as u32) + (2 * color.R as u32) + color.B as u32) > (8 * 128)
 }
 
 pub(crate) fn with_dll_library<R, F>(dll_name: PCSTR, f: F) -> Result<R>

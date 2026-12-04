@@ -17,7 +17,6 @@ use itertools::Itertools;
 use parking_lot::RwLock;
 use smallvec::SmallVec;
 use windows::{
-    UI::ViewManagement::UISettings,
     Win32::{
         Foundation::*,
         Graphics::{Direct3D11::ID3D11Device, Gdi::*},
@@ -185,6 +184,12 @@ impl WindowsPlatform {
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
         }
+        if crate::compat::legacy_mode() {
+            // WIN7: windowed DXGI swap chains depend on DWM; without it the
+            // swap chain falls back to GDI blits and moving/resizing the window
+            // smears. Try to turn composition on before any window exists.
+            crate::compat::ensure_desktop_composition();
+        }
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
         let text_system: Arc<dyn PlatformTextSystem> = if !headless {
@@ -248,8 +253,9 @@ impl WindowsPlatform {
             .context("CreateWindowExW did not run correctly")?;
         let handle = result?;
 
-        let disable_direct_composition = std::env::var(DISABLE_DIRECT_COMPOSITION)
-            .is_ok_and(|value| value == "true" || value == "1");
+        let disable_direct_composition = crate::compat::legacy_mode()
+            || std::env::var(DISABLE_DIRECT_COMPOSITION)
+                .is_ok_and(|value| value == "true" || value == "1");
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher);
 
@@ -442,6 +448,7 @@ impl WindowsPlatform {
             .name("VSyncProvider".to_owned())
             .spawn(move || {
                 let vsync_provider = VSyncProvider::new();
+                let mut device_lost_count: u32 = 0;
                 loop {
                     let signal_source = vsync_provider.wait_for_vsync();
                     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
@@ -451,13 +458,43 @@ impl WindowsPlatform {
                     if check_device_lost(&directx_device.device)
                         || invalidate_devices.fetch_and(false, Ordering::Acquire)
                     {
-                        if let Err(err) = handle_gpu_device_lost(
+                        device_lost_count += 1;
+                        // WIN7/VirtualBox: a repeatedly-removed hardware device
+                        // means the driver is broken. Fall back to the WARP
+                        // software rasterizer on the next device creation.
+                        if device_lost_count == 2 {
+                            log::warn!(
+                                "DirectX device lost twice; switching to the WARP software rasterizer \
+                                 (set GPUI_ALLOW_VIRTUALBOX_GPU=1 to keep using the hardware driver)"
+                            );
+                            crate::compat::schedule_warp_fallback();
+                        }
+                        match handle_gpu_device_lost(
                             &mut directx_device,
                             platform_window.as_raw(),
                             validation_number,
                             &all_windows,
                         ) {
-                            panic!("Device lost: {err}");
+                            Ok(()) => {}
+                            Err(err) => {
+                                log::error!("Device lost recovery failed: {err:#}");
+                                if device_lost_count >= 3 {
+                                    crate::compat::show_error_dialog(
+                                        "无法继续渲染：Direct3D 设备反复丢失，且无法回退到软件渲染。\n\n                                         如果这是 VirtualBox 虚拟机，请尝试在 cmd 中执行：\n                                         set GPUI_VIRTUALBOX_WARP=1\n                                         然后重新启动程序（或在虚拟机设置中关闭 3D 加速）。\n\n                                         详细日志：%TEMP%\\gpui_win7.log",
+                                    );
+                                    break;
+                                }
+                            }
+                        }
+                        if device_lost_count >= 5 {
+                            log::error!(
+                                "DirectX device keeps getting lost even after the WARP fallback; \
+                                 stopping the render loop"
+                            );
+                            crate::compat::show_error_dialog(
+                                "渲染无法继续：Direct3D 设备持续丢失（软件渲染也失败）。\n                                 请把 %TEMP%\\gpui_win7.log 发给开发者。",
+                            );
+                            break;
                         }
                     }
                     let Some(all_windows) = all_windows.upgrade() else {
@@ -857,14 +894,9 @@ impl Platform for WindowsPlatform {
         self.inner.state.callbacks.system_wake.set(Some(callback));
         let mut notification = self.suspend_resume_notification.borrow_mut();
         if notification.is_none() {
-            *notification = unsafe {
-                // SAFETY: self.handle is the platform window receiving WM_POWERBROADCAST.
-                RegisterSuspendResumeNotification(
-                    HANDLE(self.handle.0),
-                    DEVICE_NOTIFY_WINDOW_HANDLE,
-                )
-                .log_err()
-            };
+            // WIN7: resolved dynamically; `None` on Windows 7 (WM_POWERBROADCAST
+            // still delivers wake events there).
+            *notification = crate::compat::register_suspend_resume_notification(self.handle);
         }
     }
 
@@ -1459,7 +1491,7 @@ impl Drop for WindowsPlatform {
         unsafe {
             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
                 // SAFETY: notification was returned by RegisterSuspendResumeNotification.
-                UnregisterSuspendResumeNotification(notification).log_err();
+                crate::compat::unregister_suspend_resume_notification(notification);
             }
             if let Some(notification) = self.power_saving_notification.borrow_mut().take() {
                 UnregisterPowerSettingNotification(notification).log_err();
@@ -1501,21 +1533,8 @@ struct PlatformWindowCreateContext {
 }
 
 fn has_package_identity() -> bool {
-    let mut package_full_name_length = 0;
-    let result = unsafe {
-        windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName(
-            &mut package_full_name_length,
-            None,
-        )
-    };
-    if result == ERROR_INSUFFICIENT_BUFFER {
-        true
-    } else if result == APPMODEL_ERROR_NO_PACKAGE {
-        false
-    } else {
-        log::warn!("failed to determine whether the process has package identity: {result:?}");
-        false
-    }
+    // WIN7: `GetCurrentPackageFullName` is Windows 8+; resolved dynamically.
+    crate::compat::has_package_identity()
 }
 
 fn open_target(target: impl AsRef<OsStr>) -> Result<()> {
@@ -1701,8 +1720,9 @@ fn load_icon() -> Result<HICON> {
 
 #[inline]
 fn should_auto_hide_scrollbars() -> Result<bool> {
-    let ui_settings = UISettings::new()?;
-    Ok(ui_settings.AutoHideScrollBars()?)
+    // WIN7: `UISettings::AutoHideScrollBars` is WinRT (Windows 8+). Windows 7
+    // always shows classic scrollbars; the Windows 10 default is to auto-hide.
+    Ok(true)
 }
 
 fn check_device_lost(device: &ID3D11Device) -> bool {
