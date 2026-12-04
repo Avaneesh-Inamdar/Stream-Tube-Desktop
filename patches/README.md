@@ -11,7 +11,7 @@ offer upstream updates. It uses `%APPDATA%\StreamTube Legacy` by default.
 
 Build on a supported host with MSVC 2022, the Windows SDK and LLVM, or use the
 `streamtube-windows-legacy-x64` artifact from an Actions run on `windows-legacy`.
-The archive downloaded from Actions supplies the executable, not libmpv.
+The Actions archive supplies the executable and the online installer, not libmpv.
 
 ```powershell
 rustup toolchain install nightly-2026-12-01 --profile minimal --component rust-src
@@ -39,10 +39,10 @@ end-to-end performance gain.
 After preparing `dist\windows-legacy-x64` as above, use Inno Setup 6.7.4:
 
 ```powershell
-ISCC.exe /DAppVersion=1.0.3 installer\streamtube-legacy.iss
+ISCC.exe /DAppVersion=1.0.4 installer\streamtube-legacy.iss
 ```
 
-The result is `dist\StreamTube-1.0.3-windows-legacy-x64-setup.exe`. It bundles
+The result is `dist\StreamTube-1.0.4-windows-legacy-x64-setup.exe`. It bundles
 the executable and pinned libmpv, installs per user into
 `%LOCALAPPDATA%\Programs\Stream Tube Legacy`, and offers an optional desktop
 shortcut. It leaves the legacy profile in `%APPDATA%` on uninstall. Windows
