@@ -17,7 +17,8 @@ for both bundles. With the default local ad hoc signing, Safari requires its
 documented developer approval before it will load the extension.
 [Running a Safari web extension](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
 
-For Developer ID builds, see the installation steps and Safari test results.
+For Developer ID builds, use the [signing step](#sign-with-developer-id) before
+notarising the bundle. See the installation steps and Safari test results below.
 [Notarised 1.0.3 guest verification](#notarised-103-guest-verification) ·
 [Notarised 1.0.2 release](#verified-notarised-102-build-on-safari-273)
 
@@ -101,6 +102,24 @@ directory. This example uses
 different label for each copy you want to keep available side by side. If you
 rebuild with the same label, replace the previous copy with that label so
 Safari has one app bundle for that extension identifier.
+
+## Sign with Developer ID
+
+Pass the app path printed by the build script and your **Developer ID
+Application** identity to the signing script.
+
+```bash
+bash packaging/macos/sign-developer-id.sh "/path/to/Stream Tube Safari Test (resume-check).app" \
+  "Developer ID Application: Name (TEAMID)"
+```
+
+The script signs the embedded Safari extension and the app with the hardened
+runtime and a secure timestamp. The app's signing entitlements allow it to
+load Homebrew's libmpv and let its LuaJIT dependency execute code generated in
+memory. The extension uses its own sandbox and network entitlements.
+After signing, submit the app in a ZIP to Apple for notarisation,
+staple the ticket to the app, then create the distribution ZIP from the stapled
+bundle.
 
 ## Diagnose a Safari connection
 
