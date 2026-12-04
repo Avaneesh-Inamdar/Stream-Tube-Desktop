@@ -1,5 +1,41 @@
 # Safari watch-history prototype
 
+## Install the notarised 1.0.4 ZIP
+
+Use `StreamTube-1.0.4-macos-arm64-Safari-Notarised-Playback-Fixed.zip`.
+Its SHA-256 is
+`37d066b6f341438f82141282c4ae9737cde495485f5bfa651760a27c41dc1149`.
+
+1. With Homebrew installed, run `brew install mpv` for playback.
+2. In Finder, open the ZIP and copy **Stream Tube Safari Test (macos-104).app**
+   into **Applications**. Open it from **Applications**. If a launch from the
+   extracted folder stalled the Safari connection, quit Stream Tube and reopen
+   the Applications copy before retrying.
+3. In the Safari profile you use for YouTube, open **Safari → Settings →
+   Extensions** and enable **Stream Tube Watch History (macos-104)**. Leave
+   **Allow unsigned extensions** off.
+4. In Stream Tube, open **Settings → General** and select **Connect** next to
+   **YouTube watch history and comment reactions**. Choose **Use Safari** if
+   offered.
+5. On the signed-in YouTube tab, open the matching Safari toolbar extension,
+   grant access to YouTube if prompted, and choose **Connect YouTube**. Stream
+   Tube should show **Connected as**.
+
+The corrected ZIP passed Gatekeeper, Homebrew mpv playback and the Safari
+connection in isolated Apple Silicon guests on **macOS 27.3 (26C5047e)** with
+**Safari 27.3** and **macOS Tahoe 26.6.2 (25G83)** with **Safari 26.6.2**.
+Both guests used **Homebrew mpv 0.42.0**. **Allow unsigned extensions** was off
+during the successful handoffs.
+The macOS 27.3 guest also passed the first connection in a clean Safari profile.
+
+**Watch History resume.** A video can show a progress bar in YouTube Watch
+History and still restart at `0:00`. Both Safari-only controls on Tahoe 26.6.2
+showed progress and opened without a resume timestamp.
+[Artemis test](#104-artemis-watch-history-result-on-tahoe) ·
+[1.0.4 Tahoe Watch History controls](#104-tahoe-watch-history-controls)
+
+## Build and connect a local prototype
+
 Build the prototype from the repository root on Apple Silicon with Xcode and the
 [macOS build dependencies](../../../README.md#macos-local-build). Node.js is
 needed to run the extension tests.
@@ -33,7 +69,8 @@ notarising the bundle. See the installation steps and Safari test results below.
    video in the native player with watch history enabled. Let it play for at
    least 30 seconds, then close the player and note the position.
 5. In the same signed-in account, confirm the video appears in YouTube history.
-   Open it from history and verify the position near where playback stopped.
+   Open it from history and compare its starting position with where playback
+   stopped.
 
 The extension requests access to `www.youtube.com`. After you choose to connect,
 it sends the YouTube session cookies from the active Safari profile to Stream
@@ -43,6 +80,12 @@ session in memory until you disconnect or quit. Reconnect after restarting the
 prototype. The device-code sign-in for recommendations and subscriptions is optional.
 
 ## If Safari does not list the extension
+
+For the notarised ZIP, keep **Allow unsigned extensions** off and follow the
+[Finder installation steps](#install-the-notarised-104-zip). Make sure the app
+and the extension have the same label.
+
+### Local ad hoc builds
 
 In Safari on the Mac or VM running Stream Tube, check **Settings → Developer →
 Allow unsigned extensions**. If the Developer tab is missing, enable
@@ -522,3 +565,41 @@ the re-enabled extension can complete the handoff when Stream Tube opens its
 listener and Safari accepts the dispatch. The earlier timeout did not recur,
 and its cause remains undetermined. The original notarised ZIP had handoff
 diagnostics off during its first failed connection.
+
+## 1.0.4 Artemis Watch History result on Tahoe
+
+The Artemis I video was absent from YouTube Watch History and the fresh
+Stream Tube profile before playback. Closing the last Stream Tube window
+saved **54.471 seconds**. The final watch-time report sent **54.387 seconds**
+and received **HTTP 204**.
+
+Watch History showed a full-width red progress bar after a refresh about
+**59 seconds** after closing. Opening the entry about **70 seconds** after
+closing produced a URL with no `t` parameter. Safari started at `0:00` and
+advanced to `0:09` before it was paused.
+[NASA’s Artemis I test video](https://www.youtube.com/watch?v=jrDv0OdMt5s)
+
+## 1.0.4 Tahoe Watch History controls
+
+The two comparisons used the same signed-in Safari 26.6.2 profile on macOS
+Tahoe 26.6.2. Each used two previously unwatched uploads of the same film.
+The tests refreshed Watch History about 60 seconds after stopping playback
+and opened the new entry about 76 seconds after stopping. All four entries
+showed a red progress bar.
+
+- **Sintel, Stream Tube first.** The Safari-only upload paused at `0:57` and
+  reopened at `0:00` with no `t` parameter. Closing the last window in the
+  corrected Stream Tube 1.0.4 build saved 56.875 seconds and sent a final report
+  at 56.792 seconds. YouTube returned HTTP `204`, and Safari resumed from
+  the History link’s `t=56s` position.
+  [Safari upload](https://www.youtube.com/watch?v=YiRPZbGrduQ) ·
+  [Stream Tube upload](https://www.youtube.com/watch?v=eRsGyueVLvQ)
+- **Tears of Steel, Safari first.** The Safari-only upload paused at `0:56` and
+  reopened at `0:00` with no `t` parameter. Stream Tube saved 57.709 seconds
+  and sent a final report at 57.542 seconds when its last window closed.
+  YouTube returned HTTP `204`, and Safari was playing at `0:57` on the first
+  capture after opening the History link with `t=57s`.
+  [Safari upload](https://www.youtube.com/watch?v=R6MlUcmOul8) ·
+  [Stream Tube upload](https://www.youtube.com/watch?v=41hv2tW5Lc4)
+
+YouTube’s rule for adding a resume timestamp remains undetermined.
