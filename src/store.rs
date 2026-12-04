@@ -128,6 +128,8 @@ pub struct Settings {
     pub ipv4_only: bool,
     pub background_play: bool,
     pub independent_tab_playback: bool,
+    /// keep playing in the mini player when leaving a video page or closing its tab
+    pub miniplayer_on_leave: bool,
     // Tweaks (from YouTube patch sets like Morphe/ReVanced)
     pub ambient_mode: bool,
     pub shorts_in_player: bool,
@@ -267,6 +269,7 @@ impl Default for Settings {
             ipv4_only: true,
             background_play: true,
             independent_tab_playback: false,
+            miniplayer_on_leave: true,
             ambient_mode: true,
             shorts_in_player: false,
             shorts_autoadvance: false,
@@ -1605,6 +1608,16 @@ mod settings_tests {
         let restored = settings_from_value(saved);
         assert!(restored.theater_mode);
         assert!(restored.theater_full_height);
+    }
+
+    #[test]
+    fn miniplayer_on_leave_defaults_to_on_and_round_trips() {
+        let old = settings_from_value(serde_json::json!({}));
+        assert!(old.miniplayer_on_leave);
+
+        let off = Settings { miniplayer_on_leave: false, ..old };
+        let restored = settings_from_value(serde_json::to_value(off).unwrap());
+        assert!(!restored.miniplayer_on_leave);
     }
 
     #[test]

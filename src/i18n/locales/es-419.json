@@ -932,5 +932,7 @@
   "Exit full screen": "Salir de pantalla completa",
   "{0} seconds": "{0} segundos",
   "1 second": "1 segundo",
-  "Hide members-only videos": "Ocultar videos solo para miembros"
+  "Hide members-only videos": "Ocultar videos solo para miembros",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Minimizar al minirreproductor / imagen en imagen al cerrar un video",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Seguir reproduciendo en el minirreproductor después de salir de un video o cerrar su pestaña. Desactivado: detener la reproducción."
 }

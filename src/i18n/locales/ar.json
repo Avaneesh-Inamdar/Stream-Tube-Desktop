@@ -932,5 +932,7 @@
   "Exit full screen": "الخروج من وضع ملء الشاشة",
   "{0} seconds": "{0} ثوانٍ",
   "1 second": "ثانية واحدة",
-  "Hide members-only videos": "إخفاء الفيديوهات المخصّصة للأعضاء فقط"
+  "Hide members-only videos": "إخفاء الفيديوهات المخصّصة للأعضاء فقط",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "التصغير إلى المشغّل المصغّر / صورة داخل صورة عند إغلاق الفيديو",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "متابعة التشغيل في المشغّل المصغّر بعد مغادرة صفحة الفيديو أو إغلاق علامة تبويبه. إيقاف: إيقاف التشغيل."
 }
