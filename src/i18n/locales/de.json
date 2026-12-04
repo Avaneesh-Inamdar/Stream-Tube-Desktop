@@ -935,5 +935,7 @@
   "Exit full screen": "Vollbildmodus beenden",
   "{0} seconds": "{0} Sekunden",
   "1 second": "1 Sekunde",
-  "Hide members-only videos": "Videos nur für Mitglieder ausblenden"
+  "Hide members-only videos": "Videos nur für Mitglieder ausblenden",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Beim Schließen eines Videos zum Miniplayer / Bild-in-Bild minimieren",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Nach dem Verlassen eines Videos oder Schließen seines Tabs im Miniplayer weiterspielen. Aus: Wiedergabe stoppen."
 }

@@ -935,5 +935,7 @@
   "Exit full screen": "Quitter le mode plein écran",
   "{0} seconds": "{0} secondes",
   "1 second": "1 seconde",
-  "Hide members-only videos": "Masquer les vidéos réservées aux membres"
+  "Hide members-only videos": "Masquer les vidéos réservées aux membres",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Réduire dans le mini-lecteur / Picture-in-Picture à la fermeture d'une vidéo",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Continuer la lecture dans le mini-lecteur après avoir quitté une vidéo ou fermé son onglet. Désactivé : arrêter la lecture."
 }

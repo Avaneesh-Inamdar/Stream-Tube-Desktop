@@ -932,5 +932,7 @@
   "Exit full screen": "Thoát chế độ toàn màn hình",
   "{0} seconds": "{0} giây",
   "1 second": "1 giây",
-  "Hide members-only videos": "Ẩn video chỉ dành cho hội viên"
+  "Hide members-only videos": "Ẩn video chỉ dành cho hội viên",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Thu nhỏ vào trình phát thu nhỏ / hình trong hình khi đóng video",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Tiếp tục phát trong trình phát thu nhỏ sau khi rời trang video hoặc đóng thẻ của nó. Tắt: dừng phát."
 }

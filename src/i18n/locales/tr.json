@@ -935,5 +935,7 @@
   "Exit full screen": "Tam ekrandan çık",
   "{0} seconds": "{0} saniye",
   "1 second": "1 saniye",
-  "Hide members-only videos": "Yalnızca üyelere özel videoları gizle"
+  "Hide members-only videos": "Yalnızca üyelere özel videoları gizle",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Video kapatılırken mini oynatıcıya / resim içinde resim moduna küçült",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Video sayfasından ayrıldıktan veya sekmesini kapattıktan sonra mini oynatıcıda oynatmaya devam et. Kapalı: oynatmayı durdur."
 }

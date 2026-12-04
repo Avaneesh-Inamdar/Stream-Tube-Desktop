@@ -935,5 +935,7 @@
   "Exit full screen": "Толық экраннан шығу",
   "{0} seconds": "{0} секунд",
   "1 second": "1 секунд",
-  "Hide members-only videos": "Тек мүшелерге арналған бейнелерді жасыру"
+  "Hide members-only videos": "Тек мүшелерге арналған бейнелерді жасыру",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Видеоны жапқанда шағын ойнатқышқа / сурет ішіндегі суретке кішірейту",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Видео бетінен шыққаннан немесе оның қойындысын жапқаннан кейін шағын ойнатқышта ойнатуды жалғастыру. Өшірулі: ойнатуды тоқтату."
 }

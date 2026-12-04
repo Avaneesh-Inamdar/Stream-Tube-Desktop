@@ -935,5 +935,7 @@
   "Exit full screen": "Вийти з повноекранного режиму",
   "{0} seconds": "{0} сек.",
   "1 second": "1 секунда",
-  "Hide members-only videos": "Приховувати відео лише для спонсорів"
+  "Hide members-only videos": "Приховувати відео лише для спонсорів",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Згортати в мініпрогравач / «картинку в картинці» під час закриття відео",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Продовжувати відтворення в мініпрогравачі після виходу зі сторінки відео або закриття вкладки. Вимкнено: зупинити відтворення."
 }

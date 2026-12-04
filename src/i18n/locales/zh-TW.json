@@ -935,5 +935,7 @@
   "Exit full screen": "結束全螢幕",
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
-  "Hide members-only videos": "隱藏會員專屬影片"
+  "Hide members-only videos": "隱藏會員專屬影片",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "關閉影片時最小化至迷你播放器 / 子母畫面",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "離開影片頁面或關閉其分頁後繼續在迷你播放器中播放。關閉：停止播放。"
 }

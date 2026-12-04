@@ -935,5 +935,7 @@
   "Exit full screen": "全画面表示を終了",
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
-  "Hide members-only videos": "メンバー限定の動画を非表示"
+  "Hide members-only videos": "メンバー限定の動画を非表示",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "動画を閉じるときにミニプレーヤー / ピクチャーインピクチャーに最小化",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "動画ページを離れたりタブを閉じた後もミニプレーヤーで再生を続けます。オフ：再生を停止します。"
 }
