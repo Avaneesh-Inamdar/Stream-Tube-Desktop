@@ -430,6 +430,7 @@
   "Voice-over translation": "Перевод озвучки",
   "Set the voice-over translation server in settings first": "Сначала задайте сервер перевода озвучки в настройках",
   "Voice-over translation is not available for live streams": "Перевод озвучки недоступен для трансляций",
+  "Voice-over translation ready": "Перевод готов",
   "Voice-over translation failed: {0}": "Ошибка перевода озвучки: {0}",
   "Audio only (background)": "Только звук (в фоне)",
   "Loop": "Повтор",

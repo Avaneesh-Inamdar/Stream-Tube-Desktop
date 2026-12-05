@@ -1642,6 +1642,7 @@ impl Player {
                 match res {
                     Ok(url) => {
                         p.vot_audio = Some(url);
+                        toast(cx, translate("Voice-over translation ready"));
                         let t = p.time;
                         p.load_current(Some(t), true, cx);
                     }
