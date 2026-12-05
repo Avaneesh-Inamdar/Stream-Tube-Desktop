@@ -2249,7 +2249,15 @@ impl PlayerView {
                     })
                     // Перевод озвучки — отдельный пункт главного меню: дорожки
                     // у большинства видео одна, и Audio track для них скрыт.
-                    .when(!store::settings_snapshot().vot_bridge_url.trim().is_empty(), |d| {
+                    .when(
+                        {
+                            let s = store::settings_snapshot();
+                            s.vot_backend.as_str() == "local"
+                                && !s.vot_cli_path.trim().is_empty()
+                                || s.vot_backend.as_str() != "local"
+                                    && !s.vot_bridge_url.trim().is_empty()
+                        },
+                        |d| {
                         let vot_on = pl.vot_audio.is_some();
                         let vot_loading = pl.vot_loading;
                         let cur = if vot_loading {

@@ -1652,7 +1652,12 @@ impl Player {
         }
         let Some(video) = self.video.clone() else { return };
         let s = store::settings_snapshot();
-        if s.vot_bridge_url.trim().is_empty() {
+        let configured = if s.vot_backend.as_str() == "local" {
+            !s.vot_cli_path.trim().is_empty()
+        } else {
+            !s.vot_bridge_url.trim().is_empty()
+        };
+        if !configured {
             toast(cx, translate("Set the voice-over translation server in settings first"));
             return;
         }

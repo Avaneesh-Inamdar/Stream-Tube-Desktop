@@ -35,12 +35,17 @@ pub struct Settings {
     pub ytdlp_path: String,
     pub proxy: String,
     // Voice-over translation (self-hosted vot-bridge, see vot-bridge/)
+    /// Где выполняется перевод: "bridge" (HTTP-мост vot-bridge на соседнем
+    /// хосте) или "local" (vot-cli запускается на этой машине).
+    pub vot_backend: String,
     /// Базовый URL моста, например "http://192.168.1.10:8810". Пусто = выключено.
     pub vot_bridge_url: String,
     /// Bearer-токен моста (BRIDGE_TOKEN на его стороне). Пусто = без авторизации.
     pub vot_token: String,
     /// Язык результата перевода (vot-cli --reslang)
     pub vot_reslang: String,
+    /// Путь к vot-cli (например, vot-windows-x64.exe) для backend "local".
+    pub vot_cli_path: String,
     /// Режим воспроизведения перевода: "mix" (приглушённый оригинал + перевод
     /// поверх, как в VOT-расширении) или "replace" (только перевод)
     pub vot_mode: String,
@@ -187,6 +192,7 @@ impl Default for Settings {
         Self {
             theme: "dark".into(),
             app_language: AppLanguage::default(),
+            vot_backend: "bridge".into(),
             accent: 0xff0033,
             start_page: "home".into(),
             minimize_to_tray: false,
@@ -202,6 +208,7 @@ impl Default for Settings {
             vot_bridge_url: String::new(),
             vot_token: String::new(),
             vot_reslang: "ru".into(),
+            vot_cli_path: String::new(),
             vot_mode: "mix".into(),
             vot_original_volume: 0.15,
             theater_mode: false,
