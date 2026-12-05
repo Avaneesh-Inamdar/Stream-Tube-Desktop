@@ -142,8 +142,11 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Scrollbars you can drag (shown on hover, or always), and pages scroll from the keyboard too: Page Up/Down, Home/End, the arrow keys and Space
 - Fits narrow windows like youtube.com: the sidebar shrinks to icons and then opens as a slide-over menu, and Home's category chips scroll sideways with arrow buttons. The sidebar remembers whether you left it open
 
-**Keeps itself up to date**
-- Checks for new releases at startup and installs them in one click, and can update yt-dlp for you. Every download is checked against its SHA-256 before it is used
+**Updates**
+- Windows and Linux can check for new app releases at startup. On Windows, the
+  in-app updater verifies the installer's SHA-256 before running it.
+- On macOS, [install app updates manually](#install). Settings also offers an
+  update command for yt-dlp.
 
 ## Screenshots
 
@@ -231,23 +234,30 @@ ad hoc signing. Standard Gatekeeper acceptance of a downloaded app requires
 [Developer ID signing and notarisation](https://developer.apple.com/developer-id/).
 The [local build instructions](#macos-local-build) also produce a runnable bundle.
 
+To update a packaged macOS build, download the ZIP for the build you use, verify
+its SHA-256 and quit Stream Tube. Extract the ZIP, move the new app into
+**Applications** in Finder and open it from there. Choose **Replace** if Finder
+finds an app with the same name. For a labelled Safari build, use the extension
+with the matching label and reconnect YouTube after launch.
+
 Downloads above 360p need yt-dlp and FFmpeg. The app offers to fetch both the first
 time you need them, on Windows and Linux, or get them any time from *Settings → Downloads*.
 You can also install them with your package manager instead.
 
 ### Verifying a download
 
-Every file on a release is built by the public [Release workflow](.github/workflows/release.yml)
-on GitHub's runners. Each release lists the files' SHA-256 checksums in `SHA256SUMS.txt`,
-and each file has a signed build provenance attestation that ties it to the workflow
-run that built it. With the [GitHub CLI](https://cli.github.com):
+The [Release workflow](.github/workflows/release.yml) writes `SHA256SUMS.txt`
+and generates GitHub build provenance attestations for the files it packages.
+To check a workflow-built download, compare its SHA-256 with that file and
+verify the attestation with the [GitHub CLI](https://cli.github.com).
 
 ```sh
 gh attestation verify StreamTube-1.0.5-setup.exe --repo Avaneesh-Inamdar/Stream-Tube-Desktop
 ```
 
-Check a download against those before running it. The in-app updater also checks
-the installer's SHA-256 before running it.
+The notarised 1.0.5 Safari ZIP was built locally. Verify it using the SHA-256 in
+the [macOS release checklist](#macos-release-checklist), the Apple Developer ID
+signatures and the stapled notarisation ticket.
 
 ## Stream Tube for Android
 
@@ -337,9 +347,83 @@ Tube. [Opt-in playback diagnostics](packaging/macos/safari-history/README.md#pla
 show playback timing, state and HTTP status. In the [verified quit and resume
 test](packaging/macos/safari-history/README.md#verified-quit-and-resume), Safari
 opened the video directly from YouTube Watch History at the reported position
-to the whole second.
+to the whole second. Resume behaviour can vary by trial. In [earlier Tahoe
+tests](packaging/macos/safari-history/README.md#104-tahoe-watch-history-controls),
+YouTube Watch History showed progress for videos that reopened at `0:00`.
 
 #### macOS release checklist
+
+**GitHub Actions**
+
+Check the [macOS build workflow](.github/workflows/macos.yml) run for the source
+ref used to build the release. The 1.0.5 macOS port has no hosted run on the fork
+yet.
+
+- [ ] **Check package version** reads `Cargo.toml` and checks it against the
+  expected release version when one is supplied.
+- [ ] **Build and package** checks that the standard app executable is `arm64`
+  and packages the app as a ZIP.
+- [ ] **Build and verify Safari test ZIP** re-extracts the ZIP, checks the Safari
+  extension point and the `arm64` architecture of both executables, compares the
+  bundled MIT licence with the repository copy, and verifies the app and nested
+  extension signatures.
+- [ ] **Test** runs `cargo test --release --locked`. **Test Safari connection**
+  runs `node --test packaging/macos/safari-history/connect.test.cjs`.
+- [ ] The run uploads both `macos-arm64` and `macos-arm64-safari-test` artifacts.
+
+**Verified on the notarised 1.0.5 Safari ZIP**
+
+Locally built archive `StreamTube-1.0.5-macos-arm64-Safari-Notarised.zip` with SHA-256
+`de2d122ef4d34c84434a67af4c82f66740e4abbeba10212ee05d3ed25a867afa`.
+Both guest playback tests verified video with audio disabled.
+
+The following checks used an Apple Silicon guest with macOS 27.3 (26C5047e)
+and Safari 27.3.
+
+- [x] After extraction, the `arm64` app and extension passed strict Developer ID
+  signature verification and the stapled ticket validated. Gatekeeper accepted
+  the app after it was moved to **Applications** in Finder.
+- [x] The installed app loaded Homebrew mpv 0.42.0 and played Blender Studio’s
+  *Sprite Fright*.
+- [x] The matching Safari extension connected to YouTube with **Allow unsigned
+  extensions** off. In the earlier test with an existing Safari profile, a full
+  Safari restart and a fresh Connect attempt cleared the initial prompt to open
+  a signed-in YouTube tab.
+- [x] In a newly created Safari 27.3 profile, only the matching `macos-105`
+  extension was enabled and **Allow unsigned extensions** stayed off. An early
+  click while YouTube was signed out could not provide a session. After sign-in
+  and granting YouTube site access, the first Stream Tube connection completed
+  without restarting Safari. The extension showed **Session sent** and Stream
+  Tube showed **Connected as**.
+- [x] Closing the last window during *Cosmos Laundromat* saved **57.125 seconds**.
+  The final report sent **57.041 seconds** and received **HTTP 204**. Safari
+  showed **0:57** on the first open from the Watch History entry’s `t=57s` link.
+- [x] A like and a dislike on the same pinned *Sprite Fright* comment each
+  persisted through **Reload comments**. After the test reaction was cleared,
+  both buttons remained unselected after another reload.
+
+The same ZIP also passed these checks in an Apple Silicon guest with macOS
+Tahoe 26.6.2 (25G83) and Safari 26.6.2.
+
+- [x] Gatekeeper accepted the app as **Notarized Developer ID** after it was
+  moved to **Applications** in Finder.
+- [x] The installed app loaded Homebrew mpv 0.42.0 and played Blender Studio’s
+  *Sprite Fright* to **0:11**.
+- [x] In a clean Safari profile with only the matching `macos-105` extension
+  enabled and **Allow unsigned extensions** off, the first connection completed
+  after YouTube sign-in and a one-day grant of site access. Stream Tube showed
+  **Connected as** without restarting Safari or retrying the connection.
+- [x] With the same Safari profile connected and **Allow unsigned extensions**
+  off, a like and then a dislike on Blender Studio’s pinned *Sprite Fright*
+  comment each survived **Reload comments**. After clearing the test reaction,
+  both buttons remained unselected after a final reload.
+- [x] Closing the last window during *Unlucky Charms* saved **139.250 seconds**.
+  The final report sent **139.042 seconds** and received **HTTP 204**. YouTube
+  Watch History opened the video with `t=139s` (**2:19**). Safari showed **2:27**
+  at the first pause after playback advanced, and **2:21** when paused sooner
+  after reopening the same URL.
+
+**Earlier Apple Silicon foreground checks**
 
 The following foreground checks passed on Apple Silicon for **0.7.2-alpha**
 (`c48a333`). [GitHub Actions build](https://github.com/wwessex/Stream-Tube-Desktop/actions/runs/45294866908)
