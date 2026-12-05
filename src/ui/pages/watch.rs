@@ -890,8 +890,8 @@ impl WatchPage {
                                 crate::ui::app::open_save_dialog(v_save.clone(), window, cx)
                             }))
                             .child({
-                                // перевод озвучки: состояние плеера (off/loading/on),
-                                // при загрузке — спиннер вместо иконки
+                                // voice-over translation: player state (off/loading/on),
+                                // a spinner replaces the icon while fetching
                                 let pl = crate::player::controller::player(cx).read(cx);
                                 let vot_on = pl.vot_audio.is_some();
                                 let vot_loading = pl.vot_loading;
@@ -907,7 +907,7 @@ impl WatchPage {
                                 let mut btn = pill("w-vot", None, SharedString::from(""), cx)
                                     .when(vot_on, |d| d.text_color(p.link));
                                 btn = if vot_loading {
-                                    // компактный спиннер: ui::spinner слишком крупный для пилюли
+                                    // compact spinner: ui::spinner is too large for a pill
                                     btn.child(
                                         icon("loader-circle")
                                             .size_4()

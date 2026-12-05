@@ -1,15 +1,16 @@
-//! Клиент self-hosted vot-bridge (docker-compose, см. vot-bridge/ в корне):
-//! тонкий HTTP-сервис поверх vot-cli, который отдаёт готовый аудиофайл
-//! перевода. Вызовы блокирующие намеренно — плеер выполняет их через
-//! `blocking` в фоновом пуле, как и остальные сервисы в `api/`.
+//! Client for a self-hosted vot-bridge (docker-compose, see vot-bridge/ in
+//! the repo root): a thin HTTP service over vot-cli that hands out the
+//! finished translated audio file. Calls are blocking on purpose - the player
+//! runs them via `blocking` on the background pool, like every other service
+//! in `api/`.
 
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Мост сам прибивает зависший vot-cli; это страховка на случай
-/// зависшего или перезапущенного моста.
+/// The bridge kills a stuck vot-cli itself; this covers a hung or restarted
+/// bridge.
 const JOB_TIMEOUT: Duration = Duration::from_secs(300);
 
 fn agent() -> &'static ureq::Agent {
@@ -43,9 +44,10 @@ fn bridge_base() -> Result<(String, Option<String>)> {
     Ok((base, (!token.is_empty()).then_some(token)))
 }
 
-/// Просит перевод `video_id` на `reslang` и ждёт готовности. Бэкенд по
-/// настройкам: HTTP-мост (poll) или локальный vot-cli (spawn + wait).
-/// Возвращает URL/путь аудиофайла — плеер подставляет его в EDL-источник mpv.
+/// Asks for a translation of `video_id` into `reslang` and waits for it to
+/// finish. Backend per settings: HTTP bridge (poll) or local vot-cli
+/// (spawn + wait). Returns the URL/path of the audio file - the player
+/// substitutes it into the mpv EDL source.
 pub fn translate(video_id: &str, reslang: &str) -> Result<String> {
     let s = crate::store::settings_snapshot();
     if s.vot_backend.as_str() == "local" {
@@ -57,9 +59,9 @@ pub fn translate(video_id: &str, reslang: &str) -> Result<String> {
 
 // ------------------------------------------------------------- bridge
 
-/// Просит мост перевести `video_id` на `reslang` и опрашивает задачу до
-/// готовности. Возвращает абсолютный URL аудиофайла — его плеер подставляет
-/// в EDL-источник mpv вместо оригинальной дорожки.
+/// Asks the bridge to translate `video_id` into `reslang` and polls until the
+/// track is ready. Returns an absolute URL of the audio file - the player
+/// feeds it to mpv's EDL source instead of the original track.
 fn translate_bridge(video_id: &str, reslang: &str) -> Result<String> {
     let (base, token) = bridge_base()?;
     let payload = serde_json::json!({
@@ -122,10 +124,10 @@ mod tests {
 
 // ------------------------------------------------------------- local
 
-/// Локальный бэкенд: запускает vot-cli на этой машине (vot_cli_path в
-/// настройках, как ytdlp_path). Кеш — <data_dir>/vot/<videoId>.<reslang>.mp3.
-/// Блокирующий вызов с жёстким таймаутом; JSON vot-cli мал, читается из пайпа
-/// целиком после завершения процесса (переполнение пайпа исключено).
+/// Local backend: spawns vot-cli on this machine (vot_cli_path in the
+/// settings, like ytdlp_path). Cache: <data_dir>/vot/<videoId>.<reslang>.mp3.
+/// Blocking call with a hard timeout; the vot-cli JSON is small and is read
+/// from the pipe in full after the process exits (no pipe overflow).
 fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
@@ -151,7 +153,7 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
     cmd.args(["--json", "--no-title", "--no-visual", &reslang_flag, &outdir, &url])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // консольный exe иначе всплывает пустым окном (весь вывод уходит в пайпы)
+    // a console exe would otherwise pop an empty window (all output goes to pipes)
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -206,7 +208,7 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
         .get("results")
         .and_then(|v| v.get(0))
         .context("vot-cli returned no results")?;
-    // anyhow::context требует 'static у сообщения — забираем owned
+    // anyhow::context requires a 'static message - take an owned one
     let err_msg = r
         .get("error")
         .and_then(|e| e.as_str())
@@ -219,7 +221,7 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
         .context(err_msg)?
         .to_owned();
 
-    // Стабильное имя кеша <videoId>.<reslang>.<ext> — мгновенные cache hits
+    // stable cache name <videoId>.<reslang>.<ext> - instant cache hits
     let ext = std::path::Path::new(&produced)
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))

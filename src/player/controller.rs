@@ -140,10 +140,10 @@ pub struct Player {
     pub channel_id: Option<String>,
     pub last_activity: std::time::Instant,
     pub audio_track: Option<String>,
-    /// Перевод озвучки: URL переведённой аудиодорожки (vot-bridge), которой
-    /// заменяется оригинальная. None = оригинал.
+    /// Voice-over translation: URL of the translated audio track (vot-bridge)
+    /// replacing the original one. None = original audio.
     pub vot_audio: Option<String>,
-    /// Запрос перевода в полёте (спиннер в UI).
+    /// A translation request is in flight (spinner in the UI).
     pub vot_loading: bool,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
@@ -1304,13 +1304,14 @@ impl Player {
             self.recovering_picture,
         );
         let mut opening = 0.0;
-        // перевод озвучки: lavfi-граф смешивания
+        // voice-over translation: the lavfi mixing graph
         let mix_graph = |vol: f64| {
             format!("[aid1]volume={vol}[o1];[aid2]volume=1[o2];[o1][o2]amix=inputs=2:normalize=0[ao]")
         };
         let mut vot_lavfi: Option<String> = None;
-        // HLS muxed: перевод подключается вторым EDL-потоком (aid2). audio-files
-        // как path-list опция режет URL по ':' — EDL-обёртка этого не делает.
+        // HLS is muxed: the translation joins as a second EDL stream (aid2).
+        // audio-files is unusable here because path-list options split URLs
+        // at the colon - the EDL wrapper does not.
         let vot_wrap = |hls: String, lavfi: &mut Option<String>| -> String {
             match self.vot_audio.as_deref() {
                 Some(vot) if !info.is_live => {
@@ -1362,9 +1363,10 @@ impl Player {
                 Some(super::proxy::local_url(&m.url, m.content_length, &m.mime))
             }
             Some(streams::PlaybackStream::Adaptive(v, a)) => {
-                // Перевод озвучки: URL моста — обычный http-источник, прокси для
-                // googlevideo ему не нужен. Режимы: mix (приглушённый оригинал +
-                // перевод поверх) и replace (только перевод).
+                // Voice-over translation: the bridge URL is a plain http
+                // source, no googlevideo proxy needed. Modes: mix (ducked
+                // original + translation on top) and replace (translation
+                // only).
                 if let (Some(vot), false) = (self.vot_audio.as_deref(), info.is_live) {
                     let mix = s.vot_mode.as_str() != "replace";
                     match (v, mix) {
@@ -1373,11 +1375,13 @@ impl Player {
                             let vid = super::proxy::local_url(&vf.url, vf.content_length, &vf.mime);
                             let orig = match a {
                                 Some(af) => super::proxy::local_url(&af.url, af.content_length, &af.mime),
-                                // оригинальной аудиодорожки нет — игграет только перевод
+                                // no original audio track: the translation is the
+                                // only sound
                                 None => vot.to_owned(),
                             };
-                            // aid1 = оригинал, aid2 = перевод (EDL-потоки по порядку);
-                            // amix без normalize: веса уже учтены в volume.
+                            // aid1 = original, aid2 = translation (EDL streams in
+                            // order); amix with normalize=0: volumes are already
+                            // applied by the volume filters.
                             vot_lavfi = Some(format!(
                                 "[aid1]volume={}[o1];[aid2]volume=1[o2];[o1][o2]amix=inputs=2:normalize=0[ao]",
                                 s.vot_original_volume
@@ -1398,7 +1402,7 @@ impl Player {
                                 part(vot)
                             ))
                         }
-                        // audio-only: переведённая дорожка — единственный источник
+                        // audio-only: the translated track is the only source
                         (None, _) => Some(vot.to_owned()),
                     }
                 } else {
@@ -1442,7 +1446,7 @@ impl Player {
         // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
         let joined = opts.join(",");
         if self.vot_audio.is_some() {
-            // диагностика mix/replace: EDL-источник и итоговые loadfile-opts
+            // mix/replace diagnostics: the EDL source and the final loadfile opts
             eprintln!("[vot] src: {src}");
             eprintln!("[vot] opts: {joined}");
         }
@@ -1452,11 +1456,11 @@ impl Player {
             self.error = Some(e.to_string());
         } else {
             self.preloaded_until = opening;
-            // lavfi-complex — file-local, но запись свойства в момент простоя ядра
-            // (гонка асинхронной записи с концом предыдущего файла) делает его
-            // дефолтом следующего файла: у нового видео нет aid2 — «Pad aid2 is
-            // not connected» и видео не грузится до перезапуска. Поэтому свойство
-            // ставится/сбрасывается явно на каждом loadfile.
+            // lavfi-complex is file-local, but a property write that lands while
+            // the core is idle (racing the previous file's end) becomes the
+            // default for the next file, whose aid2 does not exist: "Pad aid2
+            // is not connected" and the video fails to load until restart. So
+            // the property is set/cleared explicitly on every loadfile.
             mpv.set("lavfi-complex", vot_lavfi.as_deref().unwrap_or(""));
         }
         cx.notify();
@@ -1638,10 +1642,10 @@ impl Player {
         self.load_current(Some(t), true, cx);
     }
 
-    /// Перевод озвучки через vot-bridge: подменяет аудиодорожку переведённой
-    /// (второй вызов возвращает оригинал). Запрос моста занимает секунды—минуты,
-    /// поэтому выполняется в блокирующем пуле. Дорожка применяется и при
-    /// последующих сменах качества: load_current подхватывает vot_audio.
+    /// Voice-over translation via vot-bridge: swaps the audio track for the
+    /// translated one (a second call restores the original). The bridge fetch
+    /// takes seconds to minutes, so it runs on the blocking pool. The track
+    /// also survives later quality switches: load_current picks up vot_audio.
     pub fn toggle_vot(&mut self, cx: &mut Context<Self>) {
         if self.vot_audio.is_some() {
             self.vot_audio = None;
@@ -1679,7 +1683,7 @@ impl Player {
                 p.vot_loading = false;
                 cx.emit(PlayerEvent::VotChanged);
                 if p.load_serial != serial {
-                    // перевод удался, но видео уже сменилось/перегрузилось
+                    // the translation succeeded but the video changed/reloaded
                     if let Ok(url) = &res {
                         eprintln!("[vot] result discarded: player reloaded (serial {serial} -> {})", p.load_serial);
                     }

@@ -1,6 +1,6 @@
 FROM oven/bun:1
 
-# BUN_INSTALL=/usr/local => `bun add -g` кладёт бинарник в /usr/local/bin (уже в PATH)
+# BUN_INSTALL=/usr/local => `bun add -g` puts the binary into /usr/local/bin (already in PATH)
 ENV BUN_INSTALL=/usr/local
 
 RUN bun add -g vot-cli \
@@ -8,8 +8,8 @@ RUN bun add -g vot-cli \
     && apt-get install -y --no-install-recommends python3 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# yt-dlp нужен vot-cli для свежих YouTube-роликов (обход PuzzleAPI);
-# standalone-zipapp поверх python3, без pip.
+# yt-dlp is required by vot-cli for recent YouTube videos (PuzzleAPI bypass);
+# a standalone zipapp over python3, no pip.
 ADD https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp /usr/local/bin/yt-dlp
 RUN chmod +x /usr/local/bin/yt-dlp
 

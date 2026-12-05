@@ -35,21 +35,21 @@ pub struct Settings {
     pub ytdlp_path: String,
     pub proxy: String,
     // Voice-over translation (self-hosted vot-bridge, see vot-bridge/)
-    /// Где выполняется перевод: "bridge" (HTTP-мост vot-bridge на соседнем
-    /// хосте) или "local" (vot-cli запускается на этой машине).
+    /// Where translation runs: "bridge" (the vot-bridge HTTP service on a
+    /// neighboring host) or "local" (vot-cli spawned on this machine).
     pub vot_backend: String,
-    /// Базовый URL моста, например "http://192.168.1.10:8810". Пусто = выключено.
+    /// Bridge base URL, e.g. "http://192.168.1.10:8810". Empty = disabled.
     pub vot_bridge_url: String,
-    /// Bearer-токен моста (BRIDGE_TOKEN на его стороне). Пусто = без авторизации.
+    /// Bridge bearer token (its BRIDGE_TOKEN). Empty = no auth.
     pub vot_token: String,
-    /// Язык результата перевода (vot-cli --reslang)
+    /// Result language (vot-cli --reslang)
     pub vot_reslang: String,
-    /// Путь к vot-cli (например, vot-windows-x64.exe) для backend "local".
+    /// Path to vot-cli (e.g. vot-windows-x64.exe) for the "local" backend.
     pub vot_cli_path: String,
-    /// Режим воспроизведения перевода: "mix" (приглушённый оригинал + перевод
-    /// поверх, как в VOT-расширении) или "replace" (только перевод)
+    /// Playback mode: "mix" (ducked original + translation on top, like the
+    /// VOT extension) or "replace" (translation only)
     pub vot_mode: String,
-    /// Громкость оригинальной дорожки в режиме "mix" (0.0–1.0)
+    /// Original track volume in "mix" mode (0.0-1.0)
     pub vot_original_volume: f64,
     // Player
     pub theater_mode: bool,

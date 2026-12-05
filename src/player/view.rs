@@ -2247,8 +2247,8 @@ impl PlayerView {
                         let cur = pl.audio_track.clone().unwrap_or_else(|| translate("Default").into());
                         d.child(row("m-a".into(), Some("languages"), translate("Audio track").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Audio); cx.notify() })))
                     })
-                    // Перевод озвучки — отдельный пункт главного меню: дорожки
-                    // у большинства видео одна, и Audio track для них скрыт.
+                    // voice-over translation gets its own main-menu item: most
+                    // videos have a single audio track and hide "Audio track"
                     .when(
                         {
                             let s = store::settings_snapshot();

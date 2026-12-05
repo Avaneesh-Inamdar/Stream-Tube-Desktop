@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
 /**
- * vot-bridge — тонкий HTTP-сервис поверх vot-cli для self-hosted перевода
- * озвучки (клиент: Stream Tube Desktop, модуль src/api/vot.rs).
+ * vot-bridge - a thin HTTP service over vot-cli for self-hosted voice-over
+ * translation (client: Stream Tube Desktop, src/api/vot.rs).
  *
- * Эндпоинты:
+ * Endpoints:
  *   POST /v1/translate   {url, reslang?, srclang?} -> {id, status, audio_url?, cached?}
  *   GET  /v1/translate/:id                          -> {id, status, audio_url?, error?}
- *   GET  /audio/:file                               -> аудио из кеша (Range поддерживается)
+ *   GET  /audio/:file                               -> cached audio (Range supported)
  *   GET  /health                                    -> {ok, running, queued, cache_bytes}
  *
- * Мост не хранит состояние задач в БД: истина — файлы на диске (диск = кеш),
- * in-memory только трекинг незавершённых задач. После перезапуска повторный
- * запрос того же видео мгновенно вернёт готовый файл из кеша.
+ * The bridge keeps no job state in a DB: the files on disk are the source of
+ * truth (disk = cache), in-memory tracks only in-flight work. After a restart
+ * a repeat request for the same video instantly returns the cached file.
  *
- * Запуск: bun server.ts (см. Dockerfile / docker-compose.yml).
+ * Run: bun server.ts (see Dockerfile / docker-compose.yml).
  */
 
 import { readdir, rename, stat, unlink } from "node:fs/promises";
@@ -26,9 +26,9 @@ const CACHE_MAX_GB = Number(process.env.CACHE_MAX_GB || 10);
 const MAX_CONCURRENCY = Number(process.env.MAX_CONCURRENCY || 2);
 const JOB_TIMEOUT_S = Number(process.env.JOB_TIMEOUT_S || 240);
 const VOT_BIN = process.env.VOT_BIN || "vot-cli";
-// Пусто = без авторизации (для доверенной LAN). Если задан — POST требует
-// `Authorization: Bearer <token>`. /audio остаётся открытым: mpv не умеет
-// отправлять заголовки без усложнения EDL-источника.
+// Empty = no auth (trusted LAN). When set, POST requires
+// `Authorization: Bearer <token>`. /audio stays open: mpv cannot send
+// headers without complicating the EDL source.
 const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || "";
 
 type JobStatus = "queued" | "running" | "done" | "failed";
@@ -81,7 +81,7 @@ async function cachedAudio(videoId: string, reslang: string): Promise<string | n
       if (f.startsWith(prefix) && !f.endsWith(".part")) return f;
     }
   } catch {
-    // каталог может ещё не существовать
+    // the dir may not exist yet
   }
   return null;
 }
@@ -102,7 +102,7 @@ async function runVot(job: Job, url: string, srclang?: string) {
   const args = [
     ...(srclang ? [`--lang=${srclang}`] : []),
     "--json",
-    "--no-title", // без yt-dlp-зависимости для имён: файл = <videoId>.mp3
+    "--no-title", // no yt-dlp naming dependency: the file is <videoId>.mp3
     "--no-visual",
     `--reslang=${job.reslang}`,
     `--outdir=${CACHE_DIR}`,
@@ -128,13 +128,13 @@ async function runVot(job: Job, url: string, srclang?: string) {
     if (!produced) {
       throw new Error(r?.error || "vot-cli returned no output file");
     }
-    // Стабильное имя кеша: <videoId>.<reslang>.<ext> — точка входа для
-    // мгновенных cache hit'ов после перезапуска контейнера.
+    // Stable cache name: <videoId>.<reslang>.<ext> - the entry point for
+    // instant cache hits after a container restart.
     const finalName = `${job.videoId}.${job.reslang}${path.extname(produced) || ".mp3"}`;
     if (path.resolve(produced) !== path.join(CACHE_DIR, finalName)) {
       await rename(produced, path.join(CACHE_DIR, finalName)).catch(() => {
-        // rename может упасть между маунтами/на гонке — но производился
-        // внутри CACHE_DIR, так что это теоретический случай; оставляем как есть
+        // rename can fail across mounts/on a race - but it happened inside
+        // CACHE_DIR, so this is theoretical; keep the produced file as is
       });
     }
     job.status = "done";
@@ -164,7 +164,7 @@ function enqueue(job: Job, url: string, srclang?: string) {
   pump();
 }
 
-/** LRU по mtime: держим кеш в пределах CACHE_MAX_GB. */
+/** LRU by mtime: keep the cache within CACHE_MAX_GB. */
 async function cleanupCache() {
   let entries: Array<{ name: string; mtime: number; size: number }> = [];
   try {
@@ -198,7 +198,7 @@ async function startOrGet(url: string, reslang: string, srclang?: string): Promi
   }
   let job = jobs.get(id);
   if (!job || job.status === "failed") {
-    // провалившуюся задачу можно перезапросить — создадим заново
+    // a failed job is retryable - create it again
     job = { id, status: "queued", videoId: vid, reslang };
     jobs.set(id, job);
     enqueue(job, url, srclang);
@@ -219,7 +219,7 @@ Bun.serve({
           ok: true,
           running,
           queued: queue.length,
-          cache_bytes: null, // заполняется по запросу ниже, не блокируем healthcheck
+          cache_bytes: null, // not fetched here, keeps the healthcheck cheap
         });
       }
 
@@ -243,7 +243,7 @@ Bun.serve({
       const am = p.match(/^\/audio\/([\w.-]+)$/);
       if (am && (req.method === "GET" || req.method === "HEAD")) {
         const name = am[1];
-        // только плоские имена кеша — никакой traversal
+        // flat cache names only - no path traversal
         if (!/\.(mp3|opus|ogg|m4a|webm|wav)$/i.test(name) || name.includes("..")) {
           return json({ error: "bad file name" }, 400);
         }
@@ -257,7 +257,7 @@ Bun.serve({
           "Content-Length": String(st.size),
           "Accept-Ranges": "bytes",
         };
-        // HEAD: только заголовки, тела нет (curl -I и healthcheck-пробы)
+        // HEAD: headers only, no body (curl -I and health probes)
         if (req.method === "HEAD") return new Response(null, { status: 200, headers: baseHeaders });
         const range = req.headers.get("range");
         if (range) {

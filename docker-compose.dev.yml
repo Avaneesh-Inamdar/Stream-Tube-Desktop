@@ -5,7 +5,7 @@ services:
       dockerfile: Dockerfile.dev
     volumes:
       - .:/src
-      - stb-target:/src/target        # кеш сборки переживает перезапуски контейнера
+      - stb-target:/src/target        # build cache survives container restarts
       - stb-registry:/root/.cargo/registry
       - stb-cargo-git:/root/.cargo/git
     command: cargo check --locked
