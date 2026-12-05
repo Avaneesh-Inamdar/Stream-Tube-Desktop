@@ -337,6 +337,11 @@ fn stacked_row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> 
         .child(div().w_full().min_w_0().child(control))
 }
 
+fn set_discord_presence(s: &mut Settings, on: bool) {
+    s.discord_presence = on;
+    crate::discord::set_enabled(on);
+}
+
 fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) -> impl IntoElement {
     let p = pal(cx);
     div()
@@ -737,6 +742,12 @@ impl SettingsPage {
                 switch("minimize-to-tray", s.minimize_to_tray, |s, v| s.minimize_to_tray = v, cx),
                 cx,
             )))
+            .child(row(
+                "Discord Rich Presence",
+                "Show the video you are watching on your Discord profile",
+                switch("discord-presence", s.discord_presence, set_discord_presence, cx),
+                cx,
+            ))
             .child(row("Density", "", self.choice("density", &[("compact".to_string(), "Compact"), ("default".to_string(), "Default"), ("comfortable".to_string(), "Comfortable")], s.density.clone(), |s, v| s.density = v, cx), cx))
             .child(row("Thumbnail corners", "", self.choice("radius", &[(0.0f32, "Square"), (6.0, "Small"), (12.0, "Rounded"), (18.0, "Large")], s.thumb_radius, |s, v| s.thumb_radius = v, cx), cx))
             .child(row("Up next thumbnail size", "", self.choice("up-next-thumbnail-size", store::UP_NEXT_THUMBNAIL_SIZES, s.up_next_thumbnail_width, |s, v| s.up_next_thumbnail_width = v, cx), cx))

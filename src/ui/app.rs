@@ -30,7 +30,7 @@ pub enum Route {
 }
 
 impl Route {
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         match self {
             Route::Home => t("Home").into(),
             Route::Explore(i) => innertube::EXPLORE.get(*i).map(|e| t(e.0).to_string()).unwrap_or_default(),

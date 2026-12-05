@@ -111,6 +111,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Videos you watch in Stream Tube and the positions you stop at go back to your YouTube account through the same sign-in, so other devices resume where you left off. If you prefer, connect a browser session instead under *Settings → General → YouTube watch history*: sign in with a fresh browser profile (Chrome, Edge, Brave or Chromium) that is deleted afterwards, or load a `cookies.txt` file
 - Your YouTube watch history refreshes in the background and when you return to Stream Tube
 - History, watch later, favourites and playlists are stored in a local SQLite database, and you can pause or clear history at any time
+- Optional Discord Rich Presence shows the video you are watching, with its thumbnail and an *Open in YouTube* button, on your Discord profile. It only talks to the Discord client on your computer, and can be turned off in *Settings → General*
 - Import from YouTube Takeout, NewPipe, FreeTube or OPML. Export to NewPipe JSON, YouTube CSV, OPML or a full backup
 
 **Downloads**
