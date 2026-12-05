@@ -940,5 +940,8 @@
   "Set the voice-over translation server in settings first": "Алдымен параметрлерде дауыс аудармасы серверін көрсетіңіз",
   "Voice-over translation is not available for live streams": "Дауыс аудармасы тікелей эфирлерде қолжетімсіз",
   "Voice-over translation failed: {0}": "Дауыс аудармасы сәтсіз аяқталды: {0}",
-  "Voice-over translation ready": "Дауыс аудармасы дайын"
+  "Voice-over translation ready": "Дауыс аудармасы дайын",
+  "Voice-over": "Дауыс аудармасы",
+  "Translating…": "Аударылуда…",
+  "Translation: on": "Аударма: қосулы"
 }

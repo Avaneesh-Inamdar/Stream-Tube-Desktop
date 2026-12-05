@@ -940,5 +940,8 @@
   "Set the voice-over translation server in settings first": "请先在设置中填写语音翻译服务器",
   "Voice-over translation is not available for live streams": "语音翻译不适用于直播",
   "Voice-over translation failed: {0}": "语音翻译失败：{0}",
-  "Voice-over translation ready": "语音翻译已就绪"
+  "Voice-over translation ready": "语音翻译已就绪",
+  "Voice-over": "语音翻译",
+  "Translating…": "翻译中…",
+  "Translation: on": "翻译：开"
 }

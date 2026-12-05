@@ -937,5 +937,8 @@
   "Set the voice-over translation server in settings first": "Hãy đặt máy chủ dịch giọng nói trong cài đặt trước",
   "Voice-over translation is not available for live streams": "Dịch giọng nói không khả dụng cho phát trực tiếp",
   "Voice-over translation failed: {0}": "Dịch giọng nói thất bại: {0}",
-  "Voice-over translation ready": "Dịch giọng nói đã sẵn sàng"
+  "Voice-over translation ready": "Dịch giọng nói đã sẵn sàng",
+  "Voice-over": "Dịch giọng nói",
+  "Translating…": "Đang dịch…",
+  "Translation: on": "Dịch: bật"
 }

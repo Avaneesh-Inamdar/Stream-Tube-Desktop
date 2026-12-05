@@ -940,5 +940,8 @@
   "Set the voice-over translation server in settings first": "Configurez d'abord le serveur de traduction vocale dans les paramètres",
   "Voice-over translation is not available for live streams": "La traduction vocale n'est pas disponible pour les directs",
   "Voice-over translation failed: {0}": "Échec de la traduction vocale : {0}",
-  "Voice-over translation ready": "Traduction vocale prête"
+  "Voice-over translation ready": "Traduction vocale prête",
+  "Voice-over": "Traduction vocale",
+  "Translating…": "Traduction…",
+  "Translation: on": "Traduction : activée"
 }

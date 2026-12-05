@@ -940,5 +940,8 @@
   "Set the voice-over translation server in settings first": "Önce ayarlardan sesli çeviri sunucusunu ayarlayın",
   "Voice-over translation is not available for live streams": "Sesli çeviri canlı yayınlarda kullanılamaz",
   "Voice-over translation failed: {0}": "Sesli çeviri başarısız oldu: {0}",
-  "Voice-over translation ready": "Sesli çeviri hazır"
+  "Voice-over translation ready": "Sesli çeviri hazır",
+  "Voice-over": "Sesli çeviri",
+  "Translating…": "Çevriliyor…",
+  "Translation: on": "Çeviri: açık"
 }

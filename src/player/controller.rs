@@ -31,6 +31,9 @@ pub enum PlayerEvent {
     /// average colour of the picture changed (ambient mode)
     Ambient,
     QueueChanged,
+    /// voice-over translation state changed (off/loading/on) — the watch page
+    /// re-renders its action-row pill
+    VotChanged,
 }
 
 /// What a key (or a click on the video) just did, shown over the video the way
@@ -1642,6 +1645,7 @@ impl Player {
     pub fn toggle_vot(&mut self, cx: &mut Context<Self>) {
         if self.vot_audio.is_some() {
             self.vot_audio = None;
+            cx.emit(PlayerEvent::VotChanged);
             let t = self.time;
             self.load_current(Some(t), true, cx);
             return;
@@ -1665,6 +1669,7 @@ impl Player {
             return;
         }
         self.vot_loading = true;
+        cx.emit(PlayerEvent::VotChanged);
         let serial = self.load_serial;
         let id = video.id.clone();
         let reslang = s.vot_reslang.clone();
@@ -1672,6 +1677,7 @@ impl Player {
             let res = blocking(move || crate::api::vot::translate(&id, &reslang)).await;
             let _ = this.update(cx, |p, cx| {
                 p.vot_loading = false;
+                cx.emit(PlayerEvent::VotChanged);
                 if p.load_serial != serial {
                     // перевод удался, но видео уже сменилось/перегрузилось
                     if let Ok(url) = &res {
