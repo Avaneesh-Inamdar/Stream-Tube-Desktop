@@ -70,9 +70,19 @@ fn has_login_names(has: impl Fn(&str) -> bool) -> bool {
     (has("SAPISID") || has("__Secure-3PAPISID")) && (has("SID") || has("__Secure-3PSID"))
 }
 
+/// Whether a browser sign-in is stored (even if temporarily masked by Incognito).
+pub fn has_stored_session() -> bool {
+    session().lock().is_some()
+}
+
+/// The watch-history account name shown in Settings, including while Incognito is on.
+pub fn stored_account_name() -> Option<String> {
+    stored_account_session().and_then(|session| session.account.clone())
+}
+
 /// Whether the browser sign-in is connected.
 pub fn connected() -> bool {
-    session().lock().is_some()
+    !crate::incognito::active() && has_stored_session()
 }
 
 /// The account name the browser session belongs to.
@@ -125,6 +135,9 @@ fn verify_session(cookies: BTreeMap<String, String>, page_id: Option<String>) ->
 /// yt-dlp, in the private profile folder under a name of its own. The caller
 /// deletes it when yt-dlp is done. None when the browser sign-in isn't connected.
 pub fn write_cookies_file() -> Option<PathBuf> {
+    if crate::incognito::active() {
+        return None;
+    }
     use std::sync::atomic::AtomicU64;
     static N: AtomicU64 = AtomicU64::new(0);
     let text = {
@@ -193,6 +206,9 @@ fn sapisid_auth(session: &Session) -> Option<String> {
 
 /// A call to the YouTube website's API as the signed-in user.
 pub(crate) fn session_identity() -> Option<Arc<()>> {
+    if crate::incognito::active() {
+        return None;
+    }
     session().lock().as_ref().map(|connected| connected.identity.clone())
 }
 
@@ -201,6 +217,9 @@ pub(crate) fn is_current_session(identity: &Arc<()>) -> bool {
 }
 
 pub(crate) fn web_call_for_session(identity: &Arc<()>, endpoint: &str, body: Value) -> Result<Value> {
+    if crate::incognito::active() {
+        return Err(anyhow!("browser sign-in not connected"));
+    }
     let connected = session().lock().clone().filter(|connected| Arc::ptr_eq(&connected.identity, identity))
         .ok_or_else(|| anyhow!("browser session changed"))?;
     web_call_with_session(&connected, endpoint, body)
@@ -284,16 +303,26 @@ fn fetch_account_name(session: &Session) -> Result<String> {
 }
 
 fn active_session() -> Option<Arc<Session>> {
+    if crate::incognito::active() {
+        return None;
+    }
     session().lock().clone()
 }
 
 /// Watch history and comment reactions use the same connected YouTube account.
 fn connected_account_session() -> Option<Arc<Session>> {
+    if crate::incognito::active() {
+        return None;
+    }
+    stored_account_session()
+}
+
+fn stored_account_session() -> Option<Arc<Session>> {
     #[cfg(target_os = "macos")]
     if let Some(safari) = SAFARI_SESSION.lock().clone() {
         return Some(safari);
     }
-    active_session()
+    session().lock().clone()
 }
 
 /// Runs `f` while no browser session is connected for the watch history.
@@ -326,6 +355,9 @@ impl HistorySession {
     }
 
     pub(super) fn if_current<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
+        if crate::incognito::active() {
+            return None;
+        }
         // Safari's session, when there is one, comes first (the same lock order as `if_disconnected`)
         #[cfg(target_os = "macos")]
         {
@@ -665,12 +697,34 @@ fn sign_in_command(exe: &std::path::Path, profile: &std::path::Path) -> std::pro
     cmd
 }
 
+fn profile_in_use(profile: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let lock = profile.join("lockfile");
+        if !lock.exists() {
+            return false;
+        }
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&lock)
+            .is_err()
+    }
+    #[cfg(unix)]
+    {
+        profile.join("SingletonLock").symlink_metadata().is_ok()
+    }
+}
+
 /// Step one: a plain browser window, with nothing attached to it, for the user to
 /// sign in. Returns once they have signed in and chose the channel (or closed the
 /// window after signing in); the window is closed so the browser saves its cookies.
 fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &AtomicBool, ready: &AtomicBool, confirmed: &AtomicBool) -> Result<()> {
     let mut child = sign_in_command(exe, profile).args(["--new-window", SIGN_IN_URL]).spawn().context("couldn't start the browser")?;
     let started = Instant::now();
+    let mut detached = false;
     let result = loop {
         std::thread::sleep(Duration::from_millis(1000));
         if cancel.load(Ordering::Relaxed) {
@@ -683,8 +737,26 @@ fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &Ato
                 break Ok(());
             }
         }
-        if let Ok(Some(_)) = child.try_wait() {
-            // closing the window after signing in is as good as confirming
+        if !detached {
+            if let Ok(Some(_)) = child.try_wait() {
+                // Some browsers (e.g. Edge with Startup Boost or wrapper launchers)
+                // hand off to a background process and exit the initial PID right
+                // after opening the window (#436).
+                if started.elapsed() < Duration::from_secs(6) {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                if profile_in_use(profile) {
+                    detached = true;
+                    continue;
+                }
+                // closing the window after signing in is as good as confirming
+                break if signed_in || profile_has_login(profile) {
+                    Ok(())
+                } else {
+                    Err(anyhow!("The browser was closed before sign-in finished."))
+                };
+            }
+        } else if !profile_in_use(profile) {
             break if signed_in || profile_has_login(profile) {
                 Ok(())
             } else {
@@ -695,7 +767,9 @@ fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &Ato
             break Err(anyhow!("Sign-in timed out."));
         }
     };
-    close_gracefully(&mut child);
+    if !detached {
+        close_gracefully(&mut child);
+    }
     result
 }
 
