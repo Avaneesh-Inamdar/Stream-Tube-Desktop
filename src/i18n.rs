@@ -35,6 +35,8 @@ pub enum AppLanguage {
     ChineseTraditional,
     #[serde(rename = "ar")]
     Arabic,
+    #[serde(rename = "pt-BR")]
+    PortugueseBrazil,
 }
 
 impl AppLanguage {
@@ -53,6 +55,7 @@ impl AppLanguage {
         (Self::Japanese, "日本語"),
         (Self::ChineseSimplified, "简体中文"),
         (Self::ChineseTraditional, "繁體中文"),
+        (Self::PortugueseBrazil, "Português (Brasil)"),
     ];
 
     pub fn code(self) -> &'static str {
@@ -71,6 +74,7 @@ impl AppLanguage {
             Self::Japanese => "ja",
             Self::ChineseSimplified => "zh-CN",
             Self::ChineseTraditional => "zh-TW",
+            Self::PortugueseBrazil => "pt-BR",
         }
     }
 
@@ -88,6 +92,7 @@ impl AppLanguage {
         static JA: Catalog = Catalog::new(include_str!("i18n/locales/ja.json"));
         static ZH_CN: Catalog = Catalog::new(include_str!("i18n/locales/zh-CN.json"));
         static ZH_TW: Catalog = Catalog::new(include_str!("i18n/locales/zh-TW.json"));
+        static PT_BR: Catalog = Catalog::new(include_str!("i18n/locales/pt-BR.json"));
 
         Some(match self {
             Self::English => return None,
@@ -104,6 +109,7 @@ impl AppLanguage {
             Self::Japanese => &JA,
             Self::ChineseSimplified => &ZH_CN,
             Self::ChineseTraditional => &ZH_TW,
+            Self::PortugueseBrazil => &PT_BR,
         })
     }
 
