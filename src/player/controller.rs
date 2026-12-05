@@ -1412,10 +1412,6 @@ impl Player {
         };
         let was_paused = self.paused;
         let mut opts = vec![format!("speed={}", self.speed)];
-        if let Some(graph) = vot_lavfi {
-            // В графе нет запятых — безопасно для comma-разделённых loadfile-opts.
-            opts.push(format!("lavfi-complex={graph}"));
-        }
         if self.recovering_picture {
             opts.push("hwdec=no".into());
         } else if info.hls_only && !info.is_live {
@@ -1453,6 +1449,13 @@ impl Player {
             self.error = Some(e.to_string());
         } else {
             self.preloaded_until = opening;
+            // lavfi-complex нельзя передать в loadfile-opts: shinchiro-сборка
+            // libmpv отвечает "invalid parameter" (проверено ctypes-харнессом).
+            // Как свойство прилипает к загружаемому файлу при любом порядке —
+            // до loadfile, сразу после и при replace на играющем.
+            if let Some(graph) = &vot_lavfi {
+                mpv.set("lavfi-complex", graph);
+            }
         }
         cx.notify();
     }
