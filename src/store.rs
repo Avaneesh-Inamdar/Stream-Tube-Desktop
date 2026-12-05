@@ -41,6 +41,11 @@ pub struct Settings {
     pub vot_token: String,
     /// Язык результата перевода (vot-cli --reslang)
     pub vot_reslang: String,
+    /// Режим воспроизведения перевода: "mix" (приглушённый оригинал + перевод
+    /// поверх, как в VOT-расширении) или "replace" (только перевод)
+    pub vot_mode: String,
+    /// Громкость оригинальной дорожки в режиме "mix" (0.0–1.0)
+    pub vot_original_volume: f64,
     // Player
     pub theater_mode: bool,
     pub theater_full_height: bool,
@@ -197,6 +202,8 @@ impl Default for Settings {
             vot_bridge_url: String::new(),
             vot_token: String::new(),
             vot_reslang: "ru".into(),
+            vot_mode: "mix".into(),
+            vot_original_volume: 0.15,
             theater_mode: false,
             theater_full_height: false,
             pip_always_on_top: false,

@@ -1301,6 +1301,8 @@ impl Player {
             self.recovering_picture,
         );
         let mut opening = 0.0;
+        // граф lavfi-complex для режима mix (см. ветку Adaptive ниже)
+        let mut vot_lavfi: Option<String> = None;
         let src = match selection {
             Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
@@ -1333,11 +1335,34 @@ impl Player {
                 Some(super::proxy::local_url(&m.url, m.content_length, &m.mime))
             }
             Some(streams::PlaybackStream::Adaptive(v, a)) => {
-                // Перевод озвучки подменяет аудио-плечо EDL: URL моста — обычный
-                // http-источник, прокси для googlevideo ему не нужен.
+                // Перевод озвучки: URL моста — обычный http-источник, прокси для
+                // googlevideo ему не нужен. Режимы: mix (приглушённый оригинал +
+                // перевод поверх) и replace (только перевод).
                 if let (Some(vot), false) = (self.vot_audio.as_deref(), info.is_live) {
-                    match v {
-                        Some(vf) => {
+                    let mix = s.vot_mode.as_str() != "replace";
+                    match (v, mix) {
+                        (Some(vf), true) => {
+                            let part = |u: &str| format!("%{}%{}", u.len(), u);
+                            let vid = super::proxy::local_url(&vf.url, vf.content_length, &vf.mime);
+                            let orig = match a {
+                                Some(af) => super::proxy::local_url(&af.url, af.content_length, &af.mime),
+                                // оригинальной аудиодорожки нет — игграет только перевод
+                                None => vot.to_owned(),
+                            };
+                            // aid1 = оригинал, aid2 = перевод (EDL-потоки по порядку);
+                            // amix без normalize: веса уже учтены в volume.
+                            vot_lavfi = Some(format!(
+                                "[aid1]volume={}[o1];[aid2]volume=1[o2];[o1][o2]amix=inputs=2:normalize=0[ao]",
+                                s.vot_original_volume
+                            ));
+                            Some(format!(
+                                "edl://!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{}",
+                                part(&vid),
+                                part(&orig),
+                                part(vot)
+                            ))
+                        }
+                        (Some(vf), false) => {
                             let part = |u: &str| format!("%{}%{}", u.len(), u);
                             let vid = super::proxy::local_url(&vf.url, vf.content_length, &vf.mime);
                             Some(format!(
@@ -1347,7 +1372,7 @@ impl Player {
                             ))
                         }
                         // audio-only: переведённая дорожка — единственный источник
-                        None => Some(vot.to_owned()),
+                        (None, _) => Some(vot.to_owned()),
                     }
                 } else {
                     streams::mpv_source(v, a, info.length_secs)
@@ -1363,6 +1388,10 @@ impl Player {
         };
         let was_paused = self.paused;
         let mut opts = vec![format!("speed={}", self.speed)];
+        if let Some(graph) = vot_lavfi {
+            // В графе нет запятых — безопасно для comma-разделённых loadfile-opts.
+            opts.push(format!("lavfi-complex={graph}"));
+        }
         if self.recovering_picture {
             opts.push("hwdec=no".into());
         } else if info.hls_only && !info.is_live {
