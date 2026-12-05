@@ -238,7 +238,7 @@ Bun.serve({
       }
 
       const am = p.match(/^\/audio\/([\w.-]+)$/);
-      if (am && req.method === "GET") {
+      if (am && (req.method === "GET" || req.method === "HEAD")) {
         const name = am[1];
         // только плоские имена кеша — никакой traversal
         if (!/\.(mp3|opus|ogg|m4a|webm|wav)$/i.test(name) || name.includes("..")) {
@@ -249,6 +249,13 @@ Bun.serve({
         if (!st?.isFile()) return json({ error: "not found" }, 404);
         const ctype =
           /\.opus$|\.ogg$/i.test(name) ? "audio/ogg" : /\.m4a$/i.test(name) ? "audio/mp4" : "audio/mpeg";
+        const baseHeaders = {
+          "Content-Type": ctype,
+          "Content-Length": String(st.size),
+          "Accept-Ranges": "bytes",
+        };
+        // HEAD: только заголовки, тела нет (curl -I и healthcheck-пробы)
+        if (req.method === "HEAD") return new Response(null, { status: 200, headers: baseHeaders });
         const range = req.headers.get("range");
         if (range) {
           const m = range.match(/bytes=(\d*)-(\d*)/);
@@ -268,13 +275,7 @@ Bun.serve({
             },
           });
         }
-        return new Response(Bun.file(fp), {
-          headers: {
-            "Content-Type": ctype,
-            "Content-Length": String(st.size),
-            "Accept-Ranges": "bytes",
-          },
-        });
+        return new Response(Bun.file(fp), { headers: baseHeaders });
       }
 
       return json({ error: "not found" }, 404);
