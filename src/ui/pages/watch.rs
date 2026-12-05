@@ -112,6 +112,8 @@ impl WatchPage {
             match ev {
                 PlayerEvent::Ended => this.on_ended(cx),
                 PlayerEvent::QueueChanged => cx.notify(),
+                // the action-row pill flips between off/loading/on
+                PlayerEvent::VotChanged => cx.notify(),
                 // Re-rendering the page lays out every comment, queue row and related
                 // video again, so only do it when the glow is actually shown (#307, #332)
                 PlayerEvent::Ambient => {
@@ -922,6 +924,46 @@ impl WatchPage {
                             .child(pill("w-save", Some("bookmark"), "Save", cx).on_click(move |_, window, cx| {
                                 crate::ui::app::open_save_dialog(v_save.clone(), window, cx)
                             }))
+                            .child({
+                                // voice-over translation: player state (off/loading/on),
+                                // a spinner replaces the icon while fetching
+                                let pl = crate::player::controller::player(cx).read(cx);
+                                let vot_on = pl.vot_audio.is_some();
+                                let vot_loading = pl.vot_loading;
+                                let player = crate::player::controller::player(cx);
+                                let p = pal(cx);
+                                let label: SharedString = if vot_loading {
+                                    translate("Translating…").into()
+                                } else if vot_on {
+                                    translate("Translation: on").into()
+                                } else {
+                                    translate("Voice-over").into()
+                                };
+                                let mut btn = pill("w-vot", None, SharedString::from(""), cx)
+                                    .when(vot_on, |d| d.text_color(p.link));
+                                btn = if vot_loading {
+                                    // compact spinner: ui::spinner is too large for a pill
+                                    btn.child(
+                                        icon("loader-circle")
+                                            .size_4()
+                                            .text_color(p.text)
+                                            .with_animation(
+                                                "vot-spin",
+                                                Animation::new(std::time::Duration::from_millis(900)).repeat(),
+                                                |svg, delta| {
+                                                    svg.with_transformation(Transformation::rotate(percentage(delta)))
+                                                },
+                                            ),
+                                    )
+                                    .child(label)
+                                } else {
+                                    btn.child(icon("languages").size_4().text_color(if vot_on { p.link } else { p.text }))
+                                        .child(label)
+                                };
+                                btn.on_click(move |_, _, cx| {
+                                    player.update(cx, |p, cx| p.toggle_vot(cx));
+                                })
+                            })
                             .child(
                                 pill("w-more", Some("ellipsis"), "", cx).w_9().px_0().justify_center().on_click(move |ev, window, cx| {
                                     open_menu(ev.position(), video_menu_items(&v_more), window, cx);

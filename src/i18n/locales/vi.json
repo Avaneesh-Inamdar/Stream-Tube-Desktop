@@ -956,5 +956,13 @@
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.",
   "{0} · Paused while Incognito is on": "{0} · Paused while Incognito is on",
   "Delete downloaded installer after update": "Delete downloaded installer after update",
-  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing"
+  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
+  "Voice-over translation": "Dịch giọng nói",
+  "Set the voice-over translation server in settings first": "Hãy đặt máy chủ dịch giọng nói trong cài đặt trước",
+  "Voice-over translation is not available for live streams": "Dịch giọng nói không khả dụng cho phát trực tiếp",
+  "Voice-over translation failed: {0}": "Dịch giọng nói thất bại: {0}",
+  "Voice-over translation ready": "Dịch giọng nói đã sẵn sàng",
+  "Voice-over": "Dịch giọng nói",
+  "Translating…": "Đang dịch…",
+  "Translation: on": "Dịch: bật"
 }

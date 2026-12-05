@@ -956,5 +956,13 @@
   "Turn off Incognito to post comments": "关闭无痕模式即可发表评论",
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube 阻止了此视频的匿名播放。关闭无痕模式即可使用你的账号播放。",
   "Delete downloaded installer after update": "Delete downloaded installer after update",
-  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing"
+  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
+  "Voice-over translation": "语音翻译",
+  "Set the voice-over translation server in settings first": "请先在设置中填写语音翻译服务器",
+  "Voice-over translation is not available for live streams": "语音翻译不适用于直播",
+  "Voice-over translation failed: {0}": "语音翻译失败：{0}",
+  "Voice-over translation ready": "语音翻译已就绪",
+  "Voice-over": "语音翻译",
+  "Translating…": "翻译中…",
+  "Translation: on": "翻译：开"
 }

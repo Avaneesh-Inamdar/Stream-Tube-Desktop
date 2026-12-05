@@ -31,6 +31,9 @@ pub enum PlayerEvent {
     /// average colour of the picture changed (ambient mode)
     Ambient,
     QueueChanged,
+    /// voice-over translation state changed (off/loading/on) - the watch page
+    /// re-renders its action-row pill
+    VotChanged,
 }
 
 /// What a key (or a click on the video) just did, shown over the video the way
@@ -143,6 +146,11 @@ pub struct Player {
     pub channel_id: Option<String>,
     pub last_activity: std::time::Instant,
     pub audio_track: Option<String>,
+    /// Voice-over translation: URL of the translated audio track (vot-bridge)
+    /// replacing the original one. None = original audio.
+    pub vot_audio: Option<String>,
+    /// A translation request is in flight (spinner in the UI).
+    pub vot_loading: bool,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
 }
@@ -350,6 +358,8 @@ impl Player {
             channel_id: None,
             last_activity: std::time::Instant::now(),
             audio_track: None,
+            vot_audio: None,
+            vot_loading: false,
             show_stats: false,
         }
         .with_cx(cx)
@@ -1204,6 +1214,8 @@ impl Player {
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
+        self.vot_audio = None;
+        self.vot_loading = false;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1452,6 +1464,32 @@ impl Player {
             self.recovering_picture,
         );
         let mut opening = 0.0;
+        // voice-over translation: the lavfi mixing graph
+        let mix_graph = |vol: f64| {
+            format!("[aid1]volume={vol}[o1];[aid2]volume=1[o2];[o1][o2]amix=inputs=2:normalize=0[ao]")
+        };
+        let mut vot_lavfi: Option<String> = None;
+        // HLS is muxed: the translation joins as a second EDL stream (aid2).
+        // audio-files is unusable here because path-list options split URLs
+        // at the colon - the EDL wrapper does not.
+        let vot_wrap = |hls: String, lavfi: &mut Option<String>| -> String {
+            match self.vot_audio.as_deref() {
+                Some(vot) if !info.is_live => {
+                    *lavfi = Some(if s.vot_mode.as_str() == "replace" {
+                        "[aid2]volume=1[ao]".to_owned()
+                    } else {
+                        mix_graph(s.vot_original_volume)
+                    });
+                    let part = |u: &str| format!("%{}%{}", u.len(), u);
+                    format!(
+                        "edl://!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{}",
+                        part(&hls),
+                        part(vot)
+                    )
+                }
+                _ => hls,
+            }
+        };
         let src = match selection {
             Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
@@ -1467,13 +1505,14 @@ impl Player {
                     )
                     .unwrap_or(0.0);
                 }
-                Some(source)
+                Some(vot_wrap(source, &mut vot_lavfi))
             }
             Some(streams::PlaybackStream::Hls(url)) => {
                 // Route live HLS through the local proxy so quality selection, retries,
                 // and SOCKS proxies work reliably (#442, #330).
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
-                Some(super::proxy::local_hls(url, self.quality, audio.as_deref()))
+                let source = super::proxy::local_hls(url, self.quality, audio.as_deref());
+                Some(vot_wrap(source, &mut vot_lavfi))
             }
             Some(streams::PlaybackStream::Muxed(m)) => {
                 // Always through the local proxy: it turns mpv's open-ended Range
@@ -1481,7 +1520,48 @@ impl Player {
                 Some(super::proxy::local_url(&m.url, m.content_length, &m.mime))
             }
             Some(streams::PlaybackStream::Adaptive(v, a)) => {
-                streams::mpv_source(v, a, info.length_secs)
+                // Voice-over translation: the bridge URL is a plain http
+                // source, no googlevideo proxy needed. Modes: mix (ducked
+                // original + translation on top) and replace (translation
+                // only).
+                if let (Some(vot), false) = (self.vot_audio.as_deref(), info.is_live) {
+                    let mix = s.vot_mode.as_str() != "replace";
+                    match (v, mix) {
+                        (Some(vf), true) => {
+                            let part = |u: &str| format!("%{}%{}", u.len(), u);
+                            let vid = super::proxy::local_url(&vf.url, vf.content_length, &vf.mime);
+                            let orig = match a {
+                                Some(af) => super::proxy::local_url(&af.url, af.content_length, &af.mime),
+                                // no original audio track: the translation is the
+                                // only sound
+                                None => vot.to_owned(),
+                            };
+                            // aid1 = original, aid2 = translation (EDL streams in
+                            // order); amix with normalize=0: volumes are already
+                            // applied by the volume filters.
+                            vot_lavfi = Some(mix_graph(s.vot_original_volume));
+                            Some(format!(
+                                "edl://!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{}",
+                                part(&vid),
+                                part(&orig),
+                                part(vot)
+                            ))
+                        }
+                        (Some(vf), false) => {
+                            let part = |u: &str| format!("%{}%{}", u.len(), u);
+                            let vid = super::proxy::local_url(&vf.url, vf.content_length, &vf.mime);
+                            Some(format!(
+                                "edl://!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{}",
+                                part(&vid),
+                                part(vot)
+                            ))
+                        }
+                        // audio-only: the translated track is the only source
+                        (None, _) => Some(vot.to_owned()),
+                    }
+                } else {
+                    streams::mpv_source(v, a, info.length_secs)
+                }
             }
             None => None,
         };
@@ -1523,12 +1603,23 @@ impl Player {
         self.loading = true;
         // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
         let joined = opts.join(",");
+        // mix/replace diagnostics: the EDL source and the final loadfile opts
+        if self.vot_audio.is_some() {
+            eprintln!("[vot] src: {src}");
+            eprintln!("[vot] opts: {joined}");
+        }
         let res = mpv.command(&["loadfile", &src, "replace", "-1", &joined]).or_else(|_| mpv.command(&["loadfile", &src, "replace", &joined]));
         if let Err(e) = res {
             self.loading = false;
             self.error = Some(e.to_string());
         } else {
             self.preloaded_until = opening;
+            // lavfi-complex is file-local, but a property write that lands while
+            // the core is idle (racing the previous file's end) becomes the
+            // default for the next file, whose aid2 does not exist: "Pad aid2
+            // is not connected" and the video fails to load until restart. So
+            // the property is set/cleared explicitly on every loadfile.
+            mpv.set("lavfi-complex", vot_lavfi.as_deref().unwrap_or(""));
         }
         cx.notify();
     }
@@ -1711,6 +1802,72 @@ impl Player {
         }
         let t = self.time;
         self.load_current(Some(t), true, cx);
+    }
+
+    /// Voice-over translation via a vot backend: swaps the audio track for the
+    /// translated one (a second call restores the original). The fetch takes
+    /// seconds to minutes, so it runs on the blocking pool. The track also
+    /// survives later quality switches: load_current picks up vot_audio.
+    pub fn toggle_vot(&mut self, cx: &mut Context<Self>) {
+        if self.vot_audio.is_some() {
+            self.vot_audio = None;
+            cx.emit(PlayerEvent::VotChanged);
+            let t = self.time;
+            self.load_current(Some(t), true, cx);
+            return;
+        }
+        if self.vot_loading {
+            return;
+        }
+        let Some(video) = self.video.clone() else { return };
+        let s = store::settings_snapshot();
+        let configured = if s.vot_backend.as_str() == "local" {
+            !s.vot_cli_path.trim().is_empty()
+        } else {
+            !s.vot_bridge_url.trim().is_empty()
+        };
+        if !configured {
+            toast(cx, translate("Set the voice-over translation server in settings first"));
+            return;
+        }
+        if video.is_live {
+            toast(cx, translate("Voice-over translation is not available for live streams"));
+            return;
+        }
+        self.vot_loading = true;
+        cx.emit(PlayerEvent::VotChanged);
+        let serial = self.load_serial;
+        let id = video.id.clone();
+        let reslang = s.vot_reslang.clone();
+        cx.spawn(async move |this, cx| {
+            let res = blocking(move || crate::api::vot::translate(&id, &reslang)).await;
+            let _ = this.update(cx, |p, cx| {
+                p.vot_loading = false;
+                cx.emit(PlayerEvent::VotChanged);
+                if p.load_serial != serial {
+                    // the translation succeeded but the video changed/reloaded
+                    if let Ok(url) = &res {
+                        eprintln!("[vot] result discarded: player reloaded (serial {serial} -> {})", p.load_serial);
+                    }
+                    return;
+                }
+                match res {
+                    Ok(url) => {
+                        p.vot_audio = Some(url);
+                        toast(cx, translate("Voice-over translation ready"));
+                        let t = p.time;
+                        p.load_current(Some(t), true, cx);
+                    }
+                    Err(e) => {
+                        eprintln!("[vot] failed: {e:#}");
+                        toast(cx, tf!("Voice-over translation failed: {0}", e));
+                    }
+                }
+                p.sync_idle(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn available_qualities(&self) -> Vec<u32> {

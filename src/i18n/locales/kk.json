@@ -956,5 +956,13 @@
   "Turn off Incognito to post comments": "Пікір қалдыру үшін инкогнито режимін өшіріңіз",
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube бұл бейнені анонимді ойнатуды бұғаттады. Тіркелгіңізбен көру үшін инкогнито режимін өшіріңіз.",
   "Delete downloaded installer after update": "Delete downloaded installer after update",
-  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing"
+  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
+  "Voice-over translation": "Дауыс аудармасы",
+  "Set the voice-over translation server in settings first": "Алдымен параметрлерде дауыс аудармасы серверін көрсетіңіз",
+  "Voice-over translation is not available for live streams": "Дауыс аудармасы тікелей эфирлерде қолжетімсіз",
+  "Voice-over translation failed: {0}": "Дауыс аудармасы сәтсіз аяқталды: {0}",
+  "Voice-over translation ready": "Дауыс аудармасы дайын",
+  "Voice-over": "Дауыс аудармасы",
+  "Translating…": "Аударылуда…",
+  "Translation: on": "Аударма: қосулы"
 }

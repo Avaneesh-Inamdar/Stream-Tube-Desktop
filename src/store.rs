@@ -34,6 +34,23 @@ pub struct Settings {
     pub display_server: String,
     pub ytdlp_path: String,
     pub proxy: String,
+    // Voice-over translation (self-hosted vot-bridge, see vot-bridge/)
+    /// Where translation runs: "bridge" (the vot-bridge HTTP service on a
+    /// neighboring host) or "local" (vot-cli spawned on this machine).
+    pub vot_backend: String,
+    /// Bridge base URL, e.g. "http://192.168.1.10:8810". Empty = disabled.
+    pub vot_bridge_url: String,
+    /// Bridge bearer token (its BRIDGE_TOKEN). Empty = no auth.
+    pub vot_token: String,
+    /// Result language (vot-cli --reslang)
+    pub vot_reslang: String,
+    /// Path to vot-cli (e.g. vot-windows-x64.exe) for the "local" backend.
+    pub vot_cli_path: String,
+    /// Playback mode: "mix" (ducked original + translation on top, like the
+    /// VOT extension) or "replace" (translation only)
+    pub vot_mode: String,
+    /// Original track volume in "mix" mode (0.0-1.0)
+    pub vot_original_volume: f64,
     // Player
     pub theater_mode: bool,
     pub theater_full_height: bool,
@@ -197,6 +214,13 @@ impl Default for Settings {
             display_server: "auto".into(),
             ytdlp_path: String::new(),
             proxy: String::new(),
+            vot_backend: "bridge".into(),
+            vot_bridge_url: String::new(),
+            vot_token: String::new(),
+            vot_reslang: "ru".into(),
+            vot_cli_path: String::new(),
+            vot_mode: "mix".into(),
+            vot_original_volume: 0.15,
             theater_mode: false,
             theater_full_height: false,
             pip_always_on_top: false,

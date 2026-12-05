@@ -956,5 +956,13 @@
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.",
   "{0} · Paused while Incognito is on": "{0} · Paused while Incognito is on",
   "Delete downloaded installer after update": "Delete downloaded installer after update",
-  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing"
+  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
+  "Voice-over translation": "Traducción de voz",
+  "Set the voice-over translation server in settings first": "Configura primero el servidor de traducción de voz en los ajustes",
+  "Voice-over translation is not available for live streams": "La traducción de voz no está disponible para transmisiones en vivo",
+  "Voice-over translation failed: {0}": "La traducción de voz falló: {0}",
+  "Voice-over translation ready": "Traducción de voz lista",
+  "Voice-over": "Traducción de voz",
+  "Translating…": "Traduciendo…",
+  "Translation: on": "Traducción: activada"
 }

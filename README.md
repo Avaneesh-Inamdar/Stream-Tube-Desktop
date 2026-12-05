@@ -307,6 +307,64 @@ ISCC.exe /DAppVersion=1.0.5 installer\streamtube.iss
 It lands in `dist\`. On Linux, install the packages listed in
 [`.github/workflows/linux.yml`](.github/workflows/linux.yml) and run `cargo build --release`.
 
+## Voice-over translation
+
+Videos can be dubbed into Russian (or another target language) with a spoken
+translation track, VOT-extension style. The toggle lives in the watch page's
+action row (next to Save): click to start, click again to switch back to the
+original audio. While the track is being fetched the button shows a spinner.
+In **mix** mode the original audio plays ducked under the translation (the
+volume is configurable), so background music stays audible; **replace** swaps
+the track entirely. Both survive seeks and quality switches.
+
+Two backends provide the translated track; both are configured in
+`settings.json` (edit while the app is closed):
+
+```json
+"vot_backend": "bridge",
+"vot_bridge_url": "http://192.168.1.10:8810",
+"vot_reslang": "ru",
+"vot_mode": "mix",
+"vot_original_volume": 0.3
+```
+
+| Setting | Values | Meaning |
+|---|---|---|
+| `vot_backend` | `"bridge"` / `"local"` | HTTP service on another host, or vot-cli spawned on this machine |
+| `vot_bridge_url` | URL | base URL of the bridge service |
+| `vot_token` | string | optional bearer token for the bridge |
+| `vot_reslang` | language code | target language (default `ru`) |
+| `vot_mode` | `"mix"` / `"replace"` | overlay or full track replacement |
+| `vot_original_volume` | 0.0–1.0 | original audio volume in mix mode |
+| `vot_cli_path` | path | only for the `local` backend: path to the vot-cli executable |
+
+**Bridge backend** — a small HTTP service that wraps vot-cli and runs in
+docker-compose on any host on your LAN (`vot-bridge/` in this repo):
+
+```bash
+cd vot-bridge
+BRIDGE_TOKEN=<secret> docker compose up -d --build
+```
+
+It downloads the finished translated track from the Yandex VOT service (the
+same backend the voice-over-translation browser extension uses), caches it on
+disk and serves it to the player with HTTP Range support. Popular videos
+translate instantly; occasionally Yandex refuses a video, which surfaces as a
+toast. Requests and audio serving are unauthenticated by default — keep the
+port on a trusted LAN.
+
+**Local backend** — downloads [vot-cli](https://github.com/FOSWLY/vot-cli)
+(`vot-windows-x64.exe` from its releases), points `vot_cli_path` at it and
+puts `yt-dlp` on the PATH. Same Yandex backend, no second host required.
+
+Any HTTP service that implements the same small contract (`POST /v1/translate`,
+`GET /v1/translate/:id`, `GET /audio/:file` with Range) can stand in for the
+bridge, so the Yandex part is replaceable with a fully self-hosted pipeline.
+
+Live streams are not supported. The track cache lives next to the app's data
+(`vot-bridge/cache/` on the host running the bridge, `%APPDATA%\StreamTubeot\`
+for the local backend) and is safe to clear at any time.
+
 ## Where things are stored
 
 History and subscriptions go in `%APPDATA%\StreamTube\streamtube.db` on
@@ -331,6 +389,8 @@ src/
   feed.rs    local subscription feed
   import.rs  Takeout / NewPipe / FreeTube / OPML import
   store.rs   SQLite storage
+vot-bridge/ self-hosted voice-over translation service (docker-compose),
+            the backend behind the "Voice-over" toggle on the watch page
 ```
 
 ## Known issues

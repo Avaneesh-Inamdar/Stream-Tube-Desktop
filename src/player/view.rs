@@ -2359,6 +2359,32 @@ impl PlayerView {
                         let cur = pl.audio_track.clone().unwrap_or_else(|| translate("Default").into());
                         d.child(row("m-a".into(), Some("languages"), translate("Audio track").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Audio); cx.notify() })))
                     })
+                    // voice-over translation gets its own main-menu item: most
+                    // videos have a single audio track and hide "Audio track"
+                    .when(
+                        {
+                            let s = store::settings_snapshot();
+                            s.vot_backend.as_str() == "local"
+                                && !s.vot_cli_path.trim().is_empty()
+                                || s.vot_backend.as_str() != "local"
+                                    && !s.vot_bridge_url.trim().is_empty()
+                        },
+                        |d| {
+                            let vot_on = pl.vot_audio.is_some();
+                            let vot_loading = pl.vot_loading;
+                            let cur = if vot_loading {
+                                translate("Loading…").to_string()
+                            } else if vot_on {
+                                translate("On").to_string()
+                            } else {
+                                translate("Off").to_string()
+                            };
+                            d.child(row("m-vot".into(), Some("languages"), translate("Voice-over translation").into(), Some(cur), vot_on).on_click(cx.listener(move |t, _, _, cx| {
+                                t.menu = None;
+                                t.player.update(cx, |p, cx| p.toggle_vot(cx));
+                            })))
+                        },
+                    )
                     .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
                     .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
                     .child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })));

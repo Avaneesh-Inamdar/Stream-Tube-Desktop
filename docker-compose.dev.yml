@@ -1,0 +1,27 @@
+services:
+  check:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    volumes:
+      - .:/src
+      - stb-target:/src/target        # build cache survives container restarts
+      - stb-registry:/root/.cargo/registry
+      - stb-cargo-git:/root/.cargo/git
+    command: cargo check --locked
+
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    volumes:
+      - .:/src
+      - stb-target:/src/target
+      - stb-registry:/root/.cargo/registry
+      - stb-cargo-git:/root/.cargo/git
+    command: cargo test --locked
+
+volumes:
+  stb-target:
+  stb-registry:
+  stb-cargo-git:
