@@ -1449,13 +1449,12 @@ impl Player {
             self.error = Some(e.to_string());
         } else {
             self.preloaded_until = opening;
-            // lavfi-complex нельзя передать в loadfile-opts: shinchiro-сборка
-            // libmpv отвечает "invalid parameter" (проверено ctypes-харнессом).
-            // Как свойство прилипает к загружаемому файлу при любом порядке —
-            // до loadfile, сразу после и при replace на играющем.
-            if let Some(graph) = &vot_lavfi {
-                mpv.set("lavfi-complex", graph);
-            }
+            // lavfi-complex — file-local, но запись свойства в момент простоя ядра
+            // (гонка асинхронной записи с концом предыдущего файла) делает его
+            // дефолтом следующего файла: у нового видео нет aid2 — «Pad aid2 is
+            // not connected» и видео не грузится до перезапуска. Поэтому свойство
+            // ставится/сбрасывается явно на каждом loadfile.
+            mpv.set("lavfi-complex", vot_lavfi.as_deref().unwrap_or(""));
         }
         cx.notify();
     }
