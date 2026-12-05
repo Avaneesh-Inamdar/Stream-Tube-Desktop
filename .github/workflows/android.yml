@@ -1,0 +1,60 @@
+name: Android build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["mobile/android/**", ".github/workflows/android.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # build-tools 36.0.0 + platform 36 per mobile/android/README.md; the NDK
+      # version is resolved at runtime instead of being hard-coded
+      - uses: android-actions/setup-android@v3
+      - name: Install Android packages
+        shell: pwsh
+        run: |
+          $pkgs = @("platforms;android-36", "build-tools;36.0.0")
+          $ndk = (sdkmanager --list 2>$null | Select-String -Pattern "ndk;29\.[0-9.]+" -AllMatches).Matches.Value |
+            Sort-Object -Unique | Select-Object -Last 1
+          if ($ndk) { $pkgs += $ndk } else { throw "No NDK 29.x found in sdkmanager" }
+          sdkmanager --yes $pkgs | Out-Null
+          "ANDROID_NDK_HOME=$env:ANDROID_HOME\ndk\$($ndk.Split(';')[1])" | Out-File $env:GITHUB_ENV -Append
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/android
+
+      - name: Install cargo-ferry
+        run: cargo install cargo-ferry --version 0.1.0 --locked
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Build the APK
+        shell: pwsh
+        env:
+          GRADLE: gradle.bat
+        run: ./tools/build-account-apk.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: mobile/android/target/google-play/*.apk
+          if-no-files-found: error
