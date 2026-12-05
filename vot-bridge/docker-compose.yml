@@ -1,0 +1,33 @@
+services:
+  vot-bridge:
+    build: .
+    image: vot-bridge:latest
+    container_name: vot-bridge
+    restart: unless-stopped
+    ports:
+      # Соседний хост: слушаем на всех интерфейсах. Чтобы ограничить LAN —
+      # замените на "192.168.X.X:8810:8810".
+      - "8810:8810"
+    environment:
+      # Общий секрет для POST /v1/translate. Пусто = без авторизации (LAN).
+      BRIDGE_TOKEN: ${BRIDGE_TOKEN:-}
+      # Параллельных процессов vot-cli (каждый держит открытые соединения к VOT)
+      MAX_CONCURRENCY: ${MAX_CONCURRENCY:-2}
+      # Лимит кеша аудио; старое по mtime вытесняется после каждой задачи
+      CACHE_MAX_GB: ${CACHE_MAX_GB:-10}
+      # Hard-kill зависшего vot-cli
+      JOB_TIMEOUT_S: ${JOB_TIMEOUT_S:-240}
+    volumes:
+      - ./cache:/data/cache
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://127.0.0.1:8810/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

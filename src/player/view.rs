@@ -2325,7 +2325,24 @@ impl PlayerView {
             Menu::Audio => {
                 let cur = pl.audio_track.clone();
                 let tracks = pl.audio_tracks();
+                // Перевод озвучки (vot-bridge): переключение дорожки на RU-озвучку.
+                // Читаем флаги до header(..., cx): pl держит иммутабельный займ cx.
+                let vot_on = pl.vot_audio.is_some();
+                let vot_loading = pl.vot_loading;
                 panel = panel.child(header("Audio track", Menu::Main, cx));
+                let vot_label = if vot_loading {
+                    translate("Voice-over translation: loading…").to_string()
+                } else if vot_on {
+                    translate("Voice-over translation: on").to_string()
+                } else {
+                    translate("Voice-over translation: off").to_string()
+                };
+                panel = panel.child(
+                    row("vot".into(), None, vot_label, None, vot_on).on_click(cx.listener(|t, _, _, cx| {
+                        t.menu = None;
+                        t.player.update(cx, |p, cx| p.toggle_vot(cx));
+                    })),
+                );
                 for (i, t) in tracks.into_iter().enumerate() {
                     let active = cur.as_deref() == Some(t.as_str());
                     let t2 = t.clone();

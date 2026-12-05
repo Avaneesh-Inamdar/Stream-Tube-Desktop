@@ -137,6 +137,11 @@ pub struct Player {
     pub channel_id: Option<String>,
     pub last_activity: std::time::Instant,
     pub audio_track: Option<String>,
+    /// Перевод озвучки: URL переведённой аудиодорожки (vot-bridge), которой
+    /// заменяется оригинальная. None = оригинал.
+    pub vot_audio: Option<String>,
+    /// Запрос перевода в полёте (спиннер в UI).
+    pub vot_loading: bool,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
 }
@@ -285,6 +290,8 @@ impl Player {
             channel_id: None,
             last_activity: std::time::Instant::now(),
             audio_track: None,
+            vot_audio: None,
+            vot_loading: false,
             show_stats: false,
         }
         .with_cx(cx)
@@ -1073,6 +1080,8 @@ impl Player {
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
+        self.vot_audio = None;
+        self.vot_loading = false;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
@@ -1324,7 +1333,25 @@ impl Player {
                 Some(super::proxy::local_url(&m.url, m.content_length, &m.mime))
             }
             Some(streams::PlaybackStream::Adaptive(v, a)) => {
-                streams::mpv_source(v, a, info.length_secs)
+                // Перевод озвучки подменяет аудио-плечо EDL: URL моста — обычный
+                // http-источник, прокси для googlevideo ему не нужен.
+                if let (Some(vot), false) = (self.vot_audio.as_deref(), info.is_live) {
+                    match v {
+                        Some(vf) => {
+                            let part = |u: &str| format!("%{}%{}", u.len(), u);
+                            let vid = super::proxy::local_url(&vf.url, vf.content_length, &vf.mime);
+                            Some(format!(
+                                "edl://!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{}",
+                                part(&vid),
+                                part(vot)
+                            ))
+                        }
+                        // audio-only: переведённая дорожка — единственный источник
+                        None => Some(vot.to_owned()),
+                    }
+                } else {
+                    streams::mpv_source(v, a, info.length_secs)
+                }
             }
             None => None,
         };
@@ -1546,6 +1573,56 @@ impl Player {
         }
         let t = self.time;
         self.load_current(Some(t), true, cx);
+    }
+
+    /// Перевод озвучки через vot-bridge: подменяет аудиодорожку переведённой
+    /// (второй вызов возвращает оригинал). Запрос моста занимает секунды—минуты,
+    /// поэтому выполняется в блокирующем пуле. Дорожка применяется и при
+    /// последующих сменах качества: load_current подхватывает vot_audio.
+    pub fn toggle_vot(&mut self, cx: &mut Context<Self>) {
+        if self.vot_audio.is_some() {
+            self.vot_audio = None;
+            let t = self.time;
+            self.load_current(Some(t), true, cx);
+            return;
+        }
+        if self.vot_loading {
+            return;
+        }
+        let Some(video) = self.video.clone() else { return };
+        let s = store::settings_snapshot();
+        if s.vot_bridge_url.trim().is_empty() {
+            toast(cx, translate("Set the voice-over translation server in settings first"));
+            return;
+        }
+        if video.is_live {
+            toast(cx, translate("Voice-over translation is not available for live streams"));
+            return;
+        }
+        self.vot_loading = true;
+        let serial = self.load_serial;
+        let id = video.id.clone();
+        let reslang = s.vot_reslang.clone();
+        cx.spawn(async move |this, cx| {
+            let res = blocking(move || crate::api::vot::translate(&id, &reslang)).await;
+            let _ = this.update(cx, |p, cx| {
+                p.vot_loading = false;
+                if p.load_serial != serial {
+                    return;
+                }
+                match res {
+                    Ok(url) => {
+                        p.vot_audio = Some(url);
+                        let t = p.time;
+                        p.load_current(Some(t), true, cx);
+                    }
+                    Err(e) => toast(cx, tf!("Voice-over translation failed: {0}", e)),
+                }
+                p.sync_idle(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn available_qualities(&self) -> Vec<u32> {

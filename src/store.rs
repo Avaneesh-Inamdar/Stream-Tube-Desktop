@@ -34,6 +34,13 @@ pub struct Settings {
     pub display_server: String,
     pub ytdlp_path: String,
     pub proxy: String,
+    // Voice-over translation (self-hosted vot-bridge, see vot-bridge/)
+    /// Базовый URL моста, например "http://192.168.1.10:8810". Пусто = выключено.
+    pub vot_bridge_url: String,
+    /// Bearer-токен моста (BRIDGE_TOKEN на его стороне). Пусто = без авторизации.
+    pub vot_token: String,
+    /// Язык результата перевода (vot-cli --reslang)
+    pub vot_reslang: String,
     // Player
     pub theater_mode: bool,
     pub theater_full_height: bool,
@@ -187,6 +194,9 @@ impl Default for Settings {
             display_server: "auto".into(),
             ytdlp_path: String::new(),
             proxy: String::new(),
+            vot_bridge_url: String::new(),
+            vot_token: String::new(),
+            vot_reslang: "ru".into(),
             theater_mode: false,
             theater_full_height: false,
             pip_always_on_top: false,
