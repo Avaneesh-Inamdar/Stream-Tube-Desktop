@@ -147,10 +147,18 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
     let url = format!("https://www.youtube.com/watch?v={video_id}");
     let outdir = format!("--outdir={}", dir.to_string_lossy());
     let reslang_flag = format!("--reslang={reslang}");
-    let mut child = Command::new(cli)
-        .args(["--json", "--no-title", "--no-visual", &reslang_flag, &outdir, &url])
+    let mut cmd = Command::new(cli);
+    cmd.args(["--json", "--no-title", "--no-visual", &reslang_flag, &outdir, &url])
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // консольный exe иначе всплывает пустым окном (весь вывод уходит в пайпы)
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
         .spawn()
         .with_context(|| format!("failed to spawn vot-cli: {cli}"))?;
 
