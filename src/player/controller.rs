@@ -1418,6 +1418,11 @@ impl Player {
         self.loading = true;
         // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
         let joined = opts.join(",");
+        if self.vot_audio.is_some() {
+            // диагностика mix/replace: EDL-источник и итоговые loadfile-opts
+            eprintln!("[vot] src: {src}");
+            eprintln!("[vot] opts: {joined}");
+        }
         let res = mpv.command(&["loadfile", &src, "replace", "-1", &joined]).or_else(|_| mpv.command(&["loadfile", &src, "replace", &joined]));
         if let Err(e) = res {
             self.loading = false;

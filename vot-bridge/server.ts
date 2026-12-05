@@ -210,6 +210,9 @@ Bun.serve({
   port: PORT,
   async fetch(req) {
     const { pathname: p } = new URL(req.url);
+    if (p !== "/health") {
+      console.log(`[vot-bridge] ${req.method} ${p}`);
+    }
     try {
       if (p === "/health") {
         return json({
