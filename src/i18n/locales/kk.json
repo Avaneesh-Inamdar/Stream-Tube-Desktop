@@ -935,5 +935,10 @@
   "Exit full screen": "Толық экраннан шығу",
   "{0} seconds": "{0} секунд",
   "1 second": "1 секунд",
-  "Hide members-only videos": "Тек мүшелерге арналған бейнелерді жасыру"
+  "Hide members-only videos": "Тек мүшелерге арналған бейнелерді жасыру",
+  "Voice-over translation": "Дауыс аудармасы",
+  "Set the voice-over translation server in settings first": "Алдымен параметрлерде дауыс аудармасы серверін көрсетіңіз",
+  "Voice-over translation is not available for live streams": "Дауыс аудармасы тікелей эфирлерде қолжетімсіз",
+  "Voice-over translation failed: {0}": "Дауыс аудармасы сәтсіз аяқталды: {0}",
+  "Voice-over translation ready": "Дауыс аудармасы дайын"
 }

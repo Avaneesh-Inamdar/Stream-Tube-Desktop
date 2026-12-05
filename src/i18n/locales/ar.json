@@ -932,5 +932,10 @@
   "Exit full screen": "الخروج من وضع ملء الشاشة",
   "{0} seconds": "{0} ثوانٍ",
   "1 second": "ثانية واحدة",
-  "Hide members-only videos": "إخفاء الفيديوهات المخصّصة للأعضاء فقط"
+  "Hide members-only videos": "إخفاء الفيديوهات المخصّصة للأعضاء فقط",
+  "Voice-over translation": "ترجمة صوتية",
+  "Set the voice-over translation server in settings first": "عيّن خادم الترجمة الصوتية في الإعدادات أولاً",
+  "Voice-over translation is not available for live streams": "الترجمة الصوتية غير متاحة للبث المباشر",
+  "Voice-over translation failed: {0}": "فشلت الترجمة الصوتية: {0}",
+  "Voice-over translation ready": "الترجمة جاهزة"
 }

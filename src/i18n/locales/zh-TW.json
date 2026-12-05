@@ -935,5 +935,10 @@
   "Exit full screen": "結束全螢幕",
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
-  "Hide members-only videos": "隱藏會員專屬影片"
+  "Hide members-only videos": "隱藏會員專屬影片",
+  "Voice-over translation": "語音翻譯",
+  "Set the voice-over translation server in settings first": "請先在設定中填寫語音翻譯伺服器",
+  "Voice-over translation is not available for live streams": "語音翻譯不適用於直播",
+  "Voice-over translation failed: {0}": "語音翻譯失敗：{0}",
+  "Voice-over translation ready": "語音翻譯已就緒"
 }

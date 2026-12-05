@@ -935,5 +935,10 @@
   "Exit full screen": "退出全屏",
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
-  "Hide members-only videos": "隐藏会员专享视频"
+  "Hide members-only videos": "隐藏会员专享视频",
+  "Voice-over translation": "语音翻译",
+  "Set the voice-over translation server in settings first": "请先在设置中填写语音翻译服务器",
+  "Voice-over translation is not available for live streams": "语音翻译不适用于直播",
+  "Voice-over translation failed: {0}": "语音翻译失败：{0}",
+  "Voice-over translation ready": "语音翻译已就绪"
 }

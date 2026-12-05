@@ -932,5 +932,10 @@
   "Exit full screen": "Salir de pantalla completa",
   "{0} seconds": "{0} segundos",
   "1 second": "1 segundo",
-  "Hide members-only videos": "Ocultar videos solo para miembros"
+  "Hide members-only videos": "Ocultar videos solo para miembros",
+  "Voice-over translation": "Traducción de voz",
+  "Set the voice-over translation server in settings first": "Configura primero el servidor de traducción de voz en los ajustes",
+  "Voice-over translation is not available for live streams": "La traducción de voz no está disponible para transmisiones en vivo",
+  "Voice-over translation failed: {0}": "La traducción de voz falló: {0}",
+  "Voice-over translation ready": "Traducción de voz lista"
 }

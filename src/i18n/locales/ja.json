@@ -935,5 +935,10 @@
   "Exit full screen": "全画面表示を終了",
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
-  "Hide members-only videos": "メンバー限定の動画を非表示"
+  "Hide members-only videos": "メンバー限定の動画を非表示",
+  "Voice-over translation": "音声翻訳",
+  "Set the voice-over translation server in settings first": "先に設定で音声翻訳サーバーを指定してください",
+  "Voice-over translation is not available for live streams": "音声翻訳はライブ配信では利用できません",
+  "Voice-over translation failed: {0}": "音声翻訳に失敗しました: {0}",
+  "Voice-over translation ready": "音声翻訳の準備ができました"
 }

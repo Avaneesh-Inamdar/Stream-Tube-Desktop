@@ -935,5 +935,10 @@
   "Exit full screen": "Vollbildmodus beenden",
   "{0} seconds": "{0} Sekunden",
   "1 second": "1 Sekunde",
-  "Hide members-only videos": "Videos nur für Mitglieder ausblenden"
+  "Hide members-only videos": "Videos nur für Mitglieder ausblenden",
+  "Voice-over translation": "Sprachübersetzung",
+  "Set the voice-over translation server in settings first": "Lege zuerst den Server für die Sprachübersetzung in den Einstellungen fest",
+  "Voice-over translation is not available for live streams": "Sprachübersetzung ist für Livestreams nicht verfügbar",
+  "Voice-over translation failed: {0}": "Sprachübersetzung fehlgeschlagen: {0}",
+  "Voice-over translation ready": "Sprachübersetzung ist bereit"
 }

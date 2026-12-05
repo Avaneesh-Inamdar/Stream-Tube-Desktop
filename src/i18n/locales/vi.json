@@ -932,5 +932,10 @@
   "Exit full screen": "Thoát chế độ toàn màn hình",
   "{0} seconds": "{0} giây",
   "1 second": "1 giây",
-  "Hide members-only videos": "Ẩn video chỉ dành cho hội viên"
+  "Hide members-only videos": "Ẩn video chỉ dành cho hội viên",
+  "Voice-over translation": "Dịch giọng nói",
+  "Set the voice-over translation server in settings first": "Hãy đặt máy chủ dịch giọng nói trong cài đặt trước",
+  "Voice-over translation is not available for live streams": "Dịch giọng nói không khả dụng cho phát trực tiếp",
+  "Voice-over translation failed: {0}": "Dịch giọng nói thất bại: {0}",
+  "Voice-over translation ready": "Dịch giọng nói đã sẵn sàng"
 }

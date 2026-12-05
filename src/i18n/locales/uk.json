@@ -935,5 +935,10 @@
   "Exit full screen": "Вийти з повноекранного режиму",
   "{0} seconds": "{0} сек.",
   "1 second": "1 секунда",
-  "Hide members-only videos": "Приховувати відео лише для спонсорів"
+  "Hide members-only videos": "Приховувати відео лише для спонсорів",
+  "Voice-over translation": "Голосовий переклад",
+  "Set the voice-over translation server in settings first": "Спочатку вкажіть сервер голосового перекладу в налаштуваннях",
+  "Voice-over translation is not available for live streams": "Голосовий переклад недоступний для прямих трансляцій",
+  "Voice-over translation failed: {0}": "Помилка голосового перекладу: {0}",
+  "Voice-over translation ready": "Голосовий переклад готовий"
 }

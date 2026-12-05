@@ -935,5 +935,10 @@
   "Exit full screen": "Tam ekrandan çık",
   "{0} seconds": "{0} saniye",
   "1 second": "1 saniye",
-  "Hide members-only videos": "Yalnızca üyelere özel videoları gizle"
+  "Hide members-only videos": "Yalnızca üyelere özel videoları gizle",
+  "Voice-over translation": "Sesli çeviri",
+  "Set the voice-over translation server in settings first": "Önce ayarlardan sesli çeviri sunucusunu ayarlayın",
+  "Voice-over translation is not available for live streams": "Sesli çeviri canlı yayınlarda kullanılamaz",
+  "Voice-over translation failed: {0}": "Sesli çeviri başarısız oldu: {0}",
+  "Voice-over translation ready": "Sesli çeviri hazır"
 }
