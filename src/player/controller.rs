@@ -1301,8 +1301,31 @@ impl Player {
             self.recovering_picture,
         );
         let mut opening = 0.0;
-        // граф lavfi-complex для режима mix (см. ветку Adaptive ниже)
+        // перевод озвучки: lavfi-граф смешивания
+        let mix_graph = |vol: f64| {
+            format!("[aid1]volume={vol}[o1];[aid2]volume=1[o2];[o1][o2]amix=inputs=2:normalize=0[ao]")
+        };
         let mut vot_lavfi: Option<String> = None;
+        // HLS muxed: перевод подключается вторым EDL-потоком (aid2). audio-files
+        // как path-list опция режет URL по ':' — EDL-обёртка этого не делает.
+        let vot_wrap = |hls: String, lavfi: &mut Option<String>| -> String {
+            match self.vot_audio.as_deref() {
+                Some(vot) if !info.is_live => {
+                    *lavfi = Some(if s.vot_mode.as_str() == "replace" {
+                        "[aid2]volume=1[ao]".to_owned()
+                    } else {
+                        mix_graph(s.vot_original_volume)
+                    });
+                    let part = |u: &str| format!("%{}%{}", u.len(), u);
+                    format!(
+                        "edl://!no_clip;!no_chapters;{};!new_stream;!no_clip;!no_chapters;{}",
+                        part(&hls),
+                        part(vot)
+                    )
+                }
+                _ => hls,
+            }
+        };
         let src = match selection {
             Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
@@ -1318,16 +1341,17 @@ impl Player {
                     )
                     .unwrap_or(0.0);
                 }
-                Some(source)
+                Some(vot_wrap(source, &mut vot_lavfi))
             }
             Some(streams::PlaybackStream::Hls(url)) => {
                 // libmpv only speaks HTTP proxies: with a SOCKS proxy, live HLS goes through the local proxy
-                if crate::store::proxy_setting().is_some_and(|p| !crate::store::mpv_http_proxy(&p)) {
+                let source = if crate::store::proxy_setting().is_some_and(|p| !crate::store::mpv_http_proxy(&p)) {
                     let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
-                    Some(super::proxy::local_hls(url, self.quality, audio.as_deref()))
+                    super::proxy::local_hls(url, self.quality, audio.as_deref())
                 } else {
-                    Some(url.to_owned())
-                }
+                    url.to_owned()
+                };
+                Some(vot_wrap(source, &mut vot_lavfi))
             }
             Some(streams::PlaybackStream::Muxed(m)) => {
                 // Always through the local proxy: it turns mpv's open-ended Range
