@@ -1673,6 +1673,10 @@ impl Player {
             let _ = this.update(cx, |p, cx| {
                 p.vot_loading = false;
                 if p.load_serial != serial {
+                    // перевод удался, но видео уже сменилось/перегрузилось
+                    if let Ok(url) = &res {
+                        eprintln!("[vot] result discarded: player reloaded (serial {serial} -> {})", p.load_serial);
+                    }
                     return;
                 }
                 match res {
@@ -1682,7 +1686,10 @@ impl Player {
                         let t = p.time;
                         p.load_current(Some(t), true, cx);
                     }
-                    Err(e) => toast(cx, tf!("Voice-over translation failed: {0}", e)),
+                    Err(e) => {
+                        eprintln!("[vot] failed: {e:#}");
+                        toast(cx, tf!("Voice-over translation failed: {0}", e));
+                    }
                 }
                 p.sync_idle(cx);
                 cx.notify();
