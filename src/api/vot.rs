@@ -452,6 +452,10 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
     let media = media.context("HLS nesting too deep: no media playlist found")?;
     let media_base = url::Url::parse(url.as_str()).context("bad media url")?;
 
+    // диагностика структуры: голова плейлиста сразу показывает, есть ли MAP
+    let head: Vec<&str> = media.lines().take(10).collect();
+    eprintln!("[vot] media playlist {} head:\n{}", url.as_str(), head.join("\n"));
+
     let out = dir.join(format!("{prefix}.ts"));
     let mut file = std::fs::File::create(&out).context("cannot create the HLS output file")?;
     let mut total = 0usize;
@@ -467,6 +471,12 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
                     .call()
                     .context("init segment request failed")?;
                 let buf = r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
+                let sig = buf.iter().take(12).map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+                eprintln!("[vot] init segment: {} bytes, head [{}] from {}", buf.len(), sig, seg_url);
+                // валидный init начинается с ftyp или styp — иначе fragments без заголовка
+                if buf.len() < 16 || (&buf[4..8] != b"ftyp" && &buf[4..8] != b"styp") {
+                    return Err(anyhow!("init segment is not a valid fMP4 header ({} bytes, head [{}])", buf.len(), sig));
+                }
                 total += buf.len();
                 file.write_all(&buf)?;
             }
