@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -64,10 +65,19 @@ fun PlayerSettingsSheet(
     onZoom: (Boolean) -> Unit,
     showStats: Boolean,
     onStats: (Boolean) -> Unit,
+    fullscreen: Boolean,
     onDismiss: () -> Unit,
 ) {
     var page by remember { mutableStateOf(Page.Main) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    // In fullscreen a full-width sheet covers the video; a narrower one keeps the
+    // picture visible and leaves room to tap outside and dismiss it (#468). Outside
+    // fullscreen use Material's sheet width, so wide layouts don't change.
+    val sheetWidth = if (fullscreen) 420.dp else BottomSheetDefaults.SheetMaxWidth
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetMaxWidth = sheetWidth,
+    ) {
         AnimatedContent(
             page,
             transitionSpec = {

@@ -391,7 +391,7 @@ fun PlayerSheet(
     }
 
     if (showSettings) {
-        PlayerSettingsSheet(manager, state, zoom, { zoom = it }, stats, { stats = it }) { showSettings = false }
+        PlayerSettingsSheet(manager, state, zoom, { zoom = it }, stats, { stats = it }, fullscreen = sheet.fullscreen) { showSettings = false }
     }
 }
 
