@@ -382,7 +382,8 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
 /// Downloads an HLS playlist (audio-only rendition if present, otherwise the
 /// lowest-bandwidth variant) and concatenates its segments into one file.
 /// YouTube segments are unencrypted; fMP4 init segments (#EXT-X-MAP) are
-/// prepended. Requires no external tools.
+/// prepended. Requires no external tools. Handles master->variant nesting by
+/// checking for the #EXTINF marker of a media playlist.
 fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std::path::PathBuf> {
     use std::io::Write;
     let ua = crate::api::http::BROWSER_UA;
@@ -395,41 +396,54 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
         r.body_mut().read_to_string().map_err(|e| anyhow!("{e}"))
     };
 
-    let master = fetch(hls_url)?;
-    // choose a media playlist: audio renditions first, else the lowest-bandwidth variant
-    let mut media_url: Option<String> = None;
-    if master.contains("#EXT-X-MEDIA") {
-        for line in master.lines() {
-            if let Some(uri) = line.strip_prefix("#EXT-X-MEDIA").and_then(|rest| {
-                rest.split(',').find_map(|kv| kv.trim().strip_prefix("URI=\"").map(|u| u.trim_end_matches('"').to_owned()))
-            }) {
-                media_url = Some(uri);
-                break;
-            }
+    let base_url = url::Url::parse(hls_url).context("bad HLS url")?;
+    let mut url = base_url.clone();
+    let mut media: Option<String> = None;
+    for _ in 0..4 {
+        let text = fetch(url.as_str())?;
+        if text.contains("#EXTINF") {
+            media = Some(text);
+            break;
         }
-    }
-    if media_url.is_none() {
-        let mut best: Option<(u64, String)> = None;
-        let mut bw = None;
-        for line in master.lines() {
-            if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF") {
-                bw = rest.split(',').find_map(|kv| {
-                    kv.trim().strip_prefix("BANDWIDTH=").and_then(|x| x.trim().parse().ok())
-                });
-            } else if !line.starts_with('#') && !line.trim().is_empty() {
-                let bandwidth = bw.unwrap_or(u64::MAX);
-                if best.as_ref().is_none_or(|(b, _)| bandwidth < *b) {
-                    best = Some((bandwidth, line.trim().to_owned()));
+        // master playlist: audio rendition first, else the lowest-bandwidth variant
+        let base = url.clone();
+        let mut next: Option<url::Url> = None;
+        if text.contains("#EXT-X-MEDIA") {
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA") {
+                    if let Some(uri) = rest.split(',').find_map(|kv| {
+                        kv.trim().strip_prefix("URI=\"").map(|u| u.trim_end_matches('"').to_owned())
+                    }) {
+                        next = Some(base.join(&uri).context("bad audio rendition url")?);
+                        break;
+                    }
                 }
             }
         }
-        media_url = best.map(|(_, uri)| uri);
+        if next.is_none() {
+            let mut best: Option<(u64, url::Url)> = None;
+            let mut bw: Option<u64> = None;
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF") {
+                    bw = rest.split(',').find_map(|kv| {
+                        kv.trim().strip_prefix("BANDWIDTH=").and_then(|x| x.trim().parse().ok())
+                    });
+                } else if !line.starts_with('#') && !line.trim().is_empty() {
+                    let bandwidth = bw.unwrap_or(u64::MAX);
+                    if best.as_ref().is_none_or(|(b, _)| bandwidth < *b) {
+                        next = Some(base.join(line.trim()).context("bad variant url")?);
+                        best = Some((bandwidth, next.clone().unwrap()));
+                    }
+                }
+            }
+        }
+        match next {
+            Some(u) => url = u,
+            None => return Err(anyhow!("HLS playlist has neither #EXTINF nor variants")),
+        }
     }
-    let base_url = url::Url::parse(hls_url).context("bad HLS url")?;
-    let media_url = media_url.context("master playlist has no variants")?;
-    let media_url = base_url.join(&media_url).context("bad variant url")?.to_string();
-    let media = fetch(&media_url)?;
-    let media_base = url::Url::parse(&media_url).context("bad media url")?;
+    let media = media.context("HLS nesting too deep: no media playlist found")?;
+    let media_base = url::Url::parse(url.as_str()).context("bad media url")?;
 
     let out = dir.join(format!("{prefix}.ts"));
     let mut file = std::fs::File::create(&out).context("cannot create the HLS output file")?;
@@ -439,14 +453,13 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
         if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
             // fMP4 init segment: fetch and prepend once
             if let Some(uri) = rest.split(',').find_map(|kv| kv.trim().strip_prefix("URI=\"").map(|u| u.trim_end_matches('"').to_owned())) {
-                let url = media_base.join(&uri).context("bad init url")?.to_string();
-                let mut r = crate::player::proxy::agent(&url)
-                    .get(&url)
+                let seg_url = media_base.join(&uri).context("bad init url")?.to_string();
+                let mut r = crate::player::proxy::agent(&seg_url)
+                    .get(&seg_url)
                     .header("User-Agent", ua)
                     .call()
                     .context("init segment request failed")?;
-                let mut buf = Vec::new();
-                r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
+                let buf = r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
                 total += buf.len();
                 file.write_all(&buf)?;
             }
@@ -455,12 +468,12 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
         if line.starts_with('#') || line.is_empty() {
             continue;
         }
-        let url = media_base.join(line).context("bad segment url")?.to_string();
-        let mut r = crate::player::proxy::agent(&url)
-            .get(&url)
+        let seg_url = media_base.join(line).context("bad segment url")?.to_string();
+        let mut r = crate::player::proxy::agent(&seg_url)
+            .get(&seg_url)
             .header("User-Agent", ua)
             .call()
-            .with_context(|| format!("segment request failed: {url}"))?;
+            .with_context(|| format!("segment request failed: {seg_url}"))?;
         let buf = r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
         total += buf.len();
         file.write_all(&buf)?;
@@ -469,7 +482,7 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
     if total == 0 {
         return Err(anyhow!("HLS playlist contained no segments"));
     }
-    eprintln!("[vot] hls grab: {} bytes from {}", total, media_url);
+    eprintln!("[vot] hls grab: {} bytes from {}", total, media_base);
     Ok(out)
 }
 
