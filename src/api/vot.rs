@@ -254,6 +254,35 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
 /// the source, `reslang` goes straight into the translation prompt.
 /// StreamingData отдаёт форматы и относительными путями (/hls_playlist/...)
 /// — резолвим их от origin API, как делает yt-dlp (urljoin).
+/// Downloads the best audio via yt-dlp (bestaudio, без пост-обработки) —
+/// googlevideo отдаёт ему сегменты независимо от POT-политики.
+fn ytdlp_audio(ytdlp: &str, url: &str, dir: &std::path::Path, prefix: &str) -> Result<std::path::PathBuf> {
+    let mut cmd = std::process::Command::new(ytdlp);
+    cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "-o"])
+        .arg(dir.join(format!("{prefix}.%(ext)s")));
+    // yt-dlp — консольный exe: без флага GUI-родитель откроет пустое окно
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let status = cmd
+        .status()
+        .with_context(|| format!("cannot spawn yt-dlp: {ytdlp}"))?;
+    if !status.success() {
+        return Err(anyhow!("yt-dlp exited with {}", status.code().unwrap_or(-1)));
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let e = entry?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(prefix) && !name.ends_with(".part") {
+            return Ok(e.path());
+        }
+    }
+    Err(anyhow!("yt-dlp produced no file"))
+}
+
 fn resolve_format_url(url: &str) -> Result<String> {
     if url.contains("://") {
         return Ok(url.to_owned());
@@ -310,51 +339,83 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     // googlevideo rejects direct fetches from this process ("empty string",
     // error pages) - everything goes through the player's local proxy, which
     // already handles families/UA/ranges for playback
-    let audio_path = if let Some(f) = picked {
-        eprintln!(
-            "[vot][trace] source: audio={} muxed={} video={} -> picked mime={} bitrate={}",
-            info.audio.len(), info.muxed.len(), info.video.len(), f.mime, f.bitrate
-        );
-        let resolved = resolve_format_url(&f.url)?;
-        eprintln!("[vot][trace] source url: {resolved}");
-        // аудио-форматы бывают и HLS-типа (mime audio/hls|mpegurl) — это
-        // плейлист, а не медиа: такие идём через граббер сегментов
-        let is_hls = f.mime.contains("hls")
-            || f.mime.contains("mpegurl")
-            || resolved.contains(".m3u8")
-            || resolved.contains("/hls_playlist/");
-        if is_hls {
-            hls_to_file(&resolved, &dir, &format!("{video_id}-audio"))?
-        } else {
-            // проверенный путь фичи «Скачать аудио»: http::download_to
-            let ext = if f.mime.contains("webm") {
-                "webm"
-            } else if f.mime.contains("mp4") {
-                "mp4"
+    // Источник аудио — каскад: прямое скачивание формата -> yt-dlp
+    // (ytdlp_path, стандартная настройка приложения) -> HLS-граббер.
+    // googlevideo всё чаще 403-ит прямые запросы без POT-токена, поэтому
+    // yt-dlp — самый надёжный способ.
+    let mut errors: Vec<String> = Vec::new();
+    let audio_path = loop {
+        if let Some(f) = picked {
+            eprintln!(
+                "[vot][trace] source: audio={} muxed={} video={} -> picked mime={} bitrate={}",
+                info.audio.len(),
+                info.muxed.len(),
+                info.video.len(),
+                f.mime,
+                f.bitrate
+            );
+            let resolved = resolve_format_url(&f.url)?;
+            eprintln!("[vot][trace] source url: {resolved}");
+            // аудио-форматы бывают и HLS-типа (mime audio/hls|mpegurl) — это
+            // плейлист, а не медиа: такие идут через граббер сегментов
+            let is_hls = f.mime.contains("hls")
+                || f.mime.contains("mpegurl")
+                || resolved.contains(".m3u8")
+                || resolved.contains("/hls_playlist/");
+            if !is_hls {
+                let ext = if f.mime.contains("webm") {
+                    "webm"
+                } else if f.mime.contains("mp4") {
+                    "mp4"
+                } else {
+                    "m4a"
+                };
+                let p = dir.join(format!("{video_id}-audio.{ext}"));
+                let mut file =
+                    std::fs::File::create(&p).context("cannot create the audio temp file")?;
+                match crate::api::http::download_to(&resolved, &mut file, |_, _| true) {
+                    Ok(()) => {
+                        let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                        eprintln!("[vot] source downloaded: {} ({} bytes)", p.display(), size);
+                        if size >= 4096 {
+                            break p;
+                        }
+                        errors
+                            .push(format!("direct download: suspiciously small file ({size} bytes)"));
+                    }
+                    Err(e) => errors.push(format!("direct download: {e:#}")),
+                }
             } else {
-                "m4a"
-            };
-            let p = dir.join(format!("{video_id}-audio.{ext}"));
-            let mut file = std::fs::File::create(&p).context("cannot create the audio temp file")?;
-            crate::api::http::download_to(&resolved, &mut file, |_, _| true)
-                .context("audio download failed")?;
-            let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-            eprintln!("[vot] source downloaded: {} ({} bytes, mime {})", p.display(), size, f.mime);
-            if size < 4096 {
-                eprintln!("[vot] WARNING: suspiciously small source file");
+                errors.push("direct download skipped: HLS playlist format".into());
             }
-            p
         }
-    } else {
-        // HLS-only: grab the playlist through the local proxy (audio-only
-        // rendition if present, otherwise the lowest-bandwidth variant)
-        let hls = info.hls_url.as_deref().context(
-            "this video has no downloadable stream: no audio/muxed formats and no HLS playlist",
-        )?;
-        let local_hls = crate::player::proxy::local_hls(hls, 0, None);
-        hls_to_file(&local_hls, &dir, &format!("{video_id}-audio"))?
-    };
 
+        // yt-dlp: качает bestaudio независимо от POT-политики googlevideo
+        let ytdlp = s.ytdlp_path.trim().to_owned();
+        if !ytdlp.is_empty() {
+            match ytdlp_audio(
+                &ytdlp,
+                &format!("https://www.youtube.com/watch?v={video_id}"),
+                &dir,
+                &format!("{video_id}-audio"),
+            ) {
+                Ok(p) => break p,
+                Err(e) => errors.push(format!("yt-dlp: {e:#}")),
+            }
+        }
+
+        // HLS-граббер: работает, когда googlevideo разрешает прямые запросы
+        if let Some(hls) = info.hls_url.as_deref() {
+            match hls_to_file(hls, &dir, &format!("{video_id}-audio")) {
+                Ok(p) => break p,
+                Err(e) => errors.push(format!("hls grabber: {e:#}")),
+            }
+        }
+
+        return Err(anyhow!("no audio source worked:
+  - {}", errors.join("
+  - ")));
+    };
     // 2. Speech-to-text with word timestamps; the detected source language is
     //    passed on to the translator (fallback: YouTube stream metadata)
     let (words, detected) = stt(&base, &auth, &s.vot_openai_stt_model, &audio_path).context("transcription failed")?;
