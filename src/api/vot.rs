@@ -279,7 +279,11 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     std::fs::create_dir_all(&dir).context("cannot create the vot cache dir")?;
     let out_path = dir.join(format!("{video_id}.{reslang}.wav"));
 
+    // googlevideo rejects direct fetches from this process ("empty string",
+    // error pages) - everything goes through the player's local proxy, which
+    // already handles families/UA/ranges for playback
     let audio_path = if let Some(f) = picked {
+        let local = crate::player::proxy::local_url(&f.url, f.content_length, &f.mime);
         let ext = if f.mime.contains("webm") {
             "webm"
         } else if f.mime.contains("mp4") {
@@ -288,15 +292,16 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
             "m4a"
         };
         let p = dir.join(format!("{video_id}-audio.{ext}"));
-        download_audio(&f.url, &p).context("audio download failed")?;
+        download_audio(&local, &p).context("audio download failed")?;
         p
     } else {
-        // HLS-only: grab the playlist ourselves (audio-only or lowest-bandwidth
-        // rendition) - no external tools needed
+        // HLS-only: grab the playlist through the local proxy (audio-only
+        // rendition if present, otherwise the lowest-bandwidth variant)
         let hls = info.hls_url.as_deref().context(
             "this video has no downloadable stream: no audio/muxed formats and no HLS playlist",
         )?;
-        hls_to_file(hls, &dir, &format!("{video_id}-audio"))?
+        let local_hls = crate::player::proxy::local_hls(hls, 0, None);
+        hls_to_file(&local_hls, &dir, &format!("{video_id}-audio"))?
     };
 
     // 2. Speech-to-text with word timestamps; the detected source language is
@@ -361,35 +366,6 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
 
     write_wav(&out_path, sample_rate, &canvas).context("cannot write the result wav")?;
     Ok(out_path.to_string_lossy().replace('\\', "/"))
-}
-
-/// Downloads the best audio via yt-dlp (for HLS-only videos the built-in
-/// formats are not fetchable). Returns the produced file's path.
-fn ytdlp_audio(ytdlp: &str, url: &str, dir: &std::path::Path, prefix: &str) -> Result<std::path::PathBuf> {
-    let mut cmd = std::process::Command::new(ytdlp);
-    cmd.args(["-f", "bestaudio", "--no-playlist", "-o"])
-        .arg(dir.join(format!("{prefix}.%(ext)s")));
-    // yt-dlp is a console exe: without this flag a GUI parent pops an empty window
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let status = cmd
-        .status()
-        .with_context(|| format!("cannot spawn yt-dlp: {ytdlp}"))?;
-    if !status.success() {
-        return Err(anyhow!("yt-dlp exited with {}", status.code().unwrap_or(-1)));
-    }
-    for entry in std::fs::read_dir(dir)? {
-        let e = entry?;
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with(prefix) && !name.ends_with(".part") {
-            return Ok(e.path());
-        }
-    }
-    Err(anyhow!("yt-dlp produced no file"))
 }
 
 /// Downloads an HLS playlist (audio-only rendition if present, otherwise the
