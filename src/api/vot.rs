@@ -289,22 +289,29 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     // error pages) - everything goes through the player's local proxy, which
     // already handles families/UA/ranges for playback
     let audio_path = if let Some(f) = picked {
-        let local = crate::player::proxy::local_url(&f.url, f.content_length, &f.mime);
-        let ext = if f.mime.contains("webm") {
-            "webm"
-        } else if f.mime.contains("mp4") {
-            "mp4"
+        // аудио-форматы бывают и HLS-типа (mime mpegurl) — это плейлист, а не
+        // медиа: такие идём через граббер сегментов
+        let is_hls = f.mime.contains("mpegurl") || f.url.contains(".m3u8");
+        if is_hls {
+            hls_to_file(&f.url, &dir, &format!("{video_id}-audio"))?
         } else {
-            "m4a"
-        };
-        let p = dir.join(format!("{video_id}-audio.{ext}"));
-        download_audio(&local, &p).context("audio download failed")?;
-        let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-        eprintln!("[vot] source downloaded: {} ({} bytes, mime {})", p.display(), size, f.mime);
-        if size < 4096 {
-            eprintln!("[vot] WARNING: suspiciously small source file");
+            let local = crate::player::proxy::local_url(&f.url, f.content_length, &f.mime);
+            let ext = if f.mime.contains("webm") {
+                "webm"
+            } else if f.mime.contains("mp4") {
+                "mp4"
+            } else {
+                "m4a"
+            };
+            let p = dir.join(format!("{video_id}-audio.{ext}"));
+            download_audio(&local, &p).context("audio download failed")?;
+            let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            eprintln!("[vot] source downloaded: {} ({} bytes, mime {})", p.display(), size, f.mime);
+            if size < 4096 {
+                eprintln!("[vot] WARNING: suspiciously small source file");
+            }
+            p
         }
-        p
     } else {
         // HLS-only: grab the playlist through the local proxy (audio-only
         // rendition if present, otherwise the lowest-bandwidth variant)
