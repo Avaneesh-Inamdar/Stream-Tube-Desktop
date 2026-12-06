@@ -956,5 +956,7 @@
   "Turn off Incognito to post comments": "Пікір қалдыру үшін инкогнито режимін өшіріңіз",
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube бұл бейнені анонимді ойнатуды бұғаттады. Тіркелгіңізбен көру үшін инкогнито режимін өшіріңіз.",
   "Delete downloaded installer after update": "Delete downloaded installer after update",
-  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing"
+  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
+  "Full-resolution rendering": "Толық ажыратымдылықта көрсету",
+  "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU": "Бейнені ойнатқышқа сыйдыру үшін кішірейтпей, 4K-қа дейінгі бастапқы өлшемінде көрсету. Анығырақ, бірақ CPU мен GPU көбірек жұмсалады"
 }

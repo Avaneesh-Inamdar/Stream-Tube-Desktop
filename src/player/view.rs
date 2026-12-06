@@ -56,13 +56,20 @@ const CAPTION_STEP: f32 = 64.0;
 /// up with the picture (#364). When captions are visible, grow the target
 /// toward the player's on-screen size, capped at 1080p for text, so the
 /// subtitles stay sharp without converting a 4K-sized frame for a 144p video.
-fn render_scale(vw: f32, vh: f32, aw: f32, ah: f32, crops: bool, captions: bool) -> f32 {
+///
+/// With `full` the frame stays at the video's native size (still capped at 4K)
+/// and the GPU does the downscaling, instead of mpv shrinking it with its fast
+/// bilinear scaler (#378).
+fn render_scale(vw: f32, vh: f32, aw: f32, ah: f32, crops: bool, captions: bool, full: bool) -> f32 {
     let max = (3840.0 / vw).min(2160.0 / vh);
     let cap = max.min(1.0);
     let crop = if crops { 1.35 } else { 1.0 };
     let need = (aw / (vw * cap)).max(ah / (vh * cap)) * crop;
-    // in eighths, so resizing the window doesn't change the size every frame
-    let mut k = cap * ((need * 8.0).ceil() / 8.0).clamp(0.25, 1.0);
+    // `full` deliberately ignores the crop multiplier: keep the native frame and
+    // let the GPU upscale a cropped view instead of shrinking the source first.
+    // Otherwise round the scale in eighths, so resizing the window doesn't change
+    // the size every frame.
+    let mut k = if full { cap } else { cap * ((need * 8.0).ceil() / 8.0).clamp(0.25, 1.0) };
     if captions {
         let screen = ((aw / vw).max(ah / vh) * crop)
             .min(max)
@@ -112,12 +119,12 @@ mod render_scale_tests {
     fn low_resolution_captions_render_at_a_sharp_size() {
         // 144p in a 1200x675 window at 2x: 144p video, but text rasterized at
         // 1080p (rounded up to 64-pixel steps) instead of 144p.
-        let k = render_scale(256.0, 144.0, 2400.0, 1350.0, false, true);
+        let k = render_scale(256.0, 144.0, 2400.0, 1350.0, false, true, false);
         let height = 144.0 * k;
         assert!((height - 1088.0).abs() < 0.001, "{height}");
         // Without captions the frame stays at the video's native size.
         assert_eq!(
-            render_scale(256.0, 144.0, 2400.0, 1350.0, false, false),
+            render_scale(256.0, 144.0, 2400.0, 1350.0, false, false, false),
             1.0
         );
     }
@@ -125,15 +132,15 @@ mod render_scale_tests {
     #[::core::prelude::v1::test]
     fn caption_growth_is_capped_at_1080p() {
         // The cap keeps a 144p video in a 4K-sized player from rendering a 4K frame.
-        let k = render_scale(256.0, 144.0, 3840.0, 2160.0, false, true);
+        let k = render_scale(256.0, 144.0, 3840.0, 2160.0, false, true, false);
         assert!(144.0 * k <= 1088.0 + 0.001, "{k}");
     }
 
     #[::core::prelude::v1::test]
     fn caption_size_moves_in_64_pixel_steps() {
-        let base = render_scale(256.0, 144.0, 640.0, 360.0, false, true);
-        let resized = render_scale(256.0, 144.0, 640.0, 361.0, false, true);
-        let next = render_scale(256.0, 144.0, 640.0, 385.0, false, true);
+        let base = render_scale(256.0, 144.0, 640.0, 360.0, false, true, false);
+        let resized = render_scale(256.0, 144.0, 640.0, 361.0, false, true, false);
+        let next = render_scale(256.0, 144.0, 640.0, 385.0, false, true, false);
         assert_eq!(base, resized);
         assert!((144.0 * base - 384.0).abs() < 0.001, "{base}");
         assert!((144.0 * next - 448.0).abs() < 0.001, "{next}");
@@ -141,16 +148,16 @@ mod render_scale_tests {
 
     #[::core::prelude::v1::test]
     fn captions_do_not_make_a_large_video_render_larger() {
-        let k = render_scale(2560.0, 1440.0, 2400.0, 1350.0, false, true);
+        let k = render_scale(2560.0, 1440.0, 2400.0, 1350.0, false, true, false);
         assert!((k - 1.0).abs() < 0.001, "{k}");
     }
 
     #[::core::prelude::v1::test]
     fn a_small_player_keeps_the_ordinary_render_size() {
         // 1080p in a 640x360 (2x) window: captions must not force a bigger frame.
-        let base = render_scale(1920.0, 1080.0, 640.0, 360.0, false, false);
+        let base = render_scale(1920.0, 1080.0, 640.0, 360.0, false, false, false);
         assert_eq!(
-            render_scale(1920.0, 1080.0, 640.0, 360.0, false, true),
+            render_scale(1920.0, 1080.0, 640.0, 360.0, false, true, false),
             base
         );
     }
@@ -158,15 +165,36 @@ mod render_scale_tests {
     #[::core::prelude::v1::test]
     fn cropping_captions_respects_the_caption_cap() {
         // Auto-crop enlarges the frame by 1.35x, but the caption cap still wins.
-        let k = render_scale(256.0, 144.0, 2400.0, 1350.0, true, true);
+        let k = render_scale(256.0, 144.0, 2400.0, 1350.0, true, true, false);
         assert!(144.0 * k <= 1088.0 + 0.001, "{k}");
     }
 
     #[::core::prelude::v1::test]
     fn captions_stay_within_the_4k_render_cap() {
-        let k = render_scale(7680.0, 4320.0, 3840.0, 2160.0, false, true);
+        let k = render_scale(7680.0, 4320.0, 3840.0, 2160.0, false, true, false);
         assert!((k - 0.5).abs() < 0.001, "{k}");
         assert!(7680.0 * k <= 3840.0 + 0.5);
+    }
+
+    #[::core::prelude::v1::test]
+    fn full_resolution_skips_downscaling_but_keeps_the_4k_cap() {
+        // 1440p in a 1080p-sized player: normally shrunk, native with the setting.
+        let windowed = render_scale(2560.0, 1440.0, 1920.0, 1080.0, false, false, false);
+        assert!((windowed - 0.75).abs() < 0.001, "{windowed}");
+        assert_eq!(render_scale(2560.0, 1440.0, 1920.0, 1080.0, false, false, true), 1.0);
+        // 8K still renders at 4K: no frame conversion at 8K.
+        assert_eq!(render_scale(7680.0, 4320.0, 3840.0, 2160.0, false, false, true), 0.5);
+    }
+
+    #[::core::prelude::v1::test]
+    fn full_resolution_ignores_the_crop_multiplier() {
+        // Cropping normally asks for 1.35x the player size: 4K in a 2600x1400
+        // player renders at 0.75 without it and 1.0 with it.
+        assert_eq!(render_scale(3840.0, 2160.0, 2600.0, 1400.0, false, false, false), 0.75);
+        assert_eq!(render_scale(3840.0, 2160.0, 2600.0, 1400.0, true, false, false), 1.0);
+        // Full keeps the native frame either way: the GPU upscales the cropped view.
+        assert_eq!(render_scale(3840.0, 2160.0, 2600.0, 1400.0, false, false, true), 1.0);
+        assert_eq!(render_scale(3840.0, 2160.0, 2600.0, 1400.0, true, false, true), 1.0);
     }
 }
 
@@ -352,6 +380,7 @@ impl Render for PlayerView {
         let p = pal(cx);
         let pl = self.player.read(cx);
         let mini = self.mini;
+        let pip = self.pip;
         let paused = pl.paused;
         // The pointer goes with the controls while it's over the video. Not only
         // when poke's timer fires: unpausing or closing the menu with the keyboard
@@ -388,6 +417,7 @@ impl Render for PlayerView {
         let scale = window.scale_factor();
         let view = cx.entity().downgrade();
         let settings = store::settings_snapshot();
+        let full_resolution = settings.full_resolution;
         let aspect = aspect::Mode::parse(&settings.aspect_mode);
         let full_height = settings.theater_mode
             && settings.theater_full_height
@@ -436,7 +466,10 @@ impl Render for PlayerView {
                                 let ah = f32::from(bounds.size.height) * scale;
                                 // cropping modes enlarge a part of the frame
                                 let crops = matches!(aspect, aspect::Mode::Auto | aspect::Mode::Ratio(_));
-                                let k = render_scale(vw, vh, aw, ah, crops, captions);
+                                // Mini-player and PiP are too small for native-size frames to
+                                // look better, so don't pay the extra CPU/GPU cost there.
+                                let full = full_resolution && !mini && !pip;
+                                let k = render_scale(vw, vh, aw, ah, crops, captions, full);
                                 m.set_render_size((vw * k) as u32, (vh * k) as u32);
                             } else {
                                 let aw = f32::from(bounds.size.width) * scale;

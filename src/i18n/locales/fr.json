@@ -956,5 +956,7 @@
   "Turn off Incognito to post comments": "Désactivez la navigation privée pour publier des commentaires",
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube a bloqué la lecture anonyme pour cette vidéo. Désactivez la navigation privée pour la lire avec votre compte.",
   "Delete downloaded installer after update": "Delete downloaded installer after update",
-  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing"
+  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
+  "Full-resolution rendering": "Rendu en pleine résolution",
+  "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU": "Afficher la vidéo à sa taille native, jusqu'à 4K, au lieu de la réduire à la taille du lecteur. Plus net, mais utilise plus de CPU et de GPU"
 }
