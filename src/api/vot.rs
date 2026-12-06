@@ -266,9 +266,11 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     let audio_path = dir.join(format!("{video_id}-audio.{}", if af.mime.contains("webm") { "webm" } else { "m4a" }));
     download_audio(&af.url, &audio_path).context("audio download failed")?;
 
-    // 2. Speech-to-text with word timestamps
-    let words = stt(&base, &auth, &s.vot_openai_stt_model, &audio_path).context("transcription failed")?;
+    // 2. Speech-to-text with word timestamps; the detected source language is
+    //    passed on to the translator (fallback: YouTube stream metadata)
+    let (words, detected) = stt(&base, &auth, &s.vot_openai_stt_model, &audio_path).context("transcription failed")?;
     let _ = std::fs::remove_file(&audio_path);
+    let source_lang = detected.or(info.original_language.clone());
     let segments = group_segments(&words);
     if segments.is_empty() {
         return Err(anyhow!("transcription produced no speech segments"));
@@ -282,8 +284,15 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
         (!mb.is_empty()).then(|| mb.to_owned()).unwrap_or_else(|| base.clone())
     };
     let texts: Vec<String> = segments.iter().map(|s| s.2.clone()).collect();
-    let translated = chat_translate(&mt_base, &auth, &s.vot_openai_mt_model, &texts, reslang)
-        .context("translation failed")?;
+    let translated = chat_translate(
+        &mt_base,
+        &auth,
+        &s.vot_openai_mt_model,
+        &texts,
+        reslang,
+        source_lang.as_deref(),
+    )
+    .context("translation failed")?;
     if translated.len() != segments.len() {
         return Err(anyhow!(
             "translation mismatch: {} of {} segments",
@@ -359,7 +368,7 @@ fn multipart_body(
     out
 }
 
-fn stt(base: &str, auth: &str, model: &str, audio_path: &std::path::Path) -> Result<Vec<(String, f64, f64)>> {
+fn stt(base: &str, auth: &str, model: &str, audio_path: &std::path::Path) -> Result<(Vec<(String, f64, f64)>, Option<String>)> {
     let boundary = "vot-3f7a91";
     let bytes = std::fs::read(audio_path).context("cannot read the audio temp file")?;
     let body = multipart_body(
@@ -377,7 +386,8 @@ fn stt(base: &str, auth: &str, model: &str, audio_path: &std::path::Path) -> Res
         .send(body)
         .map_err(|e| anyhow!("{e}"))?;
     let v: serde_json::Value = r.body_mut().read_json().context("invalid transcription JSON")?;
-    Ok(normalize_words(&v))
+    let detected = v.get("language").and_then(|x| x.as_str()).map(str::to_owned);
+    Ok((normalize_words(&v), detected))
 }
 
 /// Normalizes the transcription reply to words: uses the word list when the
@@ -434,9 +444,20 @@ fn flush(out: &mut Vec<(f64, f64, String)>, cur: &mut Vec<(String, f64, f64)>) {
     }
 }
 
-fn chat_translate(base: &str, auth: &str, model: &str, texts: &[String], reslang: &str) -> Result<Vec<String>> {
+fn chat_translate(
+    base: &str,
+    auth: &str,
+    model: &str,
+    texts: &[String],
+    reslang: &str,
+    source_lang: Option<&str>,
+) -> Result<Vec<String>> {
+    let source = match source_lang {
+        Some(lang) => format!("from {lang}"),
+        None => "from the auto-detected source language".to_owned(),
+    };
     let sys = format!(
-        "You are a professional dubbing translator. Translate every string into {reslang}. Keep the meaning, a natural spoken style and a length suitable for dubbing into the original timing. Reply with ONLY a JSON array of translated strings, same order and same length as the input - no explanations, no markdown fences."
+        "You are a professional dubbing translator. Translate every string {source} into {reslang}. Keep the meaning, a natural spoken style and a length suitable for dubbing into the original timing. Reply with ONLY a JSON array of translated strings, same order and same length as the input - no explanations, no markdown fences."
     );
     let body = serde_json::json!({
         "model": model,
