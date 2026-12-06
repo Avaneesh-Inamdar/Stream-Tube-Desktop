@@ -334,6 +334,14 @@ Two backends provide the translated track; both are configured in
 | `vot_bridge_url` | URL | base URL of the bridge service |
 | `vot_token` | string | optional bearer token for the bridge |
 | `vot_reslang` | language code | target language (default `ru`) |
+
+`vot_reslang` means different things per backend. On `bridge`/`local` it is
+passed to the Yandex VOT service (`--reslang`), which supports a fixed set of
+targets (`ru`, `en`, `de`, `es`, ...) and refuses to translate a video into
+its own language. On `openai` it is free-form text that goes straight into
+the translation prompt — any language the chosen models can produce. The
+`dub`-style self-hosted stacks (see §"OpenAI-compatible backend") accept
+whatever their TTS model speaks.
 | `vot_mode` | `"mix"` / `"replace"` | overlay or full track replacement |
 | `vot_original_volume` | 0.0–1.0 | original audio volume in mix mode |
 | `vot_cli_path` | path | only for the `local` backend: path to the vot-cli executable |
