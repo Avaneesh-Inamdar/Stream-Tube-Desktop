@@ -337,6 +337,7 @@ Two backends provide the translated track; both are configured in
 | `vot_mode` | `"mix"` / `"replace"` | overlay or full track replacement |
 | `vot_original_volume` | 0.0–1.0 | original audio volume in mix mode |
 | `vot_cli_path` | path | only for the `local` backend: path to the vot-cli executable |
+| `vot_openai_mt_base` | URL | separate chat-completions base for the translation stage (when the LLM lives on another host than the audio models); empty = same base |
 
 **Bridge backend** — a small HTTP service that wraps vot-cli and runs in
 docker-compose on any host on your LAN (`vot-bridge/` in this repo):

@@ -275,9 +275,14 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     }
     eprintln!("[vot] openai: {} words -> {} segments", words.len(), segments.len());
 
-    // 3. Translate the segments (batch, JSON array in / JSON array out)
+    // 3. Translate the segments (batch, JSON array in / JSON array out). The
+    //    LLM usually lives on another host than the audio models.
+    let mt_base = {
+        let mb = s.vot_openai_mt_base.trim().trim_end_matches('/');
+        (!mb.is_empty()).then(|| mb.to_owned()).unwrap_or_else(|| base.clone())
+    };
     let texts: Vec<String> = segments.iter().map(|s| s.2.clone()).collect();
-    let translated = chat_translate(&base, &auth, &s.vot_openai_mt_model, &texts, reslang)
+    let translated = chat_translate(&mt_base, &auth, &s.vot_openai_mt_model, &texts, reslang)
         .context("translation failed")?;
     if translated.len() != segments.len() {
         return Err(anyhow!(

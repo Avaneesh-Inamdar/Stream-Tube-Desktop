@@ -64,6 +64,9 @@ pub struct Settings {
     pub vot_openai_tts_model: String,
     /// TTS voice (default "alloy")
     pub vot_openai_voice: String,
+    /// Separate chat-completions base URL for the translation stage (the LLM
+    /// often lives on another host than the audio models). Empty = same base.
+    pub vot_openai_mt_base: String,
     // Player
     pub theater_mode: bool,
     pub theater_full_height: bool,
@@ -240,6 +243,7 @@ impl Default for Settings {
             vot_openai_mt_model: "gpt-4o-mini".into(),
             vot_openai_tts_model: "tts-1".into(),
             vot_openai_voice: "alloy".into(),
+            vot_openai_mt_base: String::new(),
             theater_mode: false,
             theater_full_height: false,
             pip_always_on_top: false,
