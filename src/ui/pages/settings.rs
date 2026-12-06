@@ -726,6 +726,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
+                "Middle-click autoscroll",
+                "Hold the middle button and move the pointer to scroll, then release to stop. You can also middle-click to start and click again to stop.",
+                switch("middle-click-scroll", s.middle_click_scroll, |s, v| s.middle_click_scroll = v, cx),
+                cx,
+            ))
+            .child(row(
                 "Always show tab bar",
                 "Keep the tab bar visible even when only one tab is open",
                 switch("tbar", s.always_show_tab_bar, |s, v| s.always_show_tab_bar = v, cx),
