@@ -17,6 +17,9 @@ pub struct Watched(pub HashMap<String, (f64, f64)>);
 impl Global for Watched {}
 
 pub fn watched_progress(id: &str, cx: &App) -> Option<f32> {
+    if crate::incognito::active() {
+        return None;
+    }
     let (p, d) = *cx.try_global::<Watched>()?.0.get(id)?;
     if d > 0.0 {
         Some((p / d).clamp(0.0, 1.0) as f32)
@@ -26,6 +29,9 @@ pub fn watched_progress(id: &str, cx: &App) -> Option<f32> {
 }
 
 pub fn is_watched(id: &str, cx: &App) -> bool {
+    if crate::incognito::active() {
+        return false;
+    }
     cx.try_global::<Watched>().map(|w| w.0.contains_key(id)).unwrap_or(false)
 }
 
@@ -60,7 +66,15 @@ pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
                     blocking(move || crate::api::services::dearrow_branding(&id2)).await;
                     // cached now; dropping the mark lets it be looked up again if the cache is trimmed
                     pending().lock().remove(&id);
-                    let _ = cx.update(|cx| cx.refresh_windows());
+                    // A page of cards asks for dozens of these at once: redraw once for
+                    // the answers that arrive together, not once per card (each redraw
+                    // lays out every view in the window).
+                    static REDRAW_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !REDRAW_PENDING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                        REDRAW_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+                        let _ = cx.update(|cx| cx.refresh_windows());
+                    }
                 })
                 .detach();
             }
@@ -212,6 +226,10 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     let v2 = v.clone();
     if save_to_watch_later {
         items.push(MenuItem::new("clock", t("Save to Watch later"), move |_, cx| {
+            if crate::incognito::active() {
+                toast(cx, t("Turn off Incognito to save videos to playlists"));
+                return;
+            }
             let local = store::playlists().into_iter().find(|p| p.protected && p.name == "Watch later");
             if let Some(wl) = &local {
                 store::playlist_add(wl.id, &v2);
@@ -828,6 +846,7 @@ pub(crate) fn set_subscribed(c: &ChannelItem, on: bool, cx: &mut App) {
 pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx: &App) -> AnyElement {
     let p = pal(cx);
     let c = c.clone();
+    let subscribed = !crate::incognito::active() && subscribed;
     let bell = icon("bell").size_4().text_color(p.text);
     let bell = match bell_ring(&c.id).filter(|_| subscribed) {
         Some(serial) => bell
@@ -871,6 +890,10 @@ pub fn subscribe_button(id: SharedString, c: &ChannelItem, subscribed: bool, cx:
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
+            if crate::incognito::active() {
+                toast(cx, t("Turn off Incognito to subscribe to channels"));
+                return;
+            }
             if store::is_subscribed(&c.id) {
                 let c = c.clone();
                 open_menu(

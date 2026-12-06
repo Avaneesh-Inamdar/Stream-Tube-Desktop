@@ -58,12 +58,19 @@ pub struct UiState {
     pub windowed: bool,
     pub sidebar_open: bool,
     pub tab_bar_open: bool,
+    /// the menu drawer is open over the page (the player dims under its scrim)
+    pub drawer_open: bool,
     pub content_width: Pixels,
     pub viewport: Size<Pixels>,
 }
 impl Global for UiState {}
 
 const COLLAPSED_SIDEBAR_WIDTH: f32 = 88.0;
+/// youtube.com's menu breakpoints: narrower than the first, the menu shrinks to the rail;
+/// narrower than the second it is hidden. Either way the menu button then slides the
+/// full menu over the page, as it does on watch pages.
+const RAIL_BELOW: f32 = 1000.0;
+const NO_SIDEBAR_BELOW: f32 = 800.0;
 pub const TAB_BAR_HEIGHT: f32 = 38.0;
 
 pub struct AppHandle(pub WeakEntity<AppView>);
@@ -203,6 +210,27 @@ pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
 }
 
 /// Opens a page in a new tab, in the background unless `switch` is set.
+/// youtube.com stops a Short when you leave the Shorts page (for anything but a
+/// video): it doesn't play on in the mini player.
+fn pause_short_on_leave(old: &Route, new: &Route, cx: &mut App) {
+    if matches!(old, Route::Shorts(_)) && !matches!(new, Route::Shorts(_) | Route::Watch { .. }) {
+        player(cx).update(cx, |p, cx| {
+            if p.video.as_ref().is_some_and(|v| v.is_short) && !p.paused {
+                p.set_paused(true, cx);
+                cx.notify();
+            }
+        });
+    }
+}
+
+/// Whether the watch page for `video_id` is the page on screen (not one kept in
+/// the back history while the video plays in the mini player).
+pub(crate) fn showing_watch_page(video_id: &str, cx: &App) -> bool {
+    cx.try_global::<AppHandle>()
+        .and_then(|h| h.0.upgrade())
+        .is_some_and(|app| matches!(&app.read(cx).route, Route::Watch { id, .. } if id == video_id))
+}
+
 /// Video and channel titles seen this session, by id, for tab labels.
 static KNOWN_TITLES: std::sync::LazyLock<parking_lot::Mutex<std::collections::HashMap<String, String>>> =
     std::sync::LazyLock::new(Default::default);
@@ -221,6 +249,21 @@ fn known_title(id: &str) -> Option<String> {
     KNOWN_TITLES.lock().get(id).cloned()
 }
 
+/// Starts moving the mini player from a press on its video, once the pointer has
+/// moved (the window-wide drag layer follows the pointer from there). Before, only
+/// the title strip under the video could be dragged.
+pub(crate) fn begin_mini_drag(start: Point<Pixels>, cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| {
+            if a.mini_drag.is_none() {
+                let (right, bottom, w) = a.mini_geom;
+                a.mini_drag = Some(MiniDrag { resize: false, start, right, bottom, w, moved: true, from_video: true });
+                cx.notify();
+            }
+        });
+    }
+}
+
 pub fn open_in_new_tab(route: Route, switch: bool, window: &mut Window, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.new_tab(route, switch, window, cx));
@@ -237,18 +280,7 @@ pub fn go_back(window: &mut Window, cx: &mut App) {
 pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
     exit_fullscreen(window, cx);
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-        app.update(cx, |a, cx| {
-            // skip earlier watch pages (videos picked from "Up next"): going back to one
-            // would load that video instead of keeping this one in the mini player (#321)
-            while matches!(a.history.last(), Some((Route::Watch { .. } | Route::Shorts(_), _))) {
-                a.history.pop();
-            }
-            if a.history.is_empty() {
-                a.go(Route::Home, window, cx);
-            } else {
-                a.back(window, cx);
-            }
-        });
+        app.update(cx, |a, cx| a.leave_to_mini_player(window, cx));
     }
 }
 
@@ -508,7 +540,17 @@ pub fn sign_out(cx: &mut App) {
     }
 }
 
+pub fn set_incognito(on: bool, cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.set_incognito_mode(on, cx));
+    }
+}
+
 pub fn open_save_dialog(v: VideoItem, window: &mut Window, cx: &mut App) {
+    if crate::incognito::active() {
+        toast(cx, t("Turn off Incognito to save videos to playlists"));
+        return;
+    }
     open_dialog(Dialog::SaveToPlaylist(v), window, cx);
 }
 
@@ -867,6 +909,7 @@ pub struct AppView {
     login: LoginFlow,
     web_login: WebLoginFlow,
     reload_page: bool,
+    rebuild_page: bool,
     /// slide-over sidebar on the watch page
     drawer_open: bool,
     /// sidebar subscriptions list: all channels instead of the first few
@@ -878,12 +921,59 @@ pub struct AppView {
 }
 
 impl AppView {
+    /// Leaves the watch page for the page before it, the video playing on in the
+    /// mini player. Earlier watch pages (videos picked from "Up next") are
+    /// skipped: going back to one would load that video instead (#321).
+    fn leave_to_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while matches!(self.history.last(), Some((Route::Watch { .. } | Route::Shorts(_), _))) {
+            self.history.pop();
+        }
+        if self.history.is_empty() {
+            self.go(Route::Home, window, cx);
+        } else {
+            self.back(window, cx);
+        }
+    }
+
     fn mini_video(player: &Player) -> Option<&VideoItem> {
-        player.video.as_ref().filter(|_| !player.eof)
+        // a finished video leaves the mini player, unless autoplay is about to play
+        // the next one in it; a paused Short (left on the Shorts page) isn't shown
+        let continues = player.autoplay_next.is_some() && store::settings_snapshot().autoplay_next;
+        player.video.as_ref().filter(|v| (!player.eof || continues) && !(v.is_short && player.paused))
+    }
+
+    /// When a video ends while another page is open, the next one plays in the mini
+    /// player, like youtube.com; the watch page handles it while it's on screen.
+    fn autoplay_in_mini_player(&mut self, playback: Entity<Player>, cx: &mut Context<Self>) {
+        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) || player(cx) != playback {
+            return;
+        }
+        if !store::settings_snapshot().autoplay_next {
+            return;
+        }
+        let p = playback.read(cx);
+        let (Some(next), Some(finished)) = (p.autoplay_next.clone(), p.video.as_ref().map(|v| v.id.clone())) else { return };
+        toast(cx, tf!("Up next: {0}", next.title));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |this, cx| {
+                let p = playback.read(cx);
+                let still_ended = player(cx) == playback && p.eof && p.video.as_ref().is_some_and(|v| v.id == finished);
+                if still_ended && !matches!(this.route, Route::Watch { .. } | Route::Shorts(_)) {
+                    crate::ui::pages::watch::play_in_mini_player(playback.clone(), next, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn observe_current_player(player: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
-        cx.observe(player, |this: &mut Self, player, cx| {
+        let ended = cx.subscribe(player, |this: &mut Self, player, event: &crate::player::controller::PlayerEvent, cx| {
+            if matches!(event, crate::player::controller::PlayerEvent::Ended) {
+                this.autoplay_in_mini_player(player, cx);
+            }
+        });
+        let observed = cx.observe(player, |this: &mut Self, player, cx| {
             let has_mini_video = Self::mini_video(player.read(cx)).is_some();
             if has_mini_video != this.had_mini_video {
                 this.had_mini_video = has_mini_video;
@@ -894,7 +984,8 @@ impl AppView {
                     cx.notify();
                 }
             }
-        })
+        });
+        Subscription::join(observed, ended)
     }
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1141,6 +1232,7 @@ impl AppView {
             login: LoginFlow::default(),
             web_login: WebLoginFlow::default(),
             reload_page: false,
+            rebuild_page: false,
             drawer_open: false,
             subs_expanded: false,
             dl_panel: false,
@@ -1514,17 +1606,105 @@ impl AppView {
         col.into_any_element()
     }
 
-    fn account_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn set_incognito_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if crate::incognito::active() == on {
+            return;
+        }
+        cx.set_global(OpenMenu(None));
+        crate::player::preview::stop(cx);
+        self.dialog = None;
+        self.drawer_open = false;
+        self.dl_panel = false;
+        self.show_suggestions = false;
+        self.sel_suggestion = None;
+        self.history_suggestions.clear();
+        self.suggestions.clear();
+        self.pending_watch_sync = None;
+        if let Some(pip) = crate::ui::pip::handle(cx) {
+            let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
+        }
+        crate::ui::music::set(false, cx);
+        // Stop playback before toggling so entering Incognito flushes the normal
+        // session's final progress/ping and exiting drops Incognito playback silently.
+        let active_player = player(cx);
+        let mut players: Vec<Entity<Player>> = vec![active_player];
+        for tab in &self.tabs {
+            if let Some(p) = &tab.player {
+                if !players.contains(p) {
+                    players.push(p.clone());
+                }
+            }
+        }
+        for p in players {
+            p.update(cx, |pl, cx| pl.stop(cx));
+        }
+        crate::incognito::set(on);
+        self.history.clear();
+        self.forward.clear();
+        self.yt_playlists = None;
+        self.yt_playlist_session = None;
+        self.yt_saved.clear();
+        self.favorite_membership = None;
+        self.sidebar_cache = None;
+        for tab in &mut self.tabs {
+            tab.page = None;
+            tab.history.clear();
+            tab.forward.clear();
+            tab.playback = None;
+            if matches!(tab.route, Route::Watch { .. } | Route::Shorts(_) | Route::LocalPlaylist(_)) {
+                tab.route = Route::Home;
+            }
+        }
+        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_) | Route::LocalPlaylist(_)) {
+            self.route = Route::Home;
+        }
+        self.rebuild_page = true;
+        super::history::refresh_current(cx, false);
+        toast(cx, t(if on { "Incognito mode is on" } else { "Incognito mode is off" }));
+        cx.notify();
+        cx.refresh_windows();
+    }
+
+    /// The account's avatar, or the "Sign in" button (just its icon when `compact`).
+    fn account_button(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
+        if crate::incognito::active() {
+            return div()
+                .id("account-incognito")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size_9()
+                .ml_2()
+                .rounded_full()
+                .bg(p.chip)
+                .border_1()
+                .border_color(p.border)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.hover))
+                .child(icon("incognito").size_5().text_color(p.text))
+                .on_click(|ev, window, cx| {
+                    let items = vec![
+                        MenuItem::new("incognito", t("You're incognito"), |_, _| {}),
+                        MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
+                        MenuItem::new("incognito", t("Turn off Incognito"), |_, cx| set_incognito(false, cx)),
+                    ];
+                    open_menu(ev.position(), items, window, cx);
+                })
+                .into_any_element();
+        }
         if !crate::api::auth::signed_in() {
             return div()
                 .id("sign-in")
                 .flex()
                 .flex_none()
                 .items_center()
+                .justify_center()
                 .gap_2()
                 .h_9()
-                .px_3()
+                .when(compact, |d| d.w_9())
+                .when(!compact, |d| d.px_3())
                 .ml_2()
                 .rounded_full()
                 .border_1()
@@ -1535,7 +1715,8 @@ impl AppView {
                 .cursor_pointer()
                 .hover(move |s| s.bg(p.hover))
                 .child(icon("circle-user").size_5().text_color(p.link))
-                .child(t("Sign in"))
+                .when(!compact, |d| d.child(t("Sign in")))
+                .when(compact, |d| d.tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("Sign in")).build(window, cx)))
                 .on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
                 .into_any_element();
         }
@@ -1598,6 +1779,7 @@ impl AppView {
                         })
                         .detach();
                     }),
+                    MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
                     MenuItem::new("users", t("Switch account"), |_, cx| {
                         sign_out(cx);
                         if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
@@ -1641,6 +1823,7 @@ impl AppView {
         let page = build_page(&route, window, cx);
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
+        pause_short_on_leave(&old_route, &self.route, cx);
         // Don't keep stale watch pages in history for the same video
         self.history.push((old_route, old_page));
         if self.history.len() > 40 {
@@ -1745,6 +1928,11 @@ impl AppView {
             Some(p) if !stale => p,
             _ => build_page(&self.route.clone(), window, cx),
         };
+        if matches!(self.route, Route::Shorts(_)) {
+            if let Ok(page) = self.page.clone().downcast::<shorts::ShortsPage>() {
+                page.update(cx, |page, cx| page.resume(cx));
+            }
+        }
         crate::ui::slot::clear_slot(cx);
         if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
@@ -2030,6 +2218,7 @@ impl AppView {
             crate::ui::slot::clear_slot(cx);
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
+            pause_short_on_leave(&cur_r, &self.route, cx);
             self.forward.push((cur_r, cur_p));
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
@@ -2051,6 +2240,7 @@ impl AppView {
             crate::ui::slot::clear_slot(cx);
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
+            pause_short_on_leave(&cur_r, &self.route, cx);
             self.history.push((cur_r, cur_p));
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
@@ -2079,7 +2269,11 @@ impl AppView {
 
     fn update_suggestions(&mut self, q: String, cx: &mut Context<Self>) {
         self.show_suggestions = true;
-        self.history_suggestions = store::search_history(&q, if q.is_empty() { 10 } else { 4 });
+        self.history_suggestions = if crate::incognito::active() {
+            Vec::new()
+        } else {
+            store::search_history(&q, if q.is_empty() { 10 } else { 4 })
+        };
         self.suggestion_serial += 1;
         let serial = self.suggestion_serial;
         if q.trim().is_empty() || q.contains("youtu") {
@@ -2519,6 +2713,12 @@ impl AppView {
                 cx.notify();
                 return;
             }
+            // an open menu drawer closes before Esc goes back a page
+            if self.drawer_open {
+                self.drawer_open = false;
+                cx.notify();
+                return;
+            }
             if search_focused {
                 self.show_suggestions = false;
                 window.focus(&self.focus, cx);
@@ -2707,12 +2907,13 @@ impl AppView {
             ("'", _) => toggle_windowed_fullscreen(window, cx),
             ("t", false) => toggle_theater_mode(cx),
             ("i", false) => {
-                if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
-                    if self.history.is_empty() {
-                        self.go(Route::Home, window, cx);
-                    } else {
-                        self.back(window, cx);
-                    }
+                if matches!(self.route, Route::Watch { .. }) && store::settings_snapshot().pip_always_on_top {
+                    // like the player's Miniplayer button: the floating window when chosen
+                    exit_fullscreen(window, cx);
+                    crate::ui::pip::open(cx);
+                } else if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+                    exit_fullscreen(window, cx);
+                    self.leave_to_mini_player(window, cx);
                 } else if let Some(v) = p.read(cx).video.clone() {
                     let route = if v.is_short && !store::settings_snapshot().shorts_in_player {
                         Route::Shorts(Some(v.id))
@@ -2739,6 +2940,12 @@ impl AppView {
         let hist: std::collections::HashSet<String> = self.history_suggestions.iter().cloned().collect();
         let sel = self.sel_suggestion;
         let maximized = window.is_maximized();
+        // a narrow window drops the extras first, so the search box and the window's own
+        // buttons always fit (they used to be pushed off the right edge)
+        let width = window.viewport_size().width;
+        let rem = window.rem_size();
+        let roomy = width >= rem * 62.5;
+        let wide = width >= rem * 56.;
         let bar = div()
             .id("topbar")
             .flex()
@@ -2752,8 +2959,8 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon_button("menu", "menu", cx).on_click(cx.listener(|this, _, _, cx| {
-                        if matches!(this.route, Route::Watch { .. }) {
+                    .child(icon_button("menu", "menu", cx).on_click(cx.listener(|this, _, window, cx| {
+                        if this.menu_is_drawer(window) {
                             this.drawer_open ^= true;
                         } else {
                             let ui = cx.global_mut::<UiState>();
@@ -2772,11 +2979,13 @@ impl AppView {
                             .when(!can_forward, |d| d.opacity(0.35))
                             .on_click(cx.listener(|this, _, window, cx| this.forward(window, cx))),
                     )
-                    .child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
-                    .child(
-                        icon_button("new-tab", "plus", cx)
-                            .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
-                    )
+                    .when(roomy, |d| {
+                        d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
+                            .child(
+                                icon_button("new-tab", "plus", cx)
+                                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                            )
+                    })
                     .child(
                         div()
                             .id("logo")
@@ -2788,11 +2997,11 @@ impl AppView {
                             .on_click(Self::open_route_click(Route::Home, cx))
                             .on_aux_click(Self::middle_click_new_tab(Route::Home, cx))
                             .child(crate::ui::logo(px(28.)))
-                            .child(crate::ui::wordmark(cx)),
+                            .when(wide, |d| d.child(crate::ui::wordmark(cx))),
                     ),
             )
             // Native caption hit testing must leave the controls clickable.
-            .child(drag_gap("drag-l").flex_1().min_w(px(24.)))
+            .child(drag_gap("drag-l").flex_1().min_w(px(8.)))
             .child(
                 div()
                     .relative()
@@ -2800,7 +3009,7 @@ impl AppView {
                     .items_center()
                     // YouTube-width search box that gives way on narrow windows
                     .flex_shrink(1.)
-                    .min_w(px(220.))
+                    .min_w(px(160.))
                     .w(px(640.))
                     .child(
                         div()
@@ -2892,15 +3101,16 @@ impl AppView {
                         )
                     }),
             )
-            .child(drag_gap("drag-r").flex_1().min_w(px(24.)))
+            .child(drag_gap("drag-r").flex_1().min_w(px(8.)))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap_1()
                     .child(self.render_dl_button(cx))
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
-                    .child(self.account_button(cx))
+                    .child(self.account_button(!wide, cx))
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
             );
@@ -3070,13 +3280,18 @@ impl AppView {
             })
     }
 
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The menu slides over the page, instead of sitting beside it, on watch pages and
+    /// in narrow windows.
+    fn menu_is_drawer(&self, window: &Window) -> bool {
+        matches!(self.route, Route::Watch { .. }) || window.viewport_size().width < px(RAIL_BELOW)
+    }
+
+    /// The full menu, or the compact rail of the main destinations.
+    fn render_sidebar(&mut self, full: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
-        let ui = *cx.global::<UiState>();
         let route = self.route.clone();
-        let is_watch = matches!(route, Route::Watch { .. });
         let s = store::settings_snapshot();
-        if !ui.sidebar_open && !is_watch {
+        if !full {
             // compact rail
             let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
                 Self::bind_sidebar_nav(
@@ -3178,8 +3393,13 @@ impl AppView {
             ))
             .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
             .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
-        let SidebarData { playlists, subs, .. } = self.sidebar_data();
-        let account = self.yt_playlist_session.is_some();
+        let incognito = crate::incognito::active();
+        let SidebarData { playlists, subs, .. } = if incognito {
+            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
+        } else {
+            self.sidebar_data()
+        };
+        let account = !incognito && self.yt_playlist_session.is_some();
         let favorites = self.yt_playlists.as_deref().and_then(account_favorites);
         for pl in playlists {
             let watch_later = pl.name == "Watch later";
@@ -3275,13 +3495,13 @@ impl AppView {
         col.into_any_element()
     }
 
-    /// The sidebar as a slide-over on the watch page.
-    fn render_drawer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.drawer_open || !matches!(self.route, Route::Watch { .. }) {
+    /// The sidebar as a slide-over (watch pages and narrow windows).
+    fn render_drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.drawer_open || !self.menu_is_drawer(window) {
             return None;
         }
         let p = pal(cx);
-        let side = self.render_sidebar(cx);
+        let side = self.render_sidebar(true, cx);
         Some(
             div()
                 .absolute()
@@ -3289,29 +3509,41 @@ impl AppView {
                 .right_0()
                 .bottom_0()
                 .top(px(56.))
-                .flex()
+                // like youtube.com, the menu slides in over a fading scrim (the animations
+                // run once per opening: a closed drawer drops their state)
+                .child(
+                    div()
+                        .id("drawer-scrim")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.drawer_open = false;
+                            cx.notify();
+                        }))
+                        .with_animation(
+                            "drawer-scrim-in",
+                            Animation::new(std::time::Duration::from_millis(200)),
+                            |d, t| d.bg(hsla(0., 0., 0., 0.45 * t)),
+                        ),
+                )
                 .child(
                     div()
                         .id("drawer")
-                        .h_full()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
                         .bg(p.bg)
                         .border_r_1()
                         .border_color(p.border)
                         .shadow_2xl()
                         .occlude()
-                        .child(side),
-                )
-                .child(
-                    div()
-                        .id("drawer-scrim")
-                        .flex_1()
-                        .h_full()
-                        .bg(hsla(0., 0., 0., 0.45))
-                        .occlude()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.drawer_open = false;
-                            cx.notify();
-                        })),
+                        .child(side)
+                        .with_animation(
+                            "drawer-slide-in",
+                            Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()),
+                            |d, t| d.left(px(-250. * (1. - t))),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -3335,7 +3567,7 @@ impl AppView {
             cx.listener(move |this: &mut Self, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 let (right, bottom, w) = this.mini_geom;
-                this.mini_drag = Some(MiniDrag { resize, start: ev.position, right, bottom, w, moved: false });
+                this.mini_drag = Some(MiniDrag { resize, start: ev.position, right, bottom, w, moved: false, from_video: false });
                 cx.notify();
             })
         };
@@ -3434,7 +3666,9 @@ impl AppView {
 
     fn end_mini_drag(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.mini_drag.take() {
-            self.mini_dragged = d.moved;
+            // the title strip's click after a drag from it isn't a click; a drag from
+            // the video ends on the overlay, so no click follows it there
+            self.mini_dragged = d.moved && !d.from_video;
             let (r, b, w) = self.mini_geom;
             store::kv_set("mini_geom", &format!("{r:.0},{b:.0},{w:.0}"));
         }
@@ -3648,7 +3882,8 @@ impl AppView {
             Dialog::WebSignIn => self.render_web_sign_in(cx),
             Dialog::SaveToPlaylist(v) => {
                 let v = v.clone();
-                let pls = store::playlists();
+                let hide_local = store::settings_snapshot().only_youtube_playlists_in_save && crate::api::auth::signed_in();
+                let pls = if hide_local { Vec::new() } else { store::playlists() };
                 div()
                     .flex()
                     .flex_col()
@@ -3680,13 +3915,14 @@ impl AppView {
                             .child(icon(if contains { "square-check" } else { "square" }).text_color(p.text))
                             .child(div().flex_1().text_sm().text_color(p.text).child(if pl.protected { t(&pl.name).to_string() } else { pl.name.clone() }))
                             .child(icon(if pl.protected { "lock" } else { "globe-lock" }).size_4().text_color(p.text3))
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 if store::playlist_contains(pl.id, &v2.id) {
                                     store::playlist_remove(pl.id, &v2.id);
                                     toast(cx, tf!("Removed from {0}", pl.name));
                                 } else {
                                     store::playlist_add(pl.id, &v2);
                                     toast(cx, tf!("Saved to playlist “{0}”", pl.name));
+                                    this.dialog = None;
                                 }
                                 cx.notify();
                             }))
@@ -3739,6 +3975,9 @@ impl AppView {
                                                         Ok(()) => {
                                                             this.yt_saved.insert(key, (save, false));
                                                             toast(cx, if save { tf!("Saved to playlist “{0}”", name) } else { tf!("Removed from {0}", name) });
+                                                            if save && matches!(this.dialog, Some(Dialog::SaveToPlaylist(_))) {
+                                                                this.dialog = None;
+                                                            }
                                                         }
                                                         Err(_) => {
                                                             this.yt_saved.insert(key, (saved, false));
@@ -3961,7 +4200,11 @@ impl Render for AppView {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| crate::perf::mark("first frame"));
         }
-        if std::mem::take(&mut self.reload_page) {
+        if std::mem::take(&mut self.rebuild_page) {
+            crate::ui::slot::clear_slot(cx);
+            self.page = build_page(&self.route, window, cx);
+            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        } else if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
             if matches!(self.route, Route::Home | Route::Subscriptions | Route::Channels) {
                 self.page = build_page(&self.route, window, cx);
@@ -3986,12 +4229,18 @@ impl Render for AppView {
         // only on a change: writing a global notifies its observers, this view among them
         let vp = window.viewport_size();
         let tab_bar_open = self.tab_bar_visible();
+        if !self.menu_is_drawer(window) {
+            // widened past the breakpoint: the menu sits beside the page again
+            self.drawer_open = false;
+        }
+        let drawer_open = self.drawer_open;
         let ui = *cx.global::<UiState>();
-        if ui.viewport != vp || ui.shorts != is_shorts || ui.tab_bar_open != tab_bar_open {
+        if ui.viewport != vp || ui.shorts != is_shorts || ui.tab_bar_open != tab_bar_open || ui.drawer_open != drawer_open {
             let ui = cx.global_mut::<UiState>();
             ui.viewport = vp;
             ui.shorts = is_shorts;
             ui.tab_bar_open = tab_bar_open;
+            ui.drawer_open = drawer_open;
         }
         let fullscreen = ui.fullscreen && (is_watch || is_shorts);
         let mut root = div()
@@ -4078,13 +4327,44 @@ impl Render for AppView {
         if fullscreen {
             root = root.child(page_area.size_full());
         } else {
-            let sidebar = if is_watch {
-                // on watch pages the sidebar is an overlay drawer (like YouTube)
+            let sidebar = if is_watch || vp.width < px(NO_SIDEBAR_BELOW) {
+                // on watch pages and very narrow windows the menu is only the drawer (like YouTube)
                 None
             } else {
-                Some(self.render_sidebar(cx))
+                Some(self.render_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
             };
-            root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).child(
+            let incognito_banner = crate::incognito::active().then(|| {
+                div()
+                    .id("incognito-banner")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .h(px(30.))
+                    .px_4()
+                    .bg(p.surface2)
+                    .border_b_1()
+                    .border_color(p.border)
+                    .text_xs()
+                    .text_color(p.text2)
+                    .child(icon("incognito").size_4().text_color(p.text))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(p.text).child(t("You're incognito")))
+                    .child(
+                        div()
+                            .id("incognito-banner-off")
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.link)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.hover))
+                            .child(t("Turn off"))
+                            .on_click(|_, _, cx| set_incognito(false, cx)),
+                    )
+            });
+            root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).children(incognito_banner).child(
                 div()
                     .flex()
                     .flex_1()
@@ -4103,7 +4383,7 @@ impl Render for AppView {
             }
             root = root.children(self.render_mini_player(cx)).children(self.render_mini_drag(cx));
             // deferred: drawn above the player, which `Shell` draws over this view
-            root = root.children(self.render_drawer(cx).map(deferred));
+            root = root.children(self.render_drawer(window, cx).map(deferred));
         }
         root = root.children(self.render_dl_panel(cx));
         root = root.children(self.render_menu(window, cx)).children(self.render_dialog(cx)).child(deferred(self.render_toasts(cx)).with_priority(5));
@@ -4377,6 +4657,8 @@ struct MiniDrag {
     bottom: f32,
     w: f32,
     moved: bool,
+    /// started by dragging the video (`begin_mini_drag`), not the title strip
+    from_video: bool,
 }
 
 const MINI_MIN_W: f32 = 260.0;

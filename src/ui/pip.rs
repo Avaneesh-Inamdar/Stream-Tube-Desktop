@@ -59,6 +59,8 @@ pub fn open(cx: &mut App) {
         window_min_size: Some(gpui_kit::size(px(256.), px(144.))),
         // never the active window on macOS (see focus), which GPUI otherwise limits to ~30 fps
         inactive_frame_interval: None,
+        // no 30 fps cap in the "power-saver" profile either (see main.rs)
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let res = gpui_kit::open_window(opts, cx, |window, cx| {
@@ -171,7 +173,7 @@ fn placeholder() -> impl IntoElement {
         .items_center()
         .justify_center()
         .gap_3()
-        .child(icon("picture-in-picture").size_8())
+        .child(icon("picture-in-picture").size_8().text_color(white()))
         .child(crate::i18n::t("Playing in picture-in-picture").to_string())
         .child(
             div()

@@ -130,6 +130,8 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
 
 // ───────────────────────── icons ─────────────────────────
 
+/// A Lucide icon. Give it a `text_color`: an svg paints only with its own colour
+/// (it doesn't inherit the parent's), so one without stays invisible.
 pub fn icon(name: &str) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none().size_5()
 }
@@ -355,6 +357,23 @@ pub fn empty_state(icon_name: &str, title: &str, subtitle: &str, cx: &App) -> Di
 
 pub fn error_state(err: &str, cx: &App) -> Div {
     empty_state("circle-alert", "Something went wrong", &friendly_error(err), cx)
+}
+
+pub fn incognito_state(subtitle: &str, cx: &App) -> Div {
+    div()
+        .size_full()
+        .p_6()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(empty_state("incognito", "You're incognito", crate::i18n::t(subtitle), cx))
+                .child(
+                    pill("incognito-off-page", Some("incognito"), "Turn off Incognito", cx)
+                        .on_click(|_, _, cx| crate::ui::app::set_incognito(false, cx)),
+                ),
+        )
 }
 
 /// One readable line instead of raw HTTP bodies or error chains.
