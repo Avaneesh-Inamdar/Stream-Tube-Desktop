@@ -1618,7 +1618,7 @@ pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
         return true;
     }
     if let Some(cid) = &v.channel_id {
-        if s.blocked_channels.iter().any(|(id, _)| id == cid) {
+        if is_blocked_channel(cid, s) {
             return true;
         }
     }
@@ -1629,6 +1629,12 @@ pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
         }
     }
     false
+}
+
+/// Whether "Block channel" was used on this channel: its cards leave the feed
+/// and the search results, the way its videos do.
+pub fn is_blocked_channel(channel_id: &str, s: &Settings) -> bool {
+    s.blocked_channels.iter().any(|(id, _)| id == channel_id)
 }
 
 /// Local like state of a video: 1 liked, -1 disliked, 0 none.
@@ -1661,6 +1667,14 @@ mod settings_tests {
         let restored = settings_from_value(saved);
         assert!(restored.theater_mode);
         assert!(restored.theater_full_height);
+    }
+
+    #[test]
+    fn a_blocked_channel_is_found_by_its_id() {
+        let s = Settings { blocked_channels: vec![("UCa".into(), "A channel".into())], ..Settings::default() };
+        assert!(is_blocked_channel("UCa", &s));
+        assert!(!is_blocked_channel("UCb", &s));
+        assert!(!is_blocked_channel("UCa", &Settings::default()));
     }
 
     #[test]

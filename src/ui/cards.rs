@@ -353,16 +353,21 @@ fn right_click_menu(v: &VideoItem, extra: MenuExtra) -> impl Fn(&MouseDownEvent,
     let v = v.clone();
     move |ev, window, cx| {
         cx.stop_propagation();
-        let selected = gpui_kit::base::TextSelection::selected_text(window, cx).trim().to_string();
-        let mut items = Vec::new();
-        if !selected.is_empty() {
-            items.push(MenuItem::new("copy", t("Copy"), move |_, cx| {
-                copy_text_to_clipboard(selected.clone(), cx);
-            }));
-        }
+        let mut items = selected_text_item(window, cx);
         items.extend(menu_with(&v, &extra));
         open_menu(ev.position, items, window, cx);
     }
+}
+
+/// "Copy" for text selected in the window: it leads a card's right-click menu.
+fn selected_text_item(window: &mut Window, cx: &mut App) -> Vec<MenuItem> {
+    let selected = gpui_kit::base::TextSelection::selected_text(window, cx).trim().to_string();
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    vec![MenuItem::new("copy", t("Copy"), move |_, cx| {
+        copy_text_to_clipboard(selected.clone(), cx);
+    })]
 }
 
 /// The lighter rounded background that appears behind a card under the pointer. It
@@ -382,11 +387,10 @@ fn hover_backdrop(cx: &App) -> impl IntoElement {
         .group_hover("card", |s| s.visible())
 }
 
-/// The three-dots button, shown while the pointer is over its card; `extra` items go
-/// into the menu after "Save to playlist…".
-fn more_button_with(id: SharedString, v: &VideoItem, extra: MenuExtra, cx: &App) -> Stateful<Div> {
+/// A card's three-dots button, shown while the pointer is over the card. `menu`
+/// is built when the button opens it.
+fn menu_button(id: SharedString, menu: impl Fn() -> Vec<MenuItem> + 'static, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
-    let v = v.clone();
     div()
         .id(id)
         .flex()
@@ -403,8 +407,15 @@ fn more_button_with(id: SharedString, v: &VideoItem, extra: MenuExtra, cx: &App)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
-            open_menu(ev.position(), menu_with(&v, &extra), window, cx);
+            open_menu(ev.position(), menu(), window, cx);
         })
+}
+
+/// A video card's three-dots button; `extra` items go into the menu after
+/// "Save to playlist…".
+fn more_button_with(id: SharedString, v: &VideoItem, extra: MenuExtra, cx: &App) -> Stateful<Div> {
+    let v = v.clone();
+    menu_button(id, move || menu_with(&v, &extra), cx)
 }
 
 fn watch_route(v: &VideoItem) -> Route {
@@ -752,11 +763,55 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
 
 // ───────────────────────── channel & playlist ─────────────────────────
 
+/// A channel's menu, the same on its cards as on its page: its link, YouTube,
+/// and blocking it everywhere, or taking that back.
+pub fn channel_menu_items(c: &ChannelItem) -> Vec<MenuItem> {
+    let (id, id2) = (c.id.clone(), c.id.clone());
+    let mut items = vec![
+        MenuItem::new("link", t("Copy channel link"), move |_, cx| {
+            copy_to_clipboard(format!("https://www.youtube.com/channel/{id}"), cx)
+        }),
+        MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
+            let _ = open::that(format!("https://www.youtube.com/channel/{id2}"));
+        }),
+    ];
+    let (id, name) = (c.id.clone(), c.name.clone());
+    if store::is_blocked_channel(&c.id, &store::settings_snapshot()) {
+        items.push(MenuItem::new("circle-check", t("Unblock channel"), move |_, cx| {
+            store::update_settings(|s| s.blocked_channels.retain(|(i, _)| *i != id));
+            cx.refresh_windows();
+        }));
+    } else {
+        items.push(MenuItem::new("ban", t("Block channel (hide everywhere)"), move |_, cx| {
+            store::update_settings(|s| {
+                if !s.blocked_channels.iter().any(|(i, _)| *i == id) {
+                    s.blocked_channels.push((id.clone(), name.clone()));
+                }
+            });
+            toast(cx, t("Channel blocked. Manage in Settings → Content filters"));
+            cx.refresh_windows();
+        }));
+    }
+    items
+}
+
+/// A right click on a channel card opens the same menu as its three-dots button.
+fn channel_right_click(c: &ChannelItem) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let c = c.clone();
+    move |ev, window, cx| {
+        cx.stop_propagation();
+        let mut items = selected_text_item(window, cx);
+        items.extend(channel_menu_items(&c));
+        open_menu(ev.position, items, window, cx);
+    }
+}
+
 pub fn channel_row(c: &ChannelItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let id = c.id.clone();
     let subscribed = store::is_subscribed(&c.id);
     let c2 = c.clone();
+    let c3 = c.clone();
     div()
         .id(SharedString::from(format!("ch-{}", c.id)))
         .flex()
@@ -765,6 +820,8 @@ pub fn channel_row(c: &ChannelItem, thumb_w: Pixels, cx: &mut App) -> AnyElement
         .w_full()
         .py_2()
         .cursor_pointer()
+        .group("card")
+        .on_mouse_down(MouseButton::Right, channel_right_click(c))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -795,6 +852,7 @@ pub fn channel_row(c: &ChannelItem, thumb_w: Pixels, cx: &mut App) -> AnyElement
                 }),
         )
         .child(subscribe_button(SharedString::from(format!("chs-{}", c.id)), &c2, subscribed, cx))
+        .child(menu_button(SharedString::from(format!("chm-{}", c.id)), move || channel_menu_items(&c3), cx))
         .into_any_element()
 }
 
@@ -913,8 +971,11 @@ pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement 
     let p = pal(cx);
     let id = c.id.clone();
     let subscribed = store::is_subscribed(&c.id);
+    let c2 = c.clone();
     div()
         .id(SharedString::from(format!("cc-{}", c.id)))
+        .relative()
+        .group("card")
         .flex()
         .flex_col()
         .items_center()
@@ -922,6 +983,7 @@ pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement 
         .w(width)
         .py_4()
         .cursor_pointer()
+        .on_mouse_down(MouseButton::Right, channel_right_click(c))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -932,6 +994,14 @@ pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement 
         .child(div().text_base().text_color(p.text).text_center().text_ellipsis().line_clamp(1).child(gpui_kit::base::SelectableText::new(SharedString::from(format!("ccn-{}", c.id)), c.name.clone())))
         .when_some(c.subscribers_text.clone().filter(|_| !store::settings_snapshot().hide_subscriber_counts), |d, s| d.child(div().text_xs().text_color(p.text2).child(s)))
         .child(subscribe_button(SharedString::from(format!("ccs-{}", c.id)), c, subscribed, cx))
+        // the menu button sits in the corner while the pointer is over the card
+        .child(
+            div()
+                .absolute()
+                .top_1()
+                .right_1()
+                .child(menu_button(SharedString::from(format!("ccm-{}", c.id)), move || channel_menu_items(&c2), cx)),
+        )
         .into_any_element()
 }
 
