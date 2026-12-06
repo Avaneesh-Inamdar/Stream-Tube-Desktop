@@ -392,7 +392,7 @@ pub struct MenuItem {
     pub action: Arc<dyn Fn(&mut Window, &mut App)>,
     /// an on/off item: the player menu shows a checkbox at the end of the row
     pub checked: Option<bool>,
-    /// the player menu draws a divider line above this item
+    /// a line above this item separates menu groups
     pub divider: bool,
 }
 
@@ -403,6 +403,11 @@ impl MenuItem {
 
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
+        self
+    }
+
+    pub fn divider(mut self, on: bool) -> Self {
+        self.divider = on;
         self
     }
 }
@@ -4702,26 +4707,34 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
         MenuContent::View(view) => view.into_any_element(),
         MenuContent::Player(_) => unreachable!(),
         MenuContent::Items(items) => div()
-            .children(items.into_iter().enumerate().map(|(i, it)| {
+            .children(items.into_iter().enumerate().flat_map(|(i, it)| {
+                let mut elements = Vec::new();
+                if it.divider {
+                    elements.push(div().mx_2().my_1().h(px(1.)).bg(p.border).into_any_element());
+                }
                 let act = it.action.clone();
-                div()
-                    .id(SharedString::from(format!("mi-{i}")))
-                    .flex()
-                    .items_center()
-                    .gap_4()
-                    .px_4()
-                    .h_9()
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(p.text)
-                    .hover(move |s| s.bg(p.hover))
-                    .child(icon(it.icon).size_5().text_color(p.text))
-                    .child(it.label.clone())
-                    .on_click(move |_, window, cx| {
-                        cx.set_global(OpenMenu(None));
-                        act(window, cx);
-                        cx.refresh_windows();
-                    })
+                elements.push(
+                    div()
+                        .id(SharedString::from(format!("mi-{i}")))
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .px_4()
+                        .h_9()
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(p.text)
+                        .hover(move |s| s.bg(p.hover))
+                        .child(icon(it.icon).size_5().text_color(p.text))
+                        .child(it.label.clone())
+                        .on_click(move |_, window, cx| {
+                            cx.set_global(OpenMenu(None));
+                            act(window, cx);
+                            cx.refresh_windows();
+                        })
+                        .into_any_element(),
+                );
+                elements
             }))
             .into_any_element(),
     };
