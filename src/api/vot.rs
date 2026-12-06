@@ -271,6 +271,13 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     //    resolution from hours ago yields 403s on segments - always re-resolve.
     crate::api::streams::invalidate(video_id);
     let info = crate::api::streams::get_streams(video_id).context("stream resolution failed")?;
+    // YouTube increasingly serves audio as HLS playlists (mime audio/hls,
+    // itag 602-style, seg.ts fragments on googlevideo) instead of direct
+    // m4a/webm files - like yt-dlp, those are downloaded by parsing the
+    // playlist and fetching each signed segment URL.
+    let is_hls_audio = |f: &crate::api::types::StreamFormat| {
+        f.mime.contains("hls") || f.mime.contains("mpegurl") || f.url.contains(".m3u8") || f.url.contains("/hls_playlist/")
+    };
     let picked = info
         .audio
         .iter()
@@ -295,9 +302,12 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
             "[vot][trace] source: audio={} muxed={} video={} -> picked mime={} bitrate={}",
             info.audio.len(), info.muxed.len(), info.video.len(), f.mime, f.bitrate
         );
-        // аудио-форматы бывают и HLS-типа (mime mpegurl) — это плейлист, а не
-        // медиа: такие идём через граббер сегментов
-        let is_hls = f.mime.contains("mpegurl") || f.url.contains(".m3u8");
+        // аудио-форматы бывают и HLS-типа (mime audio/hls|mpegurl) — это
+        // плейлист, а не медиа: такие идём через граббер сегментов
+        let is_hls = f.mime.contains("hls")
+            || f.mime.contains("mpegurl")
+            || f.url.contains(".m3u8")
+            || f.url.contains("/hls_playlist/");
         if is_hls {
             hls_to_file(&f.url, &dir, &format!("{video_id}-audio"))?
         } else {
