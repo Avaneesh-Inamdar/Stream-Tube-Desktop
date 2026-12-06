@@ -259,7 +259,8 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
 fn ytdlp_audio(ytdlp: &str, url: &str, dir: &std::path::Path, prefix: &str) -> Result<std::path::PathBuf> {
     let mut cmd = std::process::Command::new(ytdlp);
     cmd.args(["-f", "bestaudio[ext=m4a]/bestaudio", "--no-playlist", "-o"])
-        .arg(dir.join(format!("{prefix}.%(ext)s")));
+        .arg(dir.join(format!("{prefix}.%(ext)s")))
+        .arg(url);
     // yt-dlp — консольный exe: без флага GUI-родитель откроет пустое окно
     #[cfg(windows)]
     {
@@ -273,16 +274,13 @@ fn ytdlp_audio(ytdlp: &str, url: &str, dir: &std::path::Path, prefix: &str) -> R
         .output()
         .with_context(|| format!("cannot spawn yt-dlp: {ytdlp}"))?;
     if !out.status.success() {
-        let tail: String = String::from_utf8_lossy(&out.stderr)
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let err_line = stderr
             .lines()
-            .last()
-            .unwrap_or("")
-            .to_owned();
-        return Err(anyhow!(
-            "yt-dlp exited with {}: {}",
-            out.status.code().unwrap_or(-1),
-            tail
-        ));
+            .rev()
+            .find(|l| l.contains("ERROR"))
+            .unwrap_or("yt-dlp failed (no error detail)");
+        return Err(anyhow!("yt-dlp: {}", err_line.trim()));
     }
     for entry in std::fs::read_dir(dir)? {
         let e = entry?;
