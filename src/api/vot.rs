@@ -255,16 +255,41 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     std::fs::create_dir_all(&dir).context("cannot create the vot cache dir")?;
     let out_path = dir.join(format!("{video_id}.{reslang}.wav"));
 
-    // 1. Resolve streams and download the best audio track. The player itself
-    //    streams the same URLs, so they work without extra setup.
+    // 1. Resolve streams and download something the STT endpoint can decode.
+    //    Prefer a separate audio track; fall back to muxed/video containers
+    //    (the transcription endpoint accepts them as-is); for HLS-only videos
+    //    yt-dlp is the only way - used when the user configured it.
     let info = crate::api::streams::get_streams(video_id).context("stream resolution failed")?;
-    let af = info
+    let picked = info
         .audio
         .iter()
         .max_by_key(|f| f.bitrate)
-        .context("no audio stream found")?;
-    let audio_path = dir.join(format!("{video_id}-audio.{}", if af.mime.contains("webm") { "webm" } else { "m4a" }));
-    download_audio(&af.url, &audio_path).context("audio download failed")?;
+        .or_else(|| info.muxed.iter().max_by_key(|f| f.bitrate))
+        .or_else(|| info.video.iter().max_by_key(|f| f.bitrate));
+    let dir = crate::store::data_dir().join("vot");
+    std::fs::create_dir_all(&dir).context("cannot create the vot cache dir")?;
+    let out_path = dir.join(format!("{video_id}.{reslang}.wav"));
+
+    let audio_path = if let Some(f) = picked {
+        let ext = if f.mime.contains("webm") {
+            "webm"
+        } else if f.mime.contains("mp4") {
+            "mp4"
+        } else {
+            "m4a"
+        };
+        let p = dir.join(format!("{video_id}-audio.{ext}"));
+        download_audio(&f.url, &p).context("audio download failed")?;
+        p
+    } else {
+        let ytdlp = s.ytdlp_path.trim();
+        if ytdlp.is_empty() {
+            return Err(anyhow!(
+                "this video has no separate audio stream (HLS-only) and no ytdlp_path is configured, so it cannot be transcribed"
+            ));
+        }
+        ytdlp_audio(ytdlp, &info.hls_url.clone().unwrap_or_else(|| format!("https://www.youtube.com/watch?v={video_id}")), &dir, &format!("{video_id}-audio"))?
+    };
 
     // 2. Speech-to-text with word timestamps; the detected source language is
     //    passed on to the translator (fallback: YouTube stream metadata)
@@ -330,8 +355,36 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     Ok(out_path.to_string_lossy().replace('\\', "/"))
 }
 
-fn download_audio(url: &str, path: &std::path::Path) -> Result<()> {
-    use std::io::Read;
+/// Downloads the best audio via yt-dlp (for HLS-only videos the built-in
+/// formats are not fetchable). Returns the produced file's path.
+fn ytdlp_audio(ytdlp: &str, url: &str, dir: &std::path::Path, prefix: &str) -> Result<std::path::PathBuf> {
+    let mut cmd = std::process::Command::new(ytdlp);
+    cmd.args(["-f", "bestaudio", "--no-playlist", "-o"])
+        .arg(dir.join(format!("{prefix}.%(ext)s")));
+    // yt-dlp is a console exe: without this flag a GUI parent pops an empty window
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let status = cmd
+        .status()
+        .with_context(|| format!("cannot spawn yt-dlp: {ytdlp}"))?;
+    if !status.success() {
+        return Err(anyhow!("yt-dlp exited with {}", status.code().unwrap_or(-1)));
+    }
+    for entry in std::fs::read_dir(dir)? {
+        let e = entry?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(prefix) && !name.ends_with(".part") {
+            return Ok(e.path());
+        }
+    }
+    Err(anyhow!("yt-dlp produced no file"))
+}
+
+fn download_audio(url: &str, path: &std::path::Path) -> Result<()> {    use std::io::Read;
     let mut r = crate::player::proxy::agent(url)
         .get(url)
         .header("User-Agent", crate::api::http::BROWSER_UA)
