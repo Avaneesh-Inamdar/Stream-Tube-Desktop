@@ -291,6 +291,10 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     // error pages) - everything goes through the player's local proxy, which
     // already handles families/UA/ranges for playback
     let audio_path = if let Some(f) = picked {
+        eprintln!(
+            "[vot][trace] source: audio={} muxed={} video={} -> picked mime={} bitrate={}",
+            info.audio.len(), info.muxed.len(), info.video.len(), f.mime, f.bitrate
+        );
         // аудио-форматы бывают и HLS-типа (mime mpegurl) — это плейлист, а не
         // медиа: такие идём через граббер сегментов
         let is_hls = f.mime.contains("mpegurl") || f.url.contains(".m3u8");
@@ -398,23 +402,33 @@ fn fetch_bytes_with_retry(url: &str, attempts: u32) -> Result<Vec<u8>> {
         if i > 0 {
             std::thread::sleep(Duration::from_millis(400 * i as u64));
         }
+        eprintln!("[vot][trace] fetch #{i}: {url}");
         match (|| -> Result<Vec<u8>> {
             let mut r = crate::player::proxy::agent(url)
                 .get(url)
                 .header("User-Agent", crate::api::http::BROWSER_UA)
                 .call()
                 .map_err(|e| anyhow!("{e}"))?;
+            eprintln!("[vot][trace] fetch status {}", r.status().as_u16());
             if r.status().as_u16() >= 400 {
-                return Err(anyhow!("HTTP {}", r.status().as_u16()));
+                for (k, v) in r.headers() {
+                    eprintln!("[vot][trace]   {k}: {}", v.to_str().unwrap_or("?"));
+                }
+                let body = r.body_mut().read_to_string().unwrap_or_default();
+                return Err(anyhow!("HTTP {}: {}", r.status().as_u16(), body.chars().take(300).collect::<String>()));
             }
             let buf = r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
+            eprintln!("[vot][trace] fetch bytes {}", buf.len());
             if buf.is_empty() {
                 return Err(anyhow!("empty body"));
             }
             Ok(buf)
         })() {
             Ok(buf) => return Ok(buf),
-            Err(e) => last = Some(e),
+            Err(e) => {
+                eprintln!("[vot][trace] fetch attempt {i} failed: {e}");
+                last = Some(e);
+            }
         }
     }
     Err(last.unwrap_or_else(|| anyhow!("fetch failed")))
@@ -493,12 +507,23 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
             .call()
             .with_context(|| format!("HLS request failed: {url}"))?;
         let text = r.body_mut().read_to_string().map_err(|e| anyhow!("{e}"))?;
-        if text.contains("#EXTINF") {
+        let is_media = text.contains("#EXTINF");
+        eprintln!(
+            "[vot][trace] hls level: {} bytes, media={} map={} variants={}",
+            text.len(),
+            is_media,
+            text.contains("#EXT-X-MAP"),
+            text.matches("#EXT-X-STREAM-INF").count()
+        );
+        if is_media {
             media = Some(text);
             break;
         }
         match hls_pick_next(&text, &url) {
-            Some(u) => url = u,
+            Some(u) => {
+                eprintln!("[vot][trace] hls descend -> {u}");
+                url = u;
+            }
             None => return Err(anyhow!("HLS playlist has neither #EXTINF nor variants")),
         }
     }
@@ -515,7 +540,7 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
     if let Some(init_url) = init {
         let buf = fetch_bytes_with_retry(init_url.as_str(), 3).context("init segment failed")?;
         let sig = buf.iter().take(12).map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-        eprintln!("[vot] init segment: {} bytes, head [{}]", buf.len(), sig);
+        eprintln!("[vot][trace] init segment: {} bytes, head [{}]", buf.len(), sig);
         // a valid init starts with ftyp or styp; fragments without it are undecodable
         if buf.len() < 16 || (&buf[4..8] != b"ftyp" && &buf[4..8] != b"styp") {
             return Err(anyhow!("init segment is not a valid fMP4 header ({} bytes, head [{}])", buf.len(), sig));
