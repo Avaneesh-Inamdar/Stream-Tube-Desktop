@@ -295,7 +295,7 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
         if is_hls {
             hls_to_file(&f.url, &dir, &format!("{video_id}-audio"))?
         } else {
-            let local = crate::player::proxy::local_url(&f.url, f.content_length, &f.mime);
+            // проверенный путь фичи «Скачать аудио»: http::download_to
             let ext = if f.mime.contains("webm") {
                 "webm"
             } else if f.mime.contains("mp4") {
@@ -304,7 +304,9 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
                 "m4a"
             };
             let p = dir.join(format!("{video_id}-audio.{ext}"));
-            download_audio(&local, &p).context("audio download failed")?;
+            let mut file = std::fs::File::create(&p).context("cannot create the audio temp file")?;
+            crate::api::http::download_to(&f.url, &mut file, |_, _| true)
+                .context("audio download failed")?;
             let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
             eprintln!("[vot] source downloaded: {} ({} bytes, mime {})", p.display(), size, f.mime);
             if size < 4096 {
@@ -386,112 +388,142 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     Ok(out_path.to_string_lossy().replace('\\', "/"))
 }
 
-/// Downloads an HLS playlist (audio-only rendition if present, otherwise the
-/// lowest-bandwidth variant) and concatenates its segments into one file.
-/// YouTube segments are unencrypted; fMP4 init segments (#EXT-X-MAP) are
-/// prepended. Requires no external tools. Handles master->variant nesting by
-/// checking for the #EXTINF marker of a media playlist.
-fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std::path::PathBuf> {
-    use std::io::Write;
-    let ua = crate::api::http::BROWSER_UA;
-    let fetch = |url: &str| -> Result<String> {
-        let mut r = crate::player::proxy::agent(url)
-            .get(url)
-            .header("User-Agent", ua)
-            .call()
-            .with_context(|| format!("HLS request failed: {url}"))?;
-        r.body_mut().read_to_string().map_err(|e| anyhow!("{e}"))
-    };
-
-    let base_url = url::Url::parse(hls_url).context("bad HLS url")?;
-    let mut url = base_url.clone();
-    let mut media: Option<String> = None;
-    for _ in 0..4 {
-        let text = fetch(url.as_str())?;
-        if text.contains("#EXTINF") {
-            media = Some(text);
-            break;
+/// Fetches a URL as bytes with retries: CDN segment endpoints occasionally
+/// return empty bodies or drop connections (observed with googlevideo).
+fn fetch_bytes_with_retry(url: &str, attempts: u32) -> Result<Vec<u8>> {
+    let mut last: Option<anyhow::Error> = None;
+    for i in 0..attempts {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(400 * i as u64));
         }
-        // master playlist: audio rendition first, else the lowest-bandwidth variant
-        let base = url.clone();
-        let mut next: Option<url::Url> = None;
-        if text.contains("#EXT-X-MEDIA") {
-            for line in text.lines() {
-                if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA") {
-                    if let Some(uri) = rest.split(',').find_map(|kv| {
-                        kv.trim().strip_prefix("URI=\"").map(|u| u.trim_end_matches('"').to_owned())
-                    }) {
-                        next = Some(base.join(&uri).context("bad audio rendition url")?);
-                        break;
-                    }
-                }
+        match (|| -> Result<Vec<u8>> {
+            let mut r = crate::player::proxy::agent(url)
+                .get(url)
+                .header("User-Agent", crate::api::http::BROWSER_UA)
+                .call()
+                .map_err(|e| anyhow!("{e}"))?;
+            if r.status().as_u16() >= 400 {
+                return Err(anyhow!("HTTP {}", r.status().as_u16()));
             }
-        }
-        if next.is_none() {
-            let mut best: Option<(u64, url::Url)> = None;
-            let mut bw: Option<u64> = None;
-            for line in text.lines() {
-                if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF") {
-                    bw = rest.split(',').find_map(|kv| {
-                        kv.trim().strip_prefix("BANDWIDTH=").and_then(|x| x.trim().parse().ok())
-                    });
-                } else if !line.starts_with('#') && !line.trim().is_empty() {
-                    let bandwidth = bw.unwrap_or(u64::MAX);
-                    if best.as_ref().is_none_or(|(b, _)| bandwidth < *b) {
-                        next = Some(base.join(line.trim()).context("bad variant url")?);
-                        best = Some((bandwidth, next.clone().unwrap()));
-                    }
-                }
+            let buf = r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
+            if buf.is_empty() {
+                return Err(anyhow!("empty body"));
             }
-        }
-        match next {
-            Some(u) => url = u,
-            None => return Err(anyhow!("HLS playlist has neither #EXTINF nor variants")),
+            Ok(buf)
+        })() {
+            Ok(buf) => return Ok(buf),
+            Err(e) => last = Some(e),
         }
     }
-    let media = media.context("HLS nesting too deep: no media playlist found")?;
-    let media_base = url::Url::parse(url.as_str()).context("bad media url")?;
+    Err(last.unwrap_or_else(|| anyhow!("fetch failed")))
+}
 
-    // диагностика структуры: голова плейлиста сразу показывает, есть ли MAP
-    let head: Vec<&str> = media.lines().take(10).collect();
-    eprintln!("[vot] media playlist {} head:\n{}", url.as_str(), head.join("\n"));
+/// Chooses the next playlist url from a master: the audio rendition
+/// (#EXT-X-MEDIA) first, else the lowest-bandwidth variant.
+fn hls_pick_next(text: &str, base: &url::Url) -> Option<url::Url> {
+    if text.contains("#EXT-X-MEDIA") {
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA") {
+                if let Some(uri) = rest.split(',').find_map(|kv| {
+                    kv.trim().strip_prefix("URI=\"").map(|u| u.trim_end_matches('"').to_owned())
+                }) {
+                    return base.join(&uri).ok();
+                }
+            }
+        }
+    }
+    let mut best: Option<(u64, url::Url)> = None;
+    let mut bw: Option<u64> = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF") {
+            bw = rest.split(',').find_map(|kv| {
+                let kv = kv.trim().trim_start_matches(':');
+                kv.strip_prefix("BANDWIDTH=").and_then(|x| x.trim().parse().ok())
+            });
+        } else if !line.starts_with('#') && !line.trim().is_empty() {
+            let bandwidth = bw.unwrap_or(u64::MAX);
+            if best.as_ref().is_none_or(|(b, _)| bandwidth < *b) {
+                best = Some((bandwidth, base.join(line.trim()).ok()?));
+            }
+        }
+    }
+    best.map(|(_, url)| url)
+}
 
-    let out = dir.join(format!("{prefix}.ts"));
-    let mut file = std::fs::File::create(&out).context("cannot create the HLS output file")?;
-    let mut total = 0usize;
-    for line in media.lines() {
+/// Segment urls of a media playlist (init from #EXT-X-MAP comes separately).
+fn hls_media_parts(text: &str, base: &url::Url) -> (Option<url::Url>, Vec<url::Url>) {
+    let mut init = None;
+    let mut segments = Vec::new();
+    for line in text.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
-            // fMP4 init segment: fetch and prepend once
-            if let Some(uri) = rest.split(',').find_map(|kv| kv.trim().strip_prefix("URI=\"").map(|u| u.trim_end_matches('"').to_owned())) {
-                let seg_url = media_base.join(&uri).context("bad init url")?.to_string();
-                let mut r = crate::player::proxy::agent(&seg_url)
-                    .get(&seg_url)
-                    .header("User-Agent", ua)
-                    .call()
-                    .context("init segment request failed")?;
-                let buf = r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
-                let sig = buf.iter().take(12).map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
-                eprintln!("[vot] init segment: {} bytes, head [{}] from {}", buf.len(), sig, seg_url);
-                // валидный init начинается с ftyp или styp — иначе fragments без заголовка
-                if buf.len() < 16 || (&buf[4..8] != b"ftyp" && &buf[4..8] != b"styp") {
-                    return Err(anyhow!("init segment is not a valid fMP4 header ({} bytes, head [{}])", buf.len(), sig));
-                }
-                total += buf.len();
-                file.write_all(&buf)?;
+            if let Some(uri) = rest.split(',').find_map(|kv| {
+                kv.trim().strip_prefix("URI=\"").map(|u| u.trim_end_matches('"').to_owned())
+            }) {
+                init = base.join(&uri).ok();
             }
             continue;
         }
         if line.starts_with('#') || line.is_empty() {
             continue;
         }
-        let seg_url = media_base.join(line).context("bad segment url")?.to_string();
-        let mut r = crate::player::proxy::agent(&seg_url)
-            .get(&seg_url)
+        if let Ok(u) = base.join(line) {
+            segments.push(u);
+        }
+    }
+    (init, segments)
+}
+
+/// Downloads an HLS playlist (audio-only rendition if present, otherwise the
+/// lowest-bandwidth variant) and concatenates its segments into one file.
+/// Master/variant nesting is resolved by the #EXTINF marker; YouTube segments
+/// are unencrypted; fMP4 init segments are prepended. No external tools.
+fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std::path::PathBuf> {
+    use std::io::Write;
+    let ua = crate::api::http::BROWSER_UA;
+    let base_url = url::Url::parse(hls_url).context("bad HLS url")?;
+    let mut url = base_url.clone();
+    let mut media: Option<String> = None;
+    for _ in 0..4 {
+        let mut r = crate::player::proxy::agent(url.as_str())
+            .get(url.as_str())
             .header("User-Agent", ua)
             .call()
-            .with_context(|| format!("segment request failed: {seg_url}"))?;
-        let buf = r.body_mut().read_to_vec().map_err(|e| anyhow!("{e}"))?;
+            .with_context(|| format!("HLS request failed: {url}"))?;
+        let text = r.body_mut().read_to_string().map_err(|e| anyhow!("{e}"))?;
+        if text.contains("#EXTINF") {
+            media = Some(text);
+            break;
+        }
+        match hls_pick_next(&text, &url) {
+            Some(u) => url = u,
+            None => return Err(anyhow!("HLS playlist has neither #EXTINF nor variants")),
+        }
+    }
+    let media = media.context("HLS nesting too deep: no media playlist found")?;
+    let media_base = url::Url::parse(url.as_str()).context("bad media url")?;
+    let (init, segments) = hls_media_parts(&media, &media_base);
+    if segments.is_empty() {
+        return Err(anyhow!("media playlist has no segments"));
+    }
+
+    let out = dir.join(format!("{prefix}.ts"));
+    let mut file = std::fs::File::create(&out).context("cannot create the HLS output file")?;
+    let mut total = 0usize;
+    if let Some(init_url) = init {
+        let buf = fetch_bytes_with_retry(init_url.as_str(), 3).context("init segment failed")?;
+        let sig = buf.iter().take(12).map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ");
+        eprintln!("[vot] init segment: {} bytes, head [{}]", buf.len(), sig);
+        // a valid init starts with ftyp or styp; fragments without it are undecodable
+        if buf.len() < 16 || (&buf[4..8] != b"ftyp" && &buf[4..8] != b"styp") {
+            return Err(anyhow!("init segment is not a valid fMP4 header ({} bytes, head [{}])", buf.len(), sig));
+        }
+        total += buf.len();
+        file.write_all(&buf)?;
+    }
+    for seg in &segments {
+        let buf = fetch_bytes_with_retry(seg.as_str(), 3)
+            .with_context(|| format!("segment failed: {seg}"))?;
         total += buf.len();
         file.write_all(&buf)?;
     }
@@ -503,20 +535,6 @@ fn hls_to_file(hls_url: &str, dir: &std::path::Path, prefix: &str) -> Result<std
     Ok(out)
 }
 
-fn download_audio(url: &str, path: &std::path::Path) -> Result<()> {    use std::io::Read;
-    let mut r = crate::player::proxy::agent(url)
-        .get(url)
-        .header("User-Agent", crate::api::http::BROWSER_UA)
-        .call()
-        .context("audio request failed")?;
-    let mut body = r.body_mut();
-    let mut file = std::fs::File::create(path).context("cannot create the audio temp file")?;
-    std::io::copy(&mut body.as_reader().take(2 * 1024 * 1024 * 1024), &mut file)
-        .context("audio read failed")?;
-    Ok(())
-}
-
-/// Multipart body builder - ureq 3 in this build has no multipart feature.
 fn multipart_body(
     boundary: &str,
     fields: &[(&str, &str)],
@@ -772,6 +790,48 @@ fn fit_slot(pcm: &[i16], avail: usize) -> Vec<i16> {
 #[cfg(test)]
 mod openai_tests {
     use super::*;
+
+    #[test]
+    fn picks_audio_rendition_from_master() {
+        let master = "#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio\",URI=\"/audio.m3u8\"
+#EXT-X-STREAM-INF:BANDWIDTH=900000
+/video.m3u8
+";
+        let base = url::Url::parse("https://host/playlist/index.m3u8").unwrap();
+        let next = hls_pick_next(master, &base).unwrap();
+        assert_eq!(next.as_str(), "https://host/audio.m3u8");
+    }
+
+    #[test]
+    fn picks_lowest_bandwidth_variant_without_media() {
+        let master = "#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=900000
+/hi.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=300000
+/lo.m3u8
+";
+        let base = url::Url::parse("https://host/master.m3u8").unwrap();
+        let next = hls_pick_next(master, &base).unwrap();
+        assert_eq!(next.as_str(), "https://host/lo.m3u8");
+    }
+
+    #[test]
+    fn media_parts_extracts_map_and_ordered_segments() {
+        let media = "#EXTM3U
+#EXT-X-MAP:URI=\"/init.mp4\"
+#EXTINF:3.0,
+/seg1.ts
+#EXTINF:3.0,
+/seg2.ts
+";
+        let base = url::Url::parse("https://host/media.m3u8").unwrap();
+        let (init, segments) = hls_media_parts(media, &base);
+        assert_eq!(init.unwrap().as_str(), "https://host/init.mp4");
+        assert_eq!(segments.len(), 2);
+        assert!(segments[0].as_str().ends_with("/seg1.ts"));
+        assert!(segments[1].as_str().ends_with("/seg2.ts"));
+    }
 
     #[test]
     fn groups_words_into_segments() {
