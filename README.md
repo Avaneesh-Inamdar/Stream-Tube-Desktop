@@ -330,7 +330,7 @@ Two backends provide the translated track; both are configured in
 
 | Setting | Values | Meaning |
 |---|---|---|
-| `vot_backend` | `"bridge"` / `"local"` | HTTP service on another host, or vot-cli spawned on this machine |
+| `vot_backend` | `"bridge"` / `"local"` / `"openai"` | HTTP service on another host, vot-cli spawned on this machine, or an OpenAI-compatible API used directly |
 | `vot_bridge_url` | URL | base URL of the bridge service |
 | `vot_token` | string | optional bearer token for the bridge |
 | `vot_reslang` | language code | target language (default `ru`) |
@@ -356,6 +356,25 @@ port on a trusted LAN.
 **Local backend** — downloads [vot-cli](https://github.com/FOSWLY/vot-cli)
 (`vot-windows-x64.exe` from its releases), points `vot_cli_path` at it and
 puts `yt-dlp` on the PATH. Same Yandex backend, no second host required.
+
+**OpenAI-compatible backend** — no separate service at all: the client runs
+the pipeline itself (speech-to-text → segment translation → speech synthesis)
+against any OpenAI-compatible endpoint. The language pair is unconstrained:
+the STT model auto-detects the source language and the target goes straight
+into the translation prompt.
+
+```json
+"vot_backend": "openai",
+"vot_openai_base": "https://api.openai.com/v1",
+"vot_openai_key": "sk-...",
+"vot_openai_stt_model": "whisper-1",
+"vot_openai_mt_model": "gpt-4o-mini",
+"vot_openai_tts_model": "tts-1",
+"vot_openai_voice": "alloy"
+```
+
+Self-hosted servers exposing the OpenAI audio API (a Whisper or TTS server,
+or a dubbing stack) work the same way - point `vot_openai_base` at them.
 
 Any HTTP service that implements the same small contract (`POST /v1/translate`,
 `GET /v1/translate/:id`, `GET /audio/:file` with Range) can stand in for the

@@ -45,15 +45,16 @@ fn bridge_base() -> Result<(String, Option<String>)> {
 }
 
 /// Asks for a translation of `video_id` into `reslang` and waits for it to
-/// finish. Backend per settings: HTTP bridge (poll) or local vot-cli
-/// (spawn + wait). Returns the URL/path of the audio file - the player
-/// substitutes it into the mpv EDL source.
+/// finish. Backend per settings: HTTP bridge (poll), local vot-cli
+/// (spawn + wait), or an OpenAI-compatible API (full pipeline in-process).
+/// Returns the URL/path of the audio file - the player substitutes it into
+/// the mpv EDL source.
 pub fn translate(video_id: &str, reslang: &str) -> Result<String> {
     let s = crate::store::settings_snapshot();
-    if s.vot_backend.as_str() == "local" {
-        translate_local(video_id, reslang)
-    } else {
-        translate_bridge(video_id, reslang)
+    match s.vot_backend.as_str() {
+        "local" => translate_local(video_id, reslang),
+        "openai" => translate_openai(video_id, reslang),
+        _ => translate_bridge(video_id, reslang),
     }
 }
 
@@ -233,4 +234,384 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
             .with_context(|| format!("cannot move {} into cache", produced))?;
     }
     Ok(final_path.to_string_lossy().replace('\\', "/"))
+}
+
+// ------------------------------------------------------------- openai
+
+/// OpenAI-compatible backend: runs the whole pipeline in-process against any
+/// OpenAI-compatible API - /audio/transcriptions (speech-to-text with word
+/// timestamps), /chat/completions (segment translation) and /audio/speech
+/// (synthesis). Language pair is unconstrained: the STT model auto-detects
+/// the source, `reslang` goes straight into the translation prompt.
+fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
+    let s = crate::store::settings_snapshot();
+    let base = s.vot_openai_base.trim().trim_end_matches('/').to_owned();
+    if base.is_empty() {
+        return Err(anyhow!("OpenAI-compatible endpoint is not configured (vot_openai_base)"));
+    }
+    let auth = format!("Bearer {}", s.vot_openai_key.trim());
+
+    let dir = crate::store::data_dir().join("vot");
+    std::fs::create_dir_all(&dir).context("cannot create the vot cache dir")?;
+    let out_path = dir.join(format!("{video_id}.{reslang}.wav"));
+
+    // 1. Resolve streams and download the best audio track. The player itself
+    //    streams the same URLs, so they work without extra setup.
+    let info = crate::api::streams::get_streams(video_id).context("stream resolution failed")?;
+    let af = info
+        .audio
+        .iter()
+        .max_by_key(|f| f.bitrate)
+        .context("no audio stream found")?;
+    let audio_path = dir.join(format!("{video_id}-audio.{}", if af.mime.contains("webm") { "webm" } else { "m4a" }));
+    download_audio(&af.url, &audio_path).context("audio download failed")?;
+
+    // 2. Speech-to-text with word timestamps
+    let words = stt(&base, &auth, &s.vot_openai_stt_model, &audio_path).context("transcription failed")?;
+    let _ = std::fs::remove_file(&audio_path);
+    let segments = group_segments(&words);
+    if segments.is_empty() {
+        return Err(anyhow!("transcription produced no speech segments"));
+    }
+    eprintln!("[vot] openai: {} words -> {} segments", words.len(), segments.len());
+
+    // 3. Translate the segments (batch, JSON array in / JSON array out)
+    let texts: Vec<String> = segments.iter().map(|s| s.2.clone()).collect();
+    let translated = chat_translate(&base, &auth, &s.vot_openai_mt_model, &texts, reslang)
+        .context("translation failed")?;
+    if translated.len() != segments.len() {
+        return Err(anyhow!(
+            "translation mismatch: {} of {} segments",
+            translated.len(),
+            segments.len()
+        ));
+    }
+
+    // 4. Synthesize each segment and place it on the original timeline
+    let mut placed: Vec<(f64, f64, Vec<i16>, u32)> = Vec::with_capacity(segments.len());
+    let mut sample_rate = 24_000u32;
+    for (i, seg) in segments.iter().enumerate() {
+        let wav = speech(&base, &auth, &s.vot_openai_tts_model, &s.vot_openai_voice, &translated[i])
+            .with_context(|| format!("speech synthesis failed for segment {i}"))?;
+        let w = parse_wav(&wav).with_context(|| format!("bad wav for segment {i}"))?;
+        sample_rate = w.sample_rate;
+        placed.push((seg.0, seg.1, fit_slot(&w.pcm, slot_samples(seg.0, seg.1, w.sample_rate)), w.sample_rate));
+    }
+
+    // 5. Assemble the canvas (mono PCM16 at the TTS sample rate)
+    let duration = segments.last().map(|s| s.1).unwrap_or(0.0) + 1.0;
+    let mut canvas = vec![0i16; (duration * sample_rate as f64) as usize];
+    for (start, _end, pcm, sr) in &placed {
+        if *sr != sample_rate {
+            continue; // mixed rates are not expected from one provider
+        }
+        let offset = (*start * sample_rate as f64) as usize;
+        if offset < canvas.len() {
+            let end = (offset + pcm.len()).min(canvas.len());
+            canvas[offset..end].copy_from_slice(&pcm[..end - offset]);
+        }
+    }
+
+    write_wav(&out_path, sample_rate, &canvas).context("cannot write the result wav")?;
+    Ok(out_path.to_string_lossy().replace('\\', "/"))
+}
+
+fn download_audio(url: &str, path: &std::path::Path) -> Result<()> {
+    use std::io::Read;
+    let mut r = crate::player::proxy::agent(url)
+        .get(url)
+        .header("User-Agent", crate::api::http::BROWSER_UA)
+        .call()
+        .context("audio request failed")?;
+    let mut body = r.body_mut();
+    let mut file = std::fs::File::create(path).context("cannot create the audio temp file")?;
+    std::io::copy(&mut body.as_reader().take(512 * 1024 * 1024), &mut file)
+        .context("audio read failed")?;
+    Ok(())
+}
+
+/// Multipart body builder - ureq 3 in this build has no multipart feature.
+fn multipart_body(
+    boundary: &str,
+    fields: &[(&str, &str)],
+    file_field: &str,
+    filename: &str,
+    file_mime: &str,
+    file_bytes: &[u8],
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(file_bytes.len() + 512);
+    for (k, v) in fields {
+        out.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes(),
+        );
+    }
+    out.extend_from_slice(
+        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\nContent-Type: {file_mime}\r\n\r\n")
+            .as_bytes(),
+    );
+    out.extend_from_slice(file_bytes);
+    out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    out
+}
+
+fn stt(base: &str, auth: &str, model: &str, audio_path: &std::path::Path) -> Result<Vec<(String, f64, f64)>> {
+    let boundary = "vot-3f7a91";
+    let bytes = std::fs::read(audio_path).context("cannot read the audio temp file")?;
+    let body = multipart_body(
+        boundary,
+        &[("model", model), ("response_format", "verbose_json"), ("timestamp_granularities[]", "word")],
+        "file",
+        &audio_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        "application/octet-stream",
+        &bytes,
+    );
+    let mut r = agent()
+        .post(&format!("{base}/audio/transcriptions"))
+        .header("Authorization", auth)
+        .header("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
+        .send(body)
+        .map_err(|e| anyhow!("{e}"))?;
+    let v: serde_json::Value = r.body_mut().read_json().context("invalid transcription JSON")?;
+    Ok(normalize_words(&v))
+}
+
+/// Normalizes the transcription reply to words: uses the word list when the
+/// server provides one, otherwise spreads each segment's text over its span.
+fn normalize_words(v: &serde_json::Value) -> Vec<(String, f64, f64)> {
+    let mut out = Vec::new();
+    if let Some(list) = v.get("words").and_then(|w| w.as_array()) {
+        for w in list {
+            if let (Some(word), Some(start)) = (w.get("word").and_then(|x| x.as_str()), w.get("start").and_then(|x| x.as_f64())) {
+                let end = w.get("end").and_then(|x| x.as_f64()).unwrap_or(start);
+                out.push((word.to_owned(), start, end));
+            }
+        }
+        return out;
+    }
+    for s in v.get("segments").and_then(|x| x.as_array()).unwrap_or(&Vec::new()) {
+        let start = s.get("start").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let end = s.get("end").and_then(|x| x.as_f64()).unwrap_or(start);
+        let parts: Vec<&str> = s.get("text").and_then(|x| x.as_str()).unwrap_or("").split_whitespace().collect();
+        if parts.is_empty() || end <= start {
+            continue;
+        }
+        let step = (end - start) / parts.len() as f64;
+        for (i, w) in parts.iter().enumerate() {
+            out.push(((*w).to_owned(), start + i as f64 * step, start + (i + 1) as f64 * step));
+        }
+    }
+    out
+}
+
+/// Groups words into dubbing segments: a pause over 0.8 s, a span over 8 s or
+/// 30 words starts a new one.
+fn group_segments(words: &[(String, f64, f64)]) -> Vec<(f64, f64, String)> {
+    let mut out: Vec<(f64, f64, String)> = Vec::new();
+    let mut cur: Vec<(String, f64, f64)> = Vec::new();
+    for w in words {
+        if let Some(last) = cur.last() {
+            let gap = w.1 - last.2;
+            let span = w.2 - cur[0].1;
+            if gap > 0.8 || span > 8.0 || cur.len() >= 30 {
+                flush(&mut out, &mut cur);
+            }
+        }
+        cur.push(w.clone());
+    }
+    flush(&mut out, &mut cur);
+    out
+}
+
+fn flush(out: &mut Vec<(f64, f64, String)>, cur: &mut Vec<(String, f64, f64)>) {
+    if !cur.is_empty() {
+        out.push((cur[0].1, cur[cur.len() - 1].2, cur.iter().map(|w| w.0.clone()).collect::<Vec<_>>().join(" ")));
+        cur.clear();
+    }
+}
+
+fn chat_translate(base: &str, auth: &str, model: &str, texts: &[String], reslang: &str) -> Result<Vec<String>> {
+    let sys = format!(
+        "You are a professional dubbing translator. Translate every string into {reslang}. Keep the meaning, a natural spoken style and a length suitable for dubbing into the original timing. Reply with ONLY a JSON array of translated strings, same order and same length as the input - no explanations, no markdown fences."
+    );
+    let body = serde_json::json!({
+        "model": model,
+        "temperature": 0.2,
+        "messages": [
+            { "role": "system", "content": sys },
+            { "role": "user", "content": serde_json::to_string(texts)? },
+        ],
+    });
+    let mut r = agent()
+        .post(&format!("{base}/chat/completions"))
+        .header("Authorization", auth)
+        .header("Content-Type", "application/json")
+        .send_json(&body)
+        .map_err(|e| anyhow!("{e}"))?;
+    let v: serde_json::Value = r.body_mut().read_json().context("invalid chat JSON")?;
+    let content = v
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .context("chat reply has no content")?;
+    let a = content.find('[').context("no JSON array in the LLM reply")?;
+    let b = content.rfind(']').context("no JSON array in the LLM reply")?;
+    let arr: Vec<String> = serde_json::from_str(&content[a..=b]).context("chat reply is not a string array")?;
+    Ok(arr)
+}
+
+fn speech(base: &str, auth: &str, model: &str, voice: &str, text: &str) -> Result<Vec<u8>> {
+    let body = serde_json::json!({
+        "model": model,
+        "voice": voice,
+        "input": text,
+        "response_format": "wav",
+    });
+    let mut r = agent()
+        .post(&format!("{base}/audio/speech"))
+        .header("Authorization", auth)
+        .header("Content-Type", "application/json")
+        .send_json(&body)
+        .map_err(|e| anyhow!("{e}"))?;
+    r.body_mut().read_to_vec().context("speech read failed")
+}
+
+struct WavData {
+    sample_rate: u32,
+    pcm: Vec<i16>,
+}
+
+/// Minimal RIFF/WAVE parser: finds "fmt " and "data", returns mono-ified PCM16.
+fn parse_wav(b: &[u8]) -> Result<WavData> {
+    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return Err(anyhow!("not a RIFF/WAVE file"));
+    }
+    let mut i = 12usize;
+    let (mut rate, mut bits, mut channels) = (0u32, 0u16, 0u16);
+    let mut data: Option<&[u8]> = None;
+    while i + 8 <= b.len() {
+        let id = &b[i..i + 4];
+        let sz = u32::from_le_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
+        let body = b.get(i + 8..i + 8 + sz).unwrap_or(&[]);
+        match id {
+            b"fmt " if body.len() >= 16 => {
+                channels = u16::from_le_bytes([body[2], body[3]]);
+                rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
+                bits = u16::from_le_bytes([body[14], body[15]]);
+            }
+            b"data" => data = Some(body),
+            _ => {}
+        }
+        i += 8 + sz + (sz & 1);
+    }
+    let data = data.context("wav has no data chunk")?;
+    if bits != 16 {
+        return Err(anyhow!("unsupported wav bit depth {bits}"));
+    }
+    let samples: Vec<i16> = data
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    // mono-ify: average the interleaved channels
+    let pcm = if channels > 1 {
+        samples
+            .chunks(channels as usize)
+            .map(|c| (c.iter().map(|x| *x as i32).sum::<i32>() / channels as i32) as i16)
+            .collect()
+    } else {
+        samples
+    };
+    if rate == 0 {
+        return Err(anyhow!("wav has no sample rate"));
+    }
+    Ok(WavData { sample_rate: rate, pcm })
+}
+
+fn write_wav(path: &std::path::Path, rate: u32, pcm: &[i16]) -> Result<()> {
+    use std::io::Write;
+    let data_len = (pcm.len() * 2) as u32;
+    let mut f = std::fs::File::create(path).context("cannot create the wav")?;
+    f.write_all(b"RIFF")?;
+    f.write_all(&(36 + data_len).to_le_bytes())?;
+    f.write_all(b"WAVEfmt ")?;
+    f.write_all(&16u32.to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?; // PCM
+    f.write_all(&1u16.to_le_bytes())?; // mono
+    f.write_all(&rate.to_le_bytes())?;
+    f.write_all(&(rate * 2).to_le_bytes())?; // byte rate
+    f.write_all(&2u16.to_le_bytes())?; // block align
+    f.write_all(&16u16.to_le_bytes())?; // bits
+    f.write_all(b"data")?;
+    f.write_all(&data_len.to_le_bytes())?;
+    for s in pcm {
+        f.write_all(&s.to_le_bytes())?;
+    }
+    f.flush()?;
+    Ok(())
+}
+
+fn slot_samples(start: f64, end: f64, rate: u32) -> usize {
+    ((end - start).max(0.0) * rate as f64) as usize
+}
+
+/// Fits the synthesized audio into the original slot: trims past 130%, simple
+/// linear compression when slightly longer, passes through otherwise.
+fn fit_slot(pcm: &[i16], avail: usize) -> Vec<i16> {
+    if avail == 0 || pcm.len() <= avail {
+        return pcm.to_vec();
+    }
+    if pcm.len() > avail * 13 / 10 {
+        return pcm[..avail * 13 / 10].to_vec();
+    }
+    let idx = (0..avail).map(|i| ((i as f64) * (pcm.len() as f64 / avail as f64)) as usize);
+    idx.map(|i| pcm[i.min(pcm.len() - 1)]).collect()
+}
+
+#[cfg(test)]
+mod openai_tests {
+    use super::*;
+
+    #[test]
+    fn groups_words_into_segments() {
+        let mut words = Vec::new();
+        // one continuous sentence, 0.1 s steps
+        for i in 0..10 {
+            words.push((format!("w{i}"), i as f64 * 0.1, i as f64 * 0.1 + 0.1));
+        }
+        // then a gap of 2 s
+        for i in 0..5 {
+            let t = 3.0 + i as f64 * 0.1;
+            words.push((format!("x{i}"), t, t + 0.1));
+        }
+        let segs = group_segments(&words);
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].0, 0.0);
+        assert_eq!(segs[1].0, 3.0);
+    }
+
+    #[test]
+    fn wav_roundtrip() {
+        let path = std::env::temp_dir().join("vot-wav-test.wav");
+        let pcm: Vec<i16> = (0..1000u32).map(|i| (i as i16) * 3).collect();
+        write_wav(&path, 24_000, &pcm).unwrap();
+        let w = parse_wav(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(w.sample_rate, 24_000);
+        assert_eq!(w.pcm, pcm);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn fits_overlong_segment() {
+        let pcm = vec![100i16; 2000];
+        // way past the slot: trimmed to 130% of it
+        let fitted = fit_slot(&pcm, 1000);
+        assert_eq!(fitted.len(), 1300);
+        // slightly past: compressed down to the slot exactly
+        let pcm = vec![100i16; 1100];
+        let fitted = fit_slot(&pcm, 1000);
+        assert_eq!(fitted.len(), 1000);
+        // shorter: passthrough
+        assert_eq!(fit_slot(&vec![5i16; 100], 200).len(), 100);
+    }
 }

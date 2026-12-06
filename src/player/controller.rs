@@ -1821,10 +1821,10 @@ impl Player {
         }
         let Some(video) = self.video.clone() else { return };
         let s = store::settings_snapshot();
-        let configured = if s.vot_backend.as_str() == "local" {
-            !s.vot_cli_path.trim().is_empty()
-        } else {
-            !s.vot_bridge_url.trim().is_empty()
+        let configured = match s.vot_backend.as_str() {
+            "local" => !s.vot_cli_path.trim().is_empty(),
+            "openai" => !s.vot_openai_base.trim().is_empty(),
+            _ => !s.vot_bridge_url.trim().is_empty(),
         };
         if !configured {
             toast(cx, translate("Set the voice-over translation server in settings first"));
