@@ -267,11 +267,22 @@ fn ytdlp_audio(ytdlp: &str, url: &str, dir: &std::path::Path, prefix: &str) -> R
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let status = cmd
-        .status()
+    // output() с пайпами, а не status(): у GUI-родителя нет консоли и
+    // yt-dlp падает на записи прогресса в унаследованный stderr
+    let out = cmd
+        .output()
         .with_context(|| format!("cannot spawn yt-dlp: {ytdlp}"))?;
-    if !status.success() {
-        return Err(anyhow!("yt-dlp exited with {}", status.code().unwrap_or(-1)));
+    if !out.status.success() {
+        let tail: String = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .last()
+            .unwrap_or("")
+            .to_owned();
+        return Err(anyhow!(
+            "yt-dlp exited with {}: {}",
+            out.status.code().unwrap_or(-1),
+            tail
+        ));
     }
     for entry in std::fs::read_dir(dir)? {
         let e = entry?;
