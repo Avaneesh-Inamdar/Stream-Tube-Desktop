@@ -299,6 +299,11 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
         };
         let p = dir.join(format!("{video_id}-audio.{ext}"));
         download_audio(&local, &p).context("audio download failed")?;
+        let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+        eprintln!("[vot] source downloaded: {} ({} bytes, mime {})", p.display(), size, f.mime);
+        if size < 4096 {
+            eprintln!("[vot] WARNING: suspiciously small source file");
+        }
         p
     } else {
         // HLS-only: grab the playlist through the local proxy (audio-only
