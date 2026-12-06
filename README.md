@@ -385,6 +385,41 @@ Live streams are not supported. The track cache lives next to the app's data
 (`vot-bridge/cache/` on the host running the bridge, `%APPDATA%\StreamTubeot\`
 for the local backend) and is safe to clear at any time.
 
+### Design notes: from vot-cli to OpenAI compatibility
+
+For context on why the translation feature spans several components: it grew
+in layers, each one removing a dependency.
+
+1. **vot-cli** — the Yandex VOT backend through the well-known CLI. Simple,
+   but it is a local program without a server mode: embedding it means
+   process management, console windows on Windows and per-OS quirks.
+2. **vot-bridge** — wrapping vot-cli into a small HTTP service (docker-compose
+   on any LAN host) gave the client a clean contract instead of process
+   management: `POST /v1/translate` → job id → poll → `audio_url`. This is
+   where the player integration lives (EDL sources and `lavfi-complex`
+   mixing, which mpv requires as a *property* set after every loadfile —
+   and `audio-files` is unusable because path-list options split URLs at
+   the colon).
+3. **Local backend** — the same Yandex backend with vot-cli running on the
+   user's machine: no second host, at the cost of console-window handling
+   (`CREATE_NO_WINDOW`) and process timeouts in the client.
+4. **OpenAI compatibility (the pivot)** — Yandex VOT is a private API that
+   can change or refuse at any moment and locks the target language. The
+   client therefore speaks the OpenAI-compatible API instead:
+   `/audio/transcriptions` (speech-to-text with word timestamps),
+   `/chat/completions` (segment translation), `/audio/speech` (synthesis) —
+   each stage pointing at any compatible model, self-hosted or in the cloud.
+   The language pair becomes unconstrained: the STT model auto-detects the
+   source language (passed to the translator), the target is free-form.
+5. **Self-hosted dubbing stacks** — anything implementing the same three
+   endpoints can stand in for the cloud models, so a fully offline setup
+   (Vosk + a translation model + a TTS model) works through the same
+   settings.
+
+The Yandex backends remain the fastest option for popular videos; the
+OpenAI backend is the universal one. With no backend configured the app
+behaves exactly as before — all player changes are additive.
+
 ## Where things are stored
 
 History and subscriptions go in `%APPDATA%\StreamTube\streamtube.db` on
