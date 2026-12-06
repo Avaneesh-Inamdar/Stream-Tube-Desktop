@@ -273,8 +273,14 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
         .audio
         .iter()
         .max_by_key(|f| f.bitrate)
-        .or_else(|| info.muxed.iter().max_by_key(|f| f.bitrate))
-        .or_else(|| info.video.iter().max_by_key(|f| f.bitrate));
+        .or_else(|| {
+            // for transcription the smallest container with usable audio is
+            // better than the largest one
+            info.muxed
+                .iter()
+                .chain(info.video.iter())
+                .min_by_key(|f| f.bitrate)
+        });
     let dir = crate::store::data_dir().join("vot");
     std::fs::create_dir_all(&dir).context("cannot create the vot cache dir")?;
     let out_path = dir.join(format!("{video_id}.{reslang}.wav"));
@@ -470,7 +476,7 @@ fn download_audio(url: &str, path: &std::path::Path) -> Result<()> {    use std:
         .context("audio request failed")?;
     let mut body = r.body_mut();
     let mut file = std::fs::File::create(path).context("cannot create the audio temp file")?;
-    std::io::copy(&mut body.as_reader().take(512 * 1024 * 1024), &mut file)
+    std::io::copy(&mut body.as_reader().take(2 * 1024 * 1024 * 1024), &mut file)
         .context("audio read failed")?;
     Ok(())
 }
