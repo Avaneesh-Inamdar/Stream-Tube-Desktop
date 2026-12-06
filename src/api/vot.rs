@@ -252,6 +252,19 @@ fn translate_local(video_id: &str, reslang: &str) -> Result<String> {
 /// timestamps), /chat/completions (segment translation) and /audio/speech
 /// (synthesis). Language pair is unconstrained: the STT model auto-detects
 /// the source, `reslang` goes straight into the translation prompt.
+/// StreamingData отдаёт форматы и относительными путями (/hls_playlist/...)
+/// — резолвим их от origin API, как делает yt-dlp (urljoin).
+fn resolve_format_url(url: &str) -> Result<String> {
+    if url.contains("://") {
+        return Ok(url.to_owned());
+    }
+    Ok(url::Url::parse("https://www.youtube.com")
+        .context("bad origin")?
+        .join(url)
+        .context("bad format url")?
+        .to_string())
+}
+
 fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     let s = crate::store::settings_snapshot();
     let base = s.vot_openai_base.trim().trim_end_matches('/').to_owned();
@@ -302,14 +315,16 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
             "[vot][trace] source: audio={} muxed={} video={} -> picked mime={} bitrate={}",
             info.audio.len(), info.muxed.len(), info.video.len(), f.mime, f.bitrate
         );
+        let resolved = resolve_format_url(&f.url)?;
+        eprintln!("[vot][trace] source url: {resolved}");
         // аудио-форматы бывают и HLS-типа (mime audio/hls|mpegurl) — это
         // плейлист, а не медиа: такие идём через граббер сегментов
         let is_hls = f.mime.contains("hls")
             || f.mime.contains("mpegurl")
-            || f.url.contains(".m3u8")
-            || f.url.contains("/hls_playlist/");
+            || resolved.contains(".m3u8")
+            || resolved.contains("/hls_playlist/");
         if is_hls {
-            hls_to_file(&f.url, &dir, &format!("{video_id}-audio"))?
+            hls_to_file(&resolved, &dir, &format!("{video_id}-audio"))?
         } else {
             // проверенный путь фичи «Скачать аудио»: http::download_to
             let ext = if f.mime.contains("webm") {
@@ -321,7 +336,7 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
             };
             let p = dir.join(format!("{video_id}-audio.{ext}"));
             let mut file = std::fs::File::create(&p).context("cannot create the audio temp file")?;
-            crate::api::http::download_to(&f.url, &mut file, |_, _| true)
+            crate::api::http::download_to(&resolved, &mut file, |_, _| true)
                 .context("audio download failed")?;
             let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
             eprintln!("[vot] source downloaded: {} ({} bytes, mime {})", p.display(), size, f.mime);
@@ -827,6 +842,19 @@ fn fit_slot(pcm: &[i16], avail: usize) -> Vec<i16> {
 #[cfg(test)]
 mod openai_tests {
     use super::*;
+
+    #[test]
+    fn resolves_relative_format_urls_against_the_origin() {
+        assert_eq!(
+            resolve_format_url("/hls_playlist/expire/123/index.m3u8").unwrap(),
+            "https://www.youtube.com/hls_playlist/expire/123/index.m3u8"
+        );
+        assert_eq!(
+            resolve_format_url("https://rr5---sn.example.com/videoplayback/x?file=seg.ts").unwrap(),
+            "https://rr5---sn.example.com/videoplayback/x?file=seg.ts"
+        );
+        assert!(resolve_format_url("not a url at all ...").is_err() == false);
+    }
 
     #[test]
     fn picks_audio_rendition_from_master() {
