@@ -267,7 +267,9 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     // 1. Resolve streams and download something the STT endpoint can decode.
     //    Prefer a separate audio track; fall back to muxed/video containers
     //    (the transcription endpoint accepts them as-is); for HLS-only videos
-    //    yt-dlp is the only way - used when the user configured it.
+    //    the HLS grabber handles it. Signed URLs expire (~6 h), so a cached
+    //    resolution from hours ago yields 403s on segments - always re-resolve.
+    crate::api::streams::invalidate(video_id);
     let info = crate::api::streams::get_streams(video_id).context("stream resolution failed")?;
     let picked = info
         .audio
