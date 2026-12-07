@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Rational
 import android.view.OrientationEventListener
 import androidx.activity.ComponentActivity
@@ -32,6 +33,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.streamtube.app.player.PlaybackService
 import com.streamtube.app.ui.ActivityHooks
+import com.streamtube.app.ui.RotationExit
 import com.streamtube.app.ui.StreamTubeRoot
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -44,6 +46,10 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     private var pip by mutableStateOf(false)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var orientationListener: OrientationEventListener? = null
+    /** Watches for the device turned upright while a landscape video is fullscreen (#488). */
+    private var exitListener: OrientationEventListener? = null
+    private val exitFullscreenFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val exitFullscreen get() = exitFullscreenFlow
     private var fullscreen = false
     private var pipSourceRect: android.graphics.Rect? = null
 
@@ -105,10 +111,26 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         orientationListener?.disable()
+        exitListener?.disable()
+        exitListener = null
         if (on) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
-            if (!portraitVideo) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (!portraitVideo) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                if (autoRotateOn()) {
+                    val exit = RotationExit(naturalLandscape())
+                    exitListener = object : OrientationEventListener(this) {
+                        override fun onOrientationChanged(o: Int) {
+                            // auto-rotate switched off mid-fullscreen keeps the landscape lock
+                            if (o != ORIENTATION_UNKNOWN && exit.onAngle(o) && autoRotateOn()) {
+                                disable()
+                                exitFullscreenFlow.tryEmit(Unit)
+                            }
+                        }
+                    }.takeIf { it.canDetectOrientation() }?.also { it.enable() }
+                }
+            }
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
             // A tablet's natural orientation is landscape; forcing portrait on exit
@@ -219,9 +241,33 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         }
     }
 
+    // the rotation exit only listens while the app is on screen
+    override fun onPause() {
+        super.onPause()
+        exitListener?.disable()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (fullscreen) exitListener?.enable()
+    }
+
+    private fun autoRotateOn(): Boolean =
+        runCatching { Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION) == 1 }.getOrDefault(false)
+
+    /** Whether the device's 0° sensor angle is landscape (most tablets), from the display rotation. */
+    private fun naturalLandscape(): Boolean {
+        @Suppress("DEPRECATION")
+        val rotation = windowManager.defaultDisplay.rotation
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val turned = rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270
+        return landscape != turned
+    }
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipReceiver) }
         orientationListener?.disable()
+        exitListener?.disable()
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onDestroy()
     }

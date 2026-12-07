@@ -105,6 +105,8 @@ interface ActivityHooks {
     fun setFullscreen(on: Boolean, portraitVideo: Boolean)
     fun ensureMediaSession()
     fun setPipSourceRect(rect: android.graphics.Rect?) {}
+    /** Emits when the device is turned upright during landscape fullscreen (#488). */
+    val exitFullscreen: kotlinx.coroutines.flow.Flow<Unit> get() = kotlinx.coroutines.flow.emptyFlow()
 }
 
 private data class MenuTarget(val video: VideoItem, val playlistId: Long?, val fromHistory: Boolean)
@@ -232,6 +234,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         LaunchedEffect(sheet.fullscreen, portraitVideo) { hooks.setFullscreen(sheet.fullscreen, portraitVideo) }
         val orientation = LocalConfiguration.current.orientation
         var autoFullscreen by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { hooks.exitFullscreen.collect { if (sheet.fullscreen) { sheet.fullscreen = false; autoFullscreen = false } } }
         LaunchedEffect(orientation) {
             if (orientation == Configuration.ORIENTATION_LANDSCAPE && hasPlayer && sheet.progress.value > 0.5f && settings.rotateToFullscreen && !sheet.fullscreen) {
                 sheet.fullscreen = true; autoFullscreen = true
