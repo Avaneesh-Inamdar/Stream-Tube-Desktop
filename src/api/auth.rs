@@ -862,9 +862,9 @@ pub(crate) fn account_playlist_contains(session: &Arc<()>, playlist_id: &str, vi
     }
 }
 
-/// Posts a message to a live stream's chat as the signed-in account.
-pub fn send_live_chat(channel_id: &str, video_id: &str, message: &str) -> Result<()> {
-    // protobuf { 1: { 5: { 1: channel, 2: video } }, 2: 1, 3: 4 }
+/// The send_message params for a live stream's chat, built by hand:
+/// protobuf { 1: { 5: { 1: channel, 2: video } }, 2: 1, 3: 4 }, base64 twice.
+fn built_chat_params(channel_id: &str, video_id: &str) -> String {
     fn field(out: &mut Vec<u8>, tag: u8, bytes: &[u8]) {
         out.push(tag);
         let mut n = bytes.len();
@@ -885,17 +885,68 @@ pub fn send_live_chat(channel_id: &str, video_id: &str, message: &str) -> Result
     field(&mut buf, 0x0a, &inner);
     buf.extend_from_slice(&[0x10, 0x01, 0x18, 0x04]);
     let b64 = base64::engine::general_purpose::STANDARD;
-    let params = b64.encode(crate::api::http::urlencode(&b64.encode(&buf)));
-    let client_id = format!("st{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-    let r = tv_call(
-        "live_chat/send_message",
-        json!({ "params": params, "clientMessageId": client_id, "richMessage": { "textSegments": [{ "text": message }] } }),
-    )?;
-    if let Some(err) = crate::api::json::find(&r, "liveChatRestrictedParticipationRenderer").or_else(|| crate::api::json::find(&r, "errorMessage")) {
-        let t = crate::api::json::text(err.get("message").unwrap_or(err));
-        anyhow::bail!(if t.is_empty() { "YouTube did not accept the message".to_string() } else { t });
+    b64.encode(crate::api::http::urlencode(&b64.encode(&buf)))
+}
+
+/// The send params youtube.com itself gets for this account: in the watch page's
+/// chat, or else in the chat's first poll.
+fn web_chat_params(video_id: &str) -> Option<String> {
+    let find_params = |v: &Value| crate::api::json::find(v, "sendLiveChatMessageEndpoint").and_then(|e| e.get("params")).and_then(Value::as_str).map(str::to_string);
+    let next = crate::api::web::web_call("next", json!({ "videoId": video_id })).ok()?;
+    let chat = crate::api::json::find(&next, "liveChatRenderer")?;
+    if let Some(p) = find_params(chat) {
+        return Some(p);
     }
-    Ok(())
+    let token = chat.pointer("/continuations/0/reloadContinuationData/continuation").and_then(Value::as_str)?;
+    let poll = crate::api::web::web_call("live_chat/get_live_chat", json!({ "continuation": token })).ok()?;
+    find_params(&poll)
+}
+
+/// Posts a message to a live stream's chat as the signed-in account. The browser
+/// sign-in goes first, with the params youtube.com uses: YouTube answers the TV
+/// account's hand-built params with "Precondition check failed" on many streams (#481).
+pub fn send_live_chat(channel_id: &str, video_id: &str, message: &str) -> Result<()> {
+    let built = built_chat_params(channel_id, video_id);
+    let body = |params: &str| {
+        let client_id = format!("st{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        json!({ "params": params, "clientMessageId": client_id, "richMessage": { "textSegments": [{ "text": message }] } })
+    };
+    let mut attempts: Vec<(bool, String)> = Vec::new();
+    if crate::api::web::connected() {
+        if let Some(p) = web_chat_params(video_id) {
+            attempts.push((true, p));
+        }
+        attempts.push((true, built.clone()));
+    }
+    if signed_in() {
+        attempts.push((false, built));
+    }
+    anyhow::ensure!(!attempts.is_empty(), "Sign in to chat");
+    let mut last = None;
+    for (web, params) in attempts {
+        let r = if web { crate::api::web::web_call("live_chat/send_message", body(&params)) } else { tv_call("live_chat/send_message", body(&params)) };
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => {
+                last = Some(e);
+                continue;
+            }
+        };
+        if let Some(err) = crate::api::json::find(&r, "liveChatRestrictedParticipationRenderer").or_else(|| crate::api::json::find(&r, "errorMessage")) {
+            let t = crate::api::json::text(err.get("message").unwrap_or(err));
+            anyhow::bail!(if t.is_empty() { "YouTube did not accept the message".to_string() } else { t });
+        }
+        return Ok(());
+    }
+    let e = last.map(|e| format!("{e:#}")).unwrap_or_default();
+    if e.contains("FAILED_PRECONDITION") || e.contains("Precondition") || e.contains("HTTP 400") {
+        anyhow::bail!(if crate::api::web::connected() {
+            "YouTube didn't let this account chat here. The chat may be for members or subscribers only, or in slow mode."
+        } else {
+            "YouTube didn't let this account chat here. Connect your browser sign-in in Settings, then try again."
+        });
+    }
+    anyhow::bail!(if e.is_empty() { "YouTube did not accept the message".to_string() } else { e })
 }
 
 #[cfg(test)]
