@@ -368,47 +368,67 @@ fn translate_openai(video_id: &str, reslang: &str) -> Result<String> {
     let mut errors: Vec<String> = Vec::new();
     let audio_path = loop {
         if let Some(f) = picked {
+            // SABR-эра: innertube отдаёт форматы с пустыми/плейсхолдерными URL
+            // (bitrate=0) — реальных ссылок нет, качает только yt-dlp
+            let usable = f.url.len() > 32 && f.url.contains("://");
             eprintln!(
-                "[vot][trace] source: audio={} muxed={} video={} -> picked mime={} bitrate={}",
+                "[vot][trace] source: audio={} muxed={} video={} -> picked mime={} bitrate={} url usable={}",
                 info.audio.len(),
                 info.muxed.len(),
                 info.video.len(),
                 f.mime,
-                f.bitrate
+                f.bitrate,
+                usable
             );
-            let resolved = resolve_format_url(&f.url)?;
-            eprintln!("[vot][trace] source url: {resolved}");
-            // аудио-форматы бывают и HLS-типа (mime audio/hls|mpegurl) — это
-            // плейлист, а не медиа: такие идут через граббер сегментов
-            let is_hls = f.mime.contains("hls")
-                || f.mime.contains("mpegurl")
-                || resolved.contains(".m3u8")
-                || resolved.contains("/hls_playlist/");
-            if !is_hls {
-                let ext = if f.mime.contains("webm") {
-                    "webm"
-                } else if f.mime.contains("mp4") {
-                    "mp4"
-                } else {
-                    "m4a"
-                };
-                let p = dir.join(format!("{video_id}-audio.{ext}"));
-                let mut file =
-                    std::fs::File::create(&p).context("cannot create the audio temp file")?;
-                match crate::api::http::download_to(&resolved, &mut file, |_, _| true) {
-                    Ok(()) => {
-                        let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-                        eprintln!("[vot] source downloaded: {} ({} bytes)", p.display(), size);
-                        if size >= 4096 {
-                            break p;
+            if usable {
+                let resolved = resolve_format_url(&f.url)?;
+                eprintln!("[vot][trace] source url: {resolved}");
+                // аудио-форматы бывают и HLS-типа (mime audio/hls|mpegurl) — это
+                // плейлист, а не медиа: такие идут через граббер сегментов
+                let is_hls = f.mime.contains("hls")
+                    || f.mime.contains("mpegurl")
+                    || resolved.contains(".m3u8")
+                    || resolved.contains("/hls_playlist/");
+                if !is_hls {
+                    let ext = if f.mime.contains("webm") {
+                        "webm"
+                    } else if f.mime.contains("mp4") {
+                        "mp4"
+                    } else {
+                        "m4a"
+                    };
+                    let p = dir.join(format!("{video_id}-audio.{ext}"));
+                    let mut file = std::fs::File::create(&p)
+                        .context("cannot create the audio temp file")?;
+                    match crate::api::http::download_to(&resolved, &mut file, |_, _| true) {
+                        Ok(()) => {
+                            let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                            eprintln!(
+                                "[vot] source downloaded: {} ({} bytes)",
+                                p.display(),
+                                size
+                            );
+                            let mut head = Vec::new();
+                            if let Ok(mut fh) = std::fs::File::open(&p) {
+                                use std::io::Read;
+                                let _ = fh.by_ref().take(256).read_to_end(&mut head);
+                            }
+                            if size >= 4096 && looks_like_media(&head) {
+                                break p;
+                            }
+                            errors.push(format!(
+                                "direct download: not media ({} bytes, head {:02x?})",
+                                size,
+                                &head[..head.len().min(8)]
+                            ));
                         }
-                        errors
-                            .push(format!("direct download: suspiciously small file ({size} bytes)"));
+                        Err(e) => errors.push(format!("direct download: {e:#}")),
                     }
-                    Err(e) => errors.push(format!("direct download: {e:#}")),
+                } else {
+                    errors.push("direct download skipped: HLS playlist format".into());
                 }
             } else {
-                errors.push("direct download skipped: HLS playlist format".into());
+                errors.push("format has no usable url (SABR-era response)".into());
             }
         }
 
@@ -912,6 +932,20 @@ fn slot_samples(start: f64, end: f64, rate: u32) -> usize {
     ((end - start).max(0.0) * rate as f64) as usize
 }
 
+/// Плозибельная медиа-подпись скачанного файла: webm/matroska, mp4, mpeg-ts,
+/// ogg, mp3. Всё прочее (HTML-страницы ошибок, JSON) — не медиа.
+fn looks_like_media(head: &[u8]) -> bool {
+    if head.len() < 12 {
+        return false;
+    }
+    let webm = head[0..4] == [0x1A, 0x45, 0xDF, 0xA3];
+    let mp4 = &head[4..8] == b"ftyp" || &head[4..8] == b"styp";
+    let ts = head.len() > 188 && head[0] == 0x47 && head[188] == 0x47; // MPEG-TS: 0x47 каждые 188 байт
+    let ogg = &head[0..4] == b"OggS";
+    let mp3 = &head[0..3] == b"ID3" || (head[0] == 0xFF && (head[1] & 0xE0) == 0xE0);
+    webm || mp4 || ts || ogg || mp3
+}
+
 /// Fits the synthesized audio into the original slot: trims past 130%, simple
 /// linear compression when slightly longer, passes through otherwise.
 fn fit_slot(pcm: &[i16], avail: usize) -> Vec<i16> {
@@ -928,6 +962,17 @@ fn fit_slot(pcm: &[i16], avail: usize) -> Vec<i16> {
 #[cfg(test)]
 mod openai_tests {
     use super::*;
+
+    #[test]
+    fn media_signatures_are_recognized() {
+        let webm = [0x1A, 0x45, 0xDF, 0xA3, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mp4 = [0, 0, 0, 0, b'f', b't', b'y', b'p', 0, 0, 0, 0];
+        let html = b"<html lang=\"en\"><head>".to_vec();
+        assert!(looks_like_media(&webm));
+        assert!(looks_like_media(&mp4));
+        assert!(!looks_like_media(&html));
+        assert!(!looks_like_media(&[0u8; 12]));
+    }
 
     #[test]
     fn resolves_relative_format_urls_against_the_origin() {
