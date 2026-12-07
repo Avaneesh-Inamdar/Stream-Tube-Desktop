@@ -24,6 +24,19 @@ fn agent() -> &'static ureq::Agent {
     })
 }
 
+/// Для openai-бэкенда: транскрипция длинных видео идёт минутами (whisper на
+/// CPU ~3× realtime), 30-секундный глобальный таймаут рвал её посреди работы.
+fn agent_long() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(1800)))
+            .http_status_as_error(false)
+            .build()
+            .new_agent()
+    })
+}
+
 /// Turns a non-2xx response into an error carrying the server's message.
 fn http_error(r: &mut ureq::http::Response<ureq::Body>, stage: &str) -> anyhow::Error {
     let status = r.status();
@@ -691,7 +704,7 @@ fn stt(base: &str, auth: &str, model: &str, audio_path: &std::path::Path) -> Res
         "application/octet-stream",
         &bytes,
     );
-    let mut r = agent()
+    let mut r = agent_long()
         .post(&format!("{base}/audio/transcriptions"))
         .header("Authorization", auth)
         .header("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
@@ -782,7 +795,7 @@ fn chat_translate(
             { "role": "user", "content": serde_json::to_string(texts)? },
         ],
     });
-    let mut r = agent()
+    let mut r = agent_long()
         .post(&format!("{base}/chat/completions"))
         .header("Authorization", auth)
         .header("Content-Type", "application/json")
@@ -812,7 +825,7 @@ fn speech(base: &str, auth: &str, model: &str, voice: &str, text: &str) -> Resul
         "input": text,
         "response_format": "wav",
     });
-    let mut r = agent()
+    let mut r = agent_long()
         .post(&format!("{base}/audio/speech"))
         .header("Authorization", auth)
         .header("Content-Type", "application/json")
