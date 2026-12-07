@@ -49,6 +49,15 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     /** Watches for the device turned upright while a landscape video is fullscreen (#488). */
     private var exitListener: OrientationEventListener? = null
     private val exitFullscreenFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private var exitPending = false
+    // still upright a moment later: leave fullscreen, unless auto-rotate was switched off meanwhile
+    private val exitIfUpright = Runnable {
+        exitPending = false
+        if (fullscreen && autoRotateOn()) {
+            exitListener?.disable()
+            exitFullscreenFlow.tryEmit(Unit)
+        }
+    }
     override val exitFullscreen get() = exitFullscreenFlow
     private var fullscreen = false
     private var pipSourceRect: android.graphics.Rect? = null
@@ -113,19 +122,26 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         orientationListener?.disable()
         exitListener?.disable()
         exitListener = null
+        window.decorView.removeCallbacks(exitIfUpright)
+        exitPending = false
         if (on) {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
             if (!portraitVideo) {
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 if (autoRotateOn()) {
-                    val exit = RotationExit(naturalLandscape())
+                    val exit = RotationExit(naturalLandscape(), startArmed = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
                     exitListener = object : OrientationEventListener(this) {
                         override fun onOrientationChanged(o: Int) {
-                            // auto-rotate switched off mid-fullscreen keeps the landscape lock
-                            if (o != ORIENTATION_UNKNOWN && exit.onAngle(o) && autoRotateOn()) {
-                                disable()
-                                exitFullscreenFlow.tryEmit(Unit)
+                            if (o == ORIENTATION_UNKNOWN) return
+                            if (exit.onAngle(o)) {
+                                if (!exitPending) {
+                                    exitPending = true
+                                    window.decorView.postDelayed(exitIfUpright, 400)
+                                }
+                            } else {
+                                window.decorView.removeCallbacks(exitIfUpright)
+                                exitPending = false
                             }
                         }
                     }.takeIf { it.canDetectOrientation() }?.also { it.enable() }
@@ -245,6 +261,8 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     override fun onPause() {
         super.onPause()
         exitListener?.disable()
+        window.decorView.removeCallbacks(exitIfUpright)
+        exitPending = false
     }
 
     override fun onResume() {
