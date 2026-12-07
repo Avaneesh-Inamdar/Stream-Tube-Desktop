@@ -612,11 +612,15 @@ pub fn subscriptions_videos(max_pages: usize) -> Result<(Vec<VideoItem>, Option<
 
 /// Which local subscriptions came from which account, so that signing in with
 /// another account takes the previous account's channels out of the local list.
-/// Channels followed locally (signed out) are not in it and stay.
+/// Channels followed locally (signed out) are not in it and stay, and so do the
+/// ones in `local`: the account follows them too, but they were in the local list
+/// before the account's first sync, so another account must not take them away (#465).
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 struct AccountSubscriptions {
     account: String,
     channels: Vec<String>,
+    #[serde(default)]
+    local: Vec<String>,
 }
 
 const ACCOUNT_SUBSCRIPTIONS: &str = "account_subscriptions";
@@ -638,26 +642,34 @@ fn save_account_subscriptions(record: &AccountSubscriptions) {
 }
 
 /// What a sync does to the local list: the previous account's channels that the
-/// current account doesn't follow go, and the record now lists `current`'s.
-fn plan_account_switch(previous: Option<&AccountSubscriptions>, account: &str, current: &[String]) -> (Vec<String>, AccountSubscriptions) {
+/// current account doesn't follow go, unless they were followed locally before that
+/// account synced, and the record now lists `current`'s. `subscribed` is the local
+/// list as it stands before this sync.
+fn plan_account_switch(previous: Option<&AccountSubscriptions>, account: &str, current: &[String], subscribed: &dyn Fn(&str) -> bool) -> (Vec<String>, AccountSubscriptions) {
     let mut channels: Vec<String> = current.to_vec();
     let mut remove = Vec::new();
+    let local: Vec<String>;
     match previous {
         Some(prev) if prev.account != account => {
-            remove = prev.channels.iter().filter(|c| !current.contains(c)).cloned().collect();
+            remove = prev.channels.iter().filter(|c| !current.contains(c) && !prev.local.contains(c)).cloned().collect();
+            // the local list's own channels: not added by the previous account's sync
+            local = current.iter().filter(|c| subscribed(c) && (!prev.channels.contains(c) || prev.local.contains(c))).cloned().collect();
         }
         // the same account: keep what it followed before (the list YouTube
         // returns may not hold every channel) as long as it's still subscribed
         Some(prev) => {
             for c in &prev.channels {
-                if !channels.contains(c) && crate::store::is_subscribed(c) {
+                if !channels.contains(c) && subscribed(c) {
                     channels.push(c.clone());
                 }
             }
+            local = prev.local.iter().filter(|c| channels.contains(c)).cloned().collect();
         }
-        None => {}
+        None => {
+            local = current.iter().filter(|c| subscribed(c)).cloned().collect();
+        }
     }
-    (remove, AccountSubscriptions { account: account.to_string(), channels })
+    (remove, AccountSubscriptions { account: account.to_string(), channels, local })
 }
 
 /// Copies the account's subscriptions into the local list. Returns how many
@@ -669,7 +681,7 @@ pub fn sync_subscriptions() -> Result<(usize, usize)> {
     let mut removed = 0;
     if let Some(key) = &key {
         let ids: Vec<String> = chans.iter().map(|c| c.id.clone()).collect();
-        let (remove, record) = plan_account_switch(load_account_subscriptions().as_ref(), key, &ids);
+        let (remove, record) = plan_account_switch(load_account_subscriptions().as_ref(), key, &ids, &|c| crate::store::is_subscribed(c));
         if crate::perf::on() {
             eprintln!("[subs] {} from the account, {} of the previous account's removed", ids.len(), remove.len());
         }
@@ -692,8 +704,9 @@ pub fn sync_subscriptions() -> Result<(usize, usize)> {
 /// Keeps the account's record in step with a subscribe/unsubscribe made in the app.
 fn note_account_subscription(channel_id: &str, on: bool) {
     let Some(key) = account_key() else { return };
-    let mut record = load_account_subscriptions().filter(|r| r.account == key).unwrap_or_else(|| AccountSubscriptions { account: key, channels: Vec::new() });
+    let mut record = load_account_subscriptions().filter(|r| r.account == key).unwrap_or_else(|| AccountSubscriptions { account: key, ..Default::default() });
     record.channels.retain(|c| c != channel_id);
+    record.local.retain(|c| c != channel_id);
     if on {
         record.channels.push(channel_id.to_string());
     }
@@ -893,18 +906,37 @@ mod account_switch_tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    fn none(_: &str) -> bool {
+        false
+    }
+
     #[test]
     fn another_account_takes_the_previous_accounts_channels_away() {
-        let prev = AccountSubscriptions { account: "@old".into(), channels: ids(&["UCa", "UCb", "UCshared"]) };
-        let (remove, record) = plan_account_switch(Some(&prev), "@new", &ids(&["UCshared", "UCc"]));
+        let prev = AccountSubscriptions { account: "@old".into(), channels: ids(&["UCa", "UCb", "UCshared"]), local: vec![] };
+        let (remove, record) = plan_account_switch(Some(&prev), "@new", &ids(&["UCshared", "UCc"]), &none);
         assert_eq!(remove, ids(&["UCa", "UCb"]));
-        assert_eq!(record, AccountSubscriptions { account: "@new".into(), channels: ids(&["UCshared", "UCc"]) });
+        assert_eq!(record, AccountSubscriptions { account: "@new".into(), channels: ids(&["UCshared", "UCc"]), local: vec![] });
     }
 
     #[test]
     fn first_sync_removes_nothing() {
-        let (remove, record) = plan_account_switch(None, "@me", &ids(&["UCa"]));
+        let (remove, record) = plan_account_switch(None, "@me", &ids(&["UCa"]), &none);
         assert!(remove.is_empty());
         assert_eq!(record.channels, ids(&["UCa"]));
+    }
+
+    #[test]
+    fn channels_followed_before_signing_in_survive_an_account_switch() {
+        // UClocal was followed signed out, then the account turned out to follow it too
+        let mine = |c: &str| c == "UClocal";
+        let (_, first) = plan_account_switch(None, "@old", &ids(&["UClocal", "UCa"]), &mine);
+        assert_eq!(first.local, ids(&["UClocal"]));
+        // the next sync of the same account keeps knowing it
+        let (_, again) = plan_account_switch(Some(&first), "@old", &ids(&["UClocal", "UCa"]), &|c| c == "UClocal" || c == "UCa");
+        assert_eq!(again.local, ids(&["UClocal"]));
+        // another account doesn't follow it: only the account's own channel goes
+        let (remove, next) = plan_account_switch(Some(&again), "@new", &ids(&["UCb"]), &|c| c == "UClocal" || c == "UCa");
+        assert_eq!(remove, ids(&["UCa"]));
+        assert!(next.local.is_empty());
     }
 }
