@@ -111,7 +111,15 @@ class MainActivity : ComponentActivity(), ActivityHooks {
             if (!portraitVideo) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
-            if (fullscreen && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            // A tablet's natural orientation is landscape; forcing portrait on exit
+            // would leave it stuck there until the app restarts (#454). Foldables
+            // switch between phone and tablet widths, so decide from this configuration.
+            val tablet = resources.configuration.smallestScreenWidthDp >= 600
+            if (tablet) {
+                // Skip the portrait step unconditionally: the configuration may still
+                // report landscape here, and waiting for an upright tablet never ends.
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else if (fullscreen && resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 // Back to portrait now; follow the sensor again once the phone is held upright,
                 // so it doesn't flip straight back into fullscreen.
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
