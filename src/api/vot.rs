@@ -788,6 +788,9 @@ fn chat_translate(
         .header("Content-Type", "application/json")
         .send_json(&body)
         .map_err(|e| anyhow!("{e}"))?;
+    if r.status().as_u16() >= 400 {
+        return Err(http_error(&mut r, "translation"));
+    }
     let v: serde_json::Value = r.body_mut().read_json().context("invalid chat JSON")?;
     let content = v
         .get("choices")
