@@ -462,11 +462,18 @@ pub struct MenuItem {
     pub checked: Option<bool>,
     /// a line above this item separates menu groups
     pub divider: bool,
+    /// opens another menu: drawn with a chevron at the end
+    pub submenu: bool,
 }
 
 impl MenuItem {
     pub fn new(icon: &'static str, label: impl Into<SharedString>, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false }
+        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false, submenu: false }
+    }
+
+    pub fn submenu(mut self) -> Self {
+        self.submenu = true;
+        self
     }
 
     pub fn checked(mut self, on: bool) -> Self {
@@ -617,6 +624,118 @@ pub fn set_incognito(on: bool, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.set_incognito_mode(on, cx));
     }
+}
+
+/// The avatar menu, like youtube.com's.
+fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let acc = crate::api::auth::account().unwrap_or_default();
+    let label = match &acc.handle {
+        Some(h) => format!("{}  ·  {}", acc.name, h),
+        None => acc.name.clone(),
+    };
+    let handle = acc.handle.clone();
+    let items = vec![
+        MenuItem::new("circle-user", label, |_, _| {}),
+        MenuItem::new("users", t("Switch account"), move |window, cx| open_account_switcher(pos, window, cx)).submenu(),
+        MenuItem::new("square-user", t("Your channel"), move |_, cx| {
+            let Some(h) = handle.clone() else {
+                toast(cx, t("Channel handle unknown"));
+                return;
+            };
+            let url = format!("https://www.youtube.com/{}", if h.starts_with('@') { h } else { format!("@{h}") });
+            cx.spawn(async move |cx| {
+                let res = blocking(move || innertube::resolve_url(&url)).await;
+                let _ = cx.update(|cx| match res {
+                    Ok(innertube::ResolvedUrl::Channel(id)) => {
+                        if let Some(w) = cx.active_window() {
+                            let _ = w.update(cx, |_, window, cx| navigate(Route::Channel(id), window, cx));
+                        }
+                    }
+                    _ => toast(cx, t("Could not open your channel")),
+                });
+            })
+            .detach();
+        }),
+        MenuItem::new("history", t("History"), |window, cx| navigate(Route::History, window, cx)),
+        MenuItem::new("list-video", t("Playlists"), |window, cx| navigate(Route::Library, window, cx)),
+        MenuItem::new("download", t("Downloads"), |window, cx| navigate(Route::Downloads, window, cx)),
+        MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
+        MenuItem::new("refresh-cw", t("Sync subscriptions"), |_, cx| {
+            cx.spawn(async move |cx| {
+                let res = blocking(crate::api::auth::sync_subscriptions).await;
+                let _ = cx.update(|cx| {
+                    match res {
+                        Ok((0, 0)) => toast(cx, t("Subscriptions are up to date")),
+                        Ok((added, 0)) => toast(cx, tf!("Added {0} subscriptions", added)),
+                        Ok((added, removed)) => toast(cx, tf!("Added {0} subscriptions, removed {1} from the previous account", added, removed)),
+                        Err(e) => toast(cx, crate::ui::friendly_error(&e.to_string())),
+                    }
+                    cx.refresh_windows();
+                });
+            })
+            .detach();
+        }),
+        MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
+        MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
+    ];
+    open_menu(pos, items, window, cx);
+}
+
+/// youtube.com's "Switch account" page of the avatar menu: back to the menu,
+/// the accounts on this device (the active one ticked), Add account, Sign out.
+fn open_account_switcher(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let label = |a: &crate::api::auth::Account| match &a.handle {
+        Some(h) if !h.is_empty() => format!("{}  ·  {}", a.name, h),
+        _ => a.name.clone(),
+    };
+    let mut items = vec![MenuItem::new("arrow-left", t("Accounts"), move |window, cx| open_account_menu(pos, window, cx))];
+    let mut first = true;
+    if let Some(current) = crate::api::auth::account() {
+        items.push(MenuItem::new("check", label(&current), |_, _| {}).divider(true));
+        first = false;
+    }
+    for (i, other) in crate::api::auth::other_accounts().iter().enumerate() {
+        let item = MenuItem::new("circle-user", label(other), move |_, cx| switch_account(i, cx));
+        items.push(if first { item.divider(true) } else { item });
+        first = false;
+    }
+    items.push(MenuItem::new("user-plus", t("Add account"), |window, cx| open_sign_in(window, cx)).divider(true));
+    items.push(MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)));
+    open_menu(pos, items, window, cx);
+}
+
+fn switch_account(index: usize, cx: &mut App) {
+    let Some(acc) = crate::api::auth::switch_to(index) else { return };
+    toast(cx, tf!("Switched to {0}", acc.name));
+    after_account_change(cx);
+}
+
+/// What signing in does, minus the sign-in: the page, history and the local
+/// subscription list follow the newly active account.
+fn after_account_change(cx: &mut App) {
+    super::history::refresh_current(cx, false);
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| {
+            a.reload_page = true;
+            cx.notify();
+        });
+    }
+    cx.spawn(async move |cx| {
+        let _ = blocking(crate::api::auth::sync_search_history).await;
+        let res = blocking(crate::api::auth::sync_subscriptions).await;
+        let _ = cx.update(|cx| {
+            if res.is_ok() {
+                store::kv_set("subs_synced_at", &crate::api::json::now().to_string());
+                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                    app.update(cx, |a, cx| {
+                        a.reload_page = true;
+                        cx.notify();
+                    });
+                }
+            }
+        });
+    })
+    .detach();
 }
 
 pub fn open_save_dialog(v: VideoItem, window: &mut Window, cx: &mut App) {
@@ -1858,63 +1977,7 @@ impl AppView {
             .cursor_pointer()
             .hover(move |s| s.bg(p.hover))
             .child(crate::ui::avatar(acc.avatar.as_deref(), px(30.), &acc.name, cx))
-            .on_click(move |ev, window, cx| {
-                let label = match &acc.handle {
-                    Some(h) => format!("{}  ·  {}", acc.name, h),
-                    None => acc.name.clone(),
-                };
-                let handle = acc.handle.clone();
-                let items = vec![
-                    MenuItem::new("circle-user", label, |_, _| {}),
-                    MenuItem::new("square-user", t("Your channel"), move |_, cx| {
-                        let Some(h) = handle.clone() else {
-                            toast(cx, t("Channel handle unknown"));
-                            return;
-                        };
-                        let url = format!("https://www.youtube.com/{}", if h.starts_with('@') { h } else { format!("@{h}") });
-                        cx.spawn(async move |cx| {
-                            let res = blocking(move || innertube::resolve_url(&url)).await;
-                            let _ = cx.update(|cx| match res {
-                                Ok(innertube::ResolvedUrl::Channel(id)) => {
-                                    if let Some(w) = cx.active_window() {
-                                        let _ = w.update(cx, |_, window, cx| navigate(Route::Channel(id), window, cx));
-                                    }
-                                }
-                                _ => toast(cx, t("Could not open your channel")),
-                            });
-                        })
-                        .detach();
-                    }),
-                    MenuItem::new("history", t("History"), |window, cx| navigate(Route::History, window, cx)),
-                    MenuItem::new("list-video", t("Playlists"), |window, cx| navigate(Route::Library, window, cx)),
-                    MenuItem::new("download", t("Downloads"), |window, cx| navigate(Route::Downloads, window, cx)),
-                    MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
-                    MenuItem::new("refresh-cw", t("Sync subscriptions"), |_, cx| {
-                        cx.spawn(async move |cx| {
-                            let res = blocking(crate::api::auth::sync_subscriptions).await;
-                            let _ = cx.update(|cx| {
-                                match res {
-                                    Ok((0, 0)) => toast(cx, t("Subscriptions are up to date")),
-                                    Ok((added, 0)) => toast(cx, tf!("Added {0} subscriptions", added)),
-                                    Ok((added, removed)) => toast(cx, tf!("Added {0} subscriptions, removed {1} from the previous account", added, removed)),
-                                    Err(e) => toast(cx, crate::ui::friendly_error(&e.to_string())),
-                                }
-                                cx.refresh_windows();
-                            });
-                        })
-                        .detach();
-                    }),
-                    MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
-                    MenuItem::new("users", t("Switch account"), |_, cx| {
-                        sign_out(cx);
-                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-                            app.update(cx, |a, cx| a.start_sign_in(cx));
-                        }
-                    }),
-                    MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
-                ];
-                open_menu(ev.position(), items, window, cx);
-            })
+            .on_click(move |ev, window, cx| open_account_menu(ev.position(), window, cx))
             .into_any_element()
     }
 
@@ -4949,7 +5012,8 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                         .text_color(p.text)
                         .hover(move |s| s.bg(p.hover))
                         .child(icon(it.icon).size_5().text_color(p.text))
-                        .child(it.label.clone())
+                        .child(div().flex_1().child(it.label.clone()))
+                        .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)))
                         .on_click(move |_, window, cx| {
                             cx.set_global(OpenMenu(None));
                             act(window, cx);

@@ -642,10 +642,16 @@ impl SettingsPage {
         let account_ctl = if incognito {
             pill("acct-incognito-off", Some("incognito"), "Turn off Incognito", cx)
                 .on_click(|_, _, cx| crate::ui::app::set_incognito(false, cx))
+                .into_any_element()
         } else if account.is_some() {
-            pill("acct-out", Some("log-out"), "Sign out", cx).on_click(|_, _, cx| crate::ui::app::sign_out(cx))
+            div()
+                .flex()
+                .gap_2()
+                .child(pill("acct-add", Some("user-plus"), "Add account", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx)))
+                .child(pill("acct-out", Some("log-out"), "Sign out", cx).on_click(|_, _, cx| crate::ui::app::sign_out(cx)))
+                .into_any_element()
         } else {
-            pill("acct-in", Some("circle-user"), "Sign in", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx))
+            pill("acct-in", Some("circle-user"), "Sign in", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx)).into_any_element()
         };
         let account_desc = if incognito {
             match account {
