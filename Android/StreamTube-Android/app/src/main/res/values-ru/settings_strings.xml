@@ -4,7 +4,7 @@
     <string name="settings_category_general_summary">Тема, цвета, оформление, язык и регион</string>
     <string name="settings_category_content">Лента и контент</string>
     <string name="settings_category_content_summary">Фильтры для Shorts, трансляций, просмотренных видео, каналов и ключевых слов</string>
-    <string name="settings_category_player">Проигрыватель</string>
+    <string name="settings_category_player">Плеер</string>
     <string name="settings_category_player_summary">Качество, кодек, скорость, автовоспроизведение и фоновый режим</string>
     <string name="settings_category_gestures">Жесты</string>
     <string name="settings_category_gestures_summary">Двойное касание, ускорение при удержании и управление свайпами</string>

@@ -768,8 +768,11 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv, categories: List<Sett
             }
         } else {
             val words = query.trim().lowercase().split(' ').filter { it.isNotBlank() }
-            val results = categories.flatMap { cat ->
-                categoryItems(cat.key, s, env).filter { it !is PrefItem.Group && words.all { w -> it.search.lowercase().contains(w) || cat.title.lowercase().contains(w) } }.map { cat to it }
+            val index = remember(categories, s, env) {
+                categories.map { it to categoryItems(it.key, s, env) }
+            }
+            val results = index.flatMap { (cat, items) ->
+                items.filter { it !is PrefItem.Group && words.all { w -> it.search.lowercase().contains(w) || cat.title.lowercase().contains(w) } }.map { cat to it }
             }
             if (results.isEmpty()) StateMessage(Icons.Outlined.Tune, stringResource(R.string.settings_empty))
             else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
