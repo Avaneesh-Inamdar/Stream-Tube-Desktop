@@ -158,7 +158,14 @@ struct Fns {
 
 #[cfg(windows)]
 const LIBRARY_NAMES: &[&str] = &["libmpv-2.dll", "mpv-2.dll"];
-#[cfg(target_os = "macos")]
+// The dynamic loader may omit Homebrew from its search path on Apple Silicon.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const LIBRARY_NAMES: &[&str] = &[
+    "/opt/homebrew/opt/mpv/lib/libmpv.2.dylib",
+    "/opt/homebrew/lib/libmpv.2.dylib",
+    "libmpv.2.dylib",
+];
+#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
 const LIBRARY_NAMES: &[&str] = &["libmpv.2.dylib"];
 #[cfg(not(any(windows, target_os = "macos")))]
 const LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so.1", "libmpv.so"];
@@ -289,6 +296,46 @@ fn open_library(candidates: impl IntoIterator<Item = PathBuf>) -> Result<(Librar
             return Err(MISSING_WINDOWS_MPV.into());
         }
         Err(first_real_err.unwrap_or(last_err))
+    }
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod apple_silicon_loader_tests {
+    use super::{LIBRARY_NAMES, lib, open_library};
+    use std::io::Write;
+
+    #[test]
+    fn homebrew_paths_precede_the_bare_library_name() {
+        assert_eq!(
+            LIBRARY_NAMES,
+            [
+                "/opt/homebrew/opt/mpv/lib/libmpv.2.dylib",
+                "/opt/homebrew/lib/libmpv.2.dylib",
+                "libmpv.2.dylib",
+            ],
+        );
+    }
+
+    #[test]
+    fn existing_invalid_dylib_keeps_its_loader_error() {
+        let invalid = std::env::temp_dir().join(format!(
+            "streamtube-invalid-mpv-{}.dylib",
+            std::process::id()
+        ));
+        let mut file = std::fs::File::create_new(&invalid).unwrap();
+        file.write_all(b"invalid dylib").unwrap();
+        drop(file);
+
+        let result = open_library([invalid.clone(), invalid.join("libmpv.2.dylib")]);
+        std::fs::remove_file(&invalid).unwrap();
+        let error = result.err().expect("invalid playback library");
+        assert!(error.starts_with(&*invalid.to_string_lossy()), "{error}");
+    }
+
+    #[test]
+    #[ignore = "requires Homebrew mpv in /opt/homebrew"]
+    fn loads_installed_homebrew_libmpv() {
+        lib().expect("load Homebrew libmpv through the normal lookup");
     }
 }
 
