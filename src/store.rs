@@ -461,6 +461,7 @@ fn make_private(_dir: &std::path::Path) {}
 /// The "Data" folder next to the executable, when a `portable.txt` sits beside it.
 /// (The release zip's `streamtube.portable` only tells the updater how the app
 /// was installed; it doesn't move the profile.)
+#[cfg_attr(test, allow(dead_code))]
 pub fn portable_data_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
@@ -484,37 +485,45 @@ pub fn data_dir() -> PathBuf {
             let _ = std::fs::create_dir_all(&d);
             return d;
         }
-        // portable mode (#371): with a portable.txt next to the executable, everything
-        // stays in a "Data" folder beside it, so the folder can move between drives
-        // and computers
-        if let Some(d) = portable_data_dir() {
-            let _ = std::fs::create_dir_all(&d);
-            return d;
+        #[cfg(not(test))]
+        {
+            system_data_dir()
         }
-        let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-        let d = base.join("StreamTube");
-        // carry over data from the app's previous name
-        let old = base.join("Ferrotube");
-        if !d.exists() && old.exists() {
-            let _ = std::fs::rename(&old, &d);
-        }
-        let _ = std::fs::create_dir_all(&d);
-        make_private(&d);
-        // A -wal/-shm left without its database belongs to some other copy of it;
-        // SQLite would replay it onto whatever database is put there next and
-        // damage it, so drop it before anything opens the database.
-        if !d.join("streamtube.db").exists() {
-            let _ = std::fs::remove_file(d.join("streamtube.db-wal"));
-            let _ = std::fs::remove_file(d.join("streamtube.db-shm"));
-        }
-        if !d.join("streamtube.db").exists() && d.join("ferrotube.db").exists() {
-            for ext in ["", "-wal", "-shm"] {
-                let _ = std::fs::rename(d.join(format!("ferrotube.db{ext}")), d.join(format!("streamtube.db{ext}")));
-            }
-        }
-        d
     })
     .clone()
+}
+
+#[cfg(not(test))]
+fn system_data_dir() -> PathBuf {
+    // portable mode (#371): with a portable.txt next to the executable, everything
+    // stays in a "Data" folder beside it, so the folder can move between drives
+    // and computers
+    if let Some(d) = portable_data_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        return d;
+    }
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let d = base.join("StreamTube");
+    // carry over data from the app's previous name
+    let old = base.join("Ferrotube");
+    if !d.exists() && old.exists() {
+        let _ = std::fs::rename(&old, &d);
+    }
+    let _ = std::fs::create_dir_all(&d);
+    make_private(&d);
+    // A -wal/-shm left without its database belongs to some other copy of it;
+    // SQLite would replay it onto whatever database is put there next and
+    // damage it, so drop it before anything opens the database.
+    if !d.join("streamtube.db").exists() {
+        let _ = std::fs::remove_file(d.join("streamtube.db-wal"));
+        let _ = std::fs::remove_file(d.join("streamtube.db-shm"));
+    }
+    if !d.join("streamtube.db").exists() && d.join("ferrotube.db").exists() {
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::rename(d.join(format!("ferrotube.db{ext}")), d.join(format!("streamtube.db{ext}")));
+        }
+    }
+    d
 }
 
 const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);

@@ -144,7 +144,6 @@ pub struct Player {
     playback_timing: Option<(&'static str, Instant)>,
     recovering_picture: bool,
     pub channel_id: Option<String>,
-    pub last_activity: std::time::Instant,
     pub audio_track: Option<String>,
     /// "Stats for nerds" overlay
     pub show_stats: bool,
@@ -352,7 +351,6 @@ impl Player {
             playback_timing: None,
             recovering_picture: false,
             channel_id: None,
-            last_activity: std::time::Instant::now(),
             audio_track: None,
             show_stats: false,
         }
