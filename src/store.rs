@@ -156,6 +156,7 @@ pub struct Settings {
     pub aspect_mode: String,
     /// keep page scrollbars on screen instead of showing them on hover
     pub always_scrollbars: bool,
+    pub middle_click_scroll: bool,
     /// show the video title in the upper-left corner of the player when controls are visible
     pub show_player_title: bool,
     /// group subscriptions feed videos into day buckets (Today, Yesterday, ...)
@@ -226,6 +227,7 @@ impl Default for Settings {
             annotations: true,
             aspect_mode: "original".into(),
             always_scrollbars: false,
+            middle_click_scroll: false,
             dearrow_titles: false,
             dearrow_thumbnails: false,
             ryd: true,

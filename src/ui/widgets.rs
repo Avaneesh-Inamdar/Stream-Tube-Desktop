@@ -3,7 +3,9 @@ use super::*;
 use crate::api::types::DescriptionLink;
 use crate::i18n::{t, tf};
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarHandle, ScrollbarMode};
+use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 pub enum Load<T> {
     Loading,
@@ -74,14 +76,15 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
 ) -> impl IntoElement + use<H, E> {
     let shared: Rc<dyn PageScrollHandle> = Rc::new(handle.clone());
     ACTIVE_PAGE.with(|a| *a.borrow_mut() = Some((id, shared.clone())));
-    let mode = if crate::store::settings_snapshot().always_scrollbars { ScrollbarMode::Always } else { ScrollbarMode::Hover };
+    let settings = crate::store::settings_snapshot();
+    let mode = if settings.always_scrollbars { ScrollbarMode::Always } else { ScrollbarMode::Hover };
     div()
         .id(id)
         .relative()
         .size_full()
         .overflow_hidden()
         // Update the scroll position before the content reads it for this frame.
-        .child(smooth_scroll(id, shared))
+        .child(smooth_scroll(id, shared.clone()))
         .child(content)
         // Keep the scrollbar overlay in viewport coordinates as the content moves underneath it.
         .when(!window.is_inspector_picking(cx), |page| {
@@ -89,6 +92,181 @@ pub fn scroll_viewport<H: PageScrollHandle + Clone + 'static, E: IntoElement>(
                 Scrollbar::vertical(handle).id("page-scrollbar").mode(mode).viewport_from_layout(),
             ))
         })
+        .when(settings.middle_click_scroll && !window.is_inspector_picking(cx), |page| {
+            autoscroll(page, id, shared, window, cx)
+        })
+}
+
+#[derive(Clone, Copy)]
+struct Autoscroll {
+    origin: Point<Pixels>,
+    last: Instant,
+    mode: AutoscrollMode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AutoscrollMode {
+    Pressed,
+    Held,
+    Latched,
+}
+
+fn autoscroll(
+    page: Stateful<Div>,
+    id: &'static str,
+    handle: Rc<dyn PageScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    const DEAD_ZONE: f32 = 10.;
+    let state = window
+        .use_keyed_state(id, cx, |_, _| Rc::new(Cell::new(None::<Autoscroll>)))
+        .read(cx)
+        .clone();
+    let start = state.clone();
+    let start_handle = handle.clone();
+    let Pal { surface, text, .. } = pal(cx);
+
+    let press = state.clone();
+    let press_handle = handle.clone();
+    let press_scroll = move |event: &MouseDownEvent, window: &mut Window, _: &mut App| {
+        if scroll_limit(press_handle.as_ref()) > px(0.) {
+            press.set(Some(Autoscroll {
+                origin: event.position,
+                last: Instant::now(),
+                mode: AutoscrollMode::Pressed,
+            }));
+            window.refresh();
+        }
+    };
+    let start_scroll = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+        let ClickEvent::Mouse(click) = event else {
+            return;
+        };
+        if click.down.button == MouseButton::Middle
+            && click.up.button == MouseButton::Middle
+            && scroll_limit(start_handle.as_ref()) > px(0.)
+        {
+            start.set(Some(Autoscroll {
+                origin: click.up.position,
+                last: Instant::now(),
+                mode: AutoscrollMode::Latched,
+            }));
+            GLIDES.with(|g| g.borrow_mut().remove(id));
+            cx.stop_propagation();
+            window.refresh();
+        }
+    };
+    let marker = canvas(
+        {
+            let state = state.clone();
+            move |_, window, _| {
+                let mut scroll = state.get()?;
+                if !window.is_window_active() {
+                    state.set(None);
+                    return None;
+                }
+                let now = Instant::now();
+                let distance: f32 = (window.mouse_position().y - scroll.origin.y).into();
+                if scroll.mode == AutoscrollMode::Pressed {
+                    // A plain middle-click still belongs to the card under the pointer.
+                    if distance.abs() <= DEAD_ZONE {
+                        return None;
+                    }
+                    scroll.mode = AutoscrollMode::Held;
+                    GLIDES.with(|g| g.borrow_mut().remove(id));
+                }
+                let elapsed = now.duration_since(scroll.last).as_secs_f32().min(0.05);
+                scroll.last = now;
+                state.set(Some(scroll));
+
+                let speed =
+                    distance.signum() * ((distance.abs() - DEAD_ZONE).max(0.) * 10.).min(1600.);
+                let offset = handle.offset();
+                let y =
+                    (offset.y - px(speed * elapsed)).clamp(-scroll_limit(handle.as_ref()), px(0.));
+                if y != offset.y {
+                    handle.set_offset(point(offset.x, y));
+                    window.request_animation_frame();
+                }
+                Some(scroll.origin)
+            }
+        },
+        move |_, origin, window, _| {
+            if state.get().is_none() {
+                return;
+            }
+            if let Some(origin) = origin {
+                window.paint_quad(quad(
+                    Bounds::new(origin - point(px(14.), px(14.)), size(px(28.), px(28.))),
+                    px(14.),
+                    surface,
+                    px(1.),
+                    text.opacity(0.7),
+                    BorderStyle::default(),
+                ));
+                window.paint_quad(quad(
+                    Bounds::new(origin - point(px(1.5), px(1.5)), size(px(3.), px(3.))),
+                    px(1.5),
+                    text,
+                    px(0.),
+                    transparent_black(),
+                    BorderStyle::default(),
+                ));
+                let mut arrows = PathBuilder::fill();
+                for direction in [-1., 1.] {
+                    arrows.move_to(origin + point(px(0.), px(direction * 9.)));
+                    arrows.line_to(origin + point(px(-4.), px(direction * 4.)));
+                    arrows.line_to(origin + point(px(4.), px(direction * 4.)));
+                    arrows.close();
+                }
+                if let Ok(path) = arrows.build() {
+                    window.paint_path(path, text);
+                }
+            }
+
+            let cancel = state.clone();
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
+                if phase.capture()
+                    && cancel
+                        .get()
+                        .is_some_and(|s| s.mode == AutoscrollMode::Latched)
+                {
+                    cancel.set(None);
+                    cx.stop_propagation();
+                    window.refresh();
+                }
+            });
+            let release = state.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase.capture()
+                    && event.button == MouseButton::Middle
+                    && let Some(scroll) = release.get()
+                    && scroll.mode != AutoscrollMode::Latched
+                {
+                    release.set(None);
+                    window.refresh();
+                    if scroll.mode == AutoscrollMode::Held {
+                        cx.stop_propagation();
+                    }
+                }
+            });
+            let cancel = state.clone();
+            window.on_mouse_event(move |_: &ScrollEvent, phase, window, _| {
+                if phase.capture() && cancel.take().is_some() {
+                    window.refresh();
+                }
+            });
+            window.on_mouse_event(|_: &MouseMoveEvent, phase, window, _| {
+                if phase.capture() {
+                    window.refresh();
+                }
+            });
+        },
+    );
+    page.on_mouse_down(MouseButton::Middle, press_scroll)
+        .on_aux_click(start_scroll)
+        .child(marker.absolute().inset_0())
 }
 
 pub trait PageScrollHandle: ScrollbarHandle {
