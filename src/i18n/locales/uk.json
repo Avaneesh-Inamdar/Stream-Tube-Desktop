@@ -135,7 +135,7 @@
   "Full-height theater mode": "На всю висоту в режимі кінотеатру",
   "Fit the video in the space below the top bar and tabs.": "Відео вписується в область під верхньою панеллю та вкладками.",
   "Default quality": "Якість за замовчуванням",
-  "Maximum resolution to start videos at": "Максимальна роздільність на початку відтворення відео",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "Максимальна роздільна здатність під час запуску відео. Вище 4K відео зменшується до 4K",
   "Preferred codec": "Бажаний кодек",
   "Default speed": "Типова швидкість",
   "Remember speed per channel": "Запам’ятовувати швидкість для кожного каналу",

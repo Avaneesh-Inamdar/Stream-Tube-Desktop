@@ -135,7 +135,7 @@
   "Full-height theater mode": "Кинотеатр режимінде толық биіктік",
   "Fit the video in the space below the top bar and tabs.": "Бейнені жоғарғы жолақ пен қойындылардың астындағы орынға сыйғызады.",
   "Default quality": "Әдепкі сапа",
-  "Maximum resolution to start videos at": "Бейнені ойната бастағандағы ең жоғары ажыратымдылық",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "Видеоларды бастау үшін максималды ажыратымдылық. 4K-дан асатын бейнелер 4K-ға кішірейтіледі",
   "Preferred codec": "Қалаулы кодек",
   "Default speed": "Әдетті жылдамдығы",
   "Remember speed per channel": "Әр арнаның жылдамдығын есте сақтау",

@@ -135,7 +135,7 @@
   "Full-height theater mode": "劇院模式使用完整高度",
   "Fit the video in the space below the top bar and tabs.": "將影片縮放至頂端列和分頁下方的區域。",
   "Default quality": "預設畫質",
-  "Maximum resolution to start videos at": "開始播放影片時使用的最高解析度",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "啟動影片時的最高解析度。高於 4K 的影片會縮小到 4K",
   "Preferred codec": "偏好的編解碼器",
   "Default speed": "默認速度",
   "Remember speed per channel": "記住各頻道的播放速度",

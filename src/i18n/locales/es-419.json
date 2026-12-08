@@ -135,7 +135,7 @@
   "Full-height theater mode": "Modo cine a toda altura",
   "Fit the video in the space below the top bar and tabs.": "Ajusta el video al espacio debajo de la barra superior y las pestañas.",
   "Default quality": "Calidad predeterminada",
-  "Maximum resolution to start videos at": "Resolución máxima con la que iniciar los videos",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "Resolución máxima para iniciar los videos. Por encima de 4K, los videos se reducen a 4K",
   "Preferred codec": "Códec preferido",
   "Default speed": "Velocidad predeterminada",
   "Remember speed per channel": "Recordar la velocidad por canal",

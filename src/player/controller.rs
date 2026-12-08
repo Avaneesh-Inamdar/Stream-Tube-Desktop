@@ -91,6 +91,9 @@ pub struct Player {
     pub volume: f64,
     pub muted: bool,
     pub speed: f64,
+    /// Frame rate of the file mpv plays, kept from the `container-fps` event so
+    /// the quality readout does not query mpv on every render.
+    fps: f64,
     keyboard_feedback: Option<(KeyboardFeedback, Task<()>)>,
     /// counts feedback shown, so each one starts its animation afresh
     feedback_serial: u64,
@@ -310,6 +313,7 @@ impl Player {
             volume: s.volume,
             muted: false,
             speed: s.default_speed,
+            fps: 0.0,
             boost: None,
             keyboard_feedback: None,
             feedback_serial: 0,
@@ -662,6 +666,8 @@ impl Player {
                 }
             }
             MpvEvent::FileLoaded => {
+                // one read per file: the property event keeps it current afterwards
+                self.fps = self.mpv.as_ref().and_then(|m| m.get_f64("container-fps")).unwrap_or(0.0);
                 if self.video.as_ref().is_some_and(|v| v.is_short) {
                     self.cache_time = 0.0;
                 }
@@ -765,6 +771,7 @@ impl Player {
                     }
                     ("speed", PropValue::Double(s)) => self.speed = s,
                     ("volume", PropValue::Double(v)) => self.volume = v,
+                    ("container-fps", PropValue::Double(f)) => self.fps = f,
                     // a SponsorBlock mute segment isn't the user muting: keep `muted` the
                     // user's own choice, or leaving the segment never unmutes (#322)
                     ("mute", PropValue::Flag(m)) if !self.muted_by_sb => self.muted = m,
@@ -1466,6 +1473,7 @@ impl Player {
         self.cache_time = 0.0;
         self.preloaded_until = 0.0;
         self.frame_progress = None;
+        self.fps = 0.0;
         self.set_playback_ready(false, cx);
         let (Some(mpv), Some(info)) = (self.mpv.clone(), self.streams.clone()) else { return };
         if let Some(("open", started)) = self.playback_timing {
@@ -1748,14 +1756,10 @@ impl Player {
     }
 
     pub fn available_qualities(&self) -> Vec<u32> {
-        let mut q: Vec<u32> = self
-            .streams
+        self.streams
             .as_ref()
-            .map(|s| s.video.iter().filter(|f| f.height > 0).map(streams::fmt_class).collect())
-            .unwrap_or_default();
-        q.sort_unstable_by(|a, b| b.cmp(a));
-        q.dedup();
-        q
+            .map(|s| quality_options(s).into_iter().map(|(q, _)| q).collect())
+            .unwrap_or_default()
     }
 
     pub fn audio_tracks(&self) -> Vec<String> {
@@ -1774,6 +1778,19 @@ impl Player {
             return 0;
         }
         streams::quality_class(self.video_size.0 as u32, self.video_size.1 as u32)
+    }
+
+    /// Frame rate mpv is playing, for the "60fps" quality readout.
+    pub fn current_fps(&self) -> f64 {
+        self.fps
+    }
+
+    /// Highest frame rate offered at a quality class, for the quality menu.
+    pub fn quality_fps(&self, q: u32) -> f64 {
+        self.streams
+            .as_ref()
+            .and_then(|s| quality_options(s).into_iter().find(|(class, _)| *class == q).map(|(_, fps)| fps))
+            .unwrap_or(0.0)
     }
 
     /// Playback details for the "Stats for nerds" overlay, read from mpv.
@@ -2337,6 +2354,7 @@ impl Player {
         self.video = None;
         self.streams = None;
         self.loading = false;
+        self.fps = 0.0;
         self.autoplay_next = None;
         self.played_before.clear();
         self.reset_queue();
@@ -2803,6 +2821,63 @@ fn premature_eof(position: f64, duration: f64) -> bool {
         && duration.is_finite()
         && duration > 0.0
         && duration - position > (duration * 0.02).clamp(1.0, 2.0)
+}
+
+/// Formats the quality menu can offer: adaptive video when the response has
+/// it, otherwise the muxed ones (yt-dlp or a response with no video-only
+/// tracks). Mixed lists stay on the adaptive formats, which is what playback
+/// picks whenever they exist.
+fn quality_formats(info: &StreamInfo) -> &[StreamFormat] {
+    if info.video.is_empty() { &info.muxed } else { &info.video }
+}
+
+/// One (class, highest frame rate) entry per resolution, best first.
+fn quality_options(info: &StreamInfo) -> Vec<(u32, f64)> {
+    let mut options: Vec<(u32, f64)> = Vec::new();
+    for f in quality_formats(info).iter().filter(|f| f.height > 0) {
+        let class = streams::fmt_class(f);
+        match options.iter_mut().find(|(q, _)| *q == class) {
+            Some((_, fps)) => *fps = fps.max(f.fps as f64),
+            None => options.push((class, f.fps as f64)),
+        }
+    }
+    options.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    options
+}
+
+#[cfg(test)]
+mod quality_options_tests {
+    use super::{quality_formats, quality_options};
+    use crate::api::types::{StreamFormat, StreamInfo};
+
+    fn fmt(height: u32, fps: u32) -> StreamFormat {
+        StreamFormat { height, width: height * 16 / 9, fps, ..Default::default() }
+    }
+
+    #[test]
+    fn adaptive_formats_fill_the_menu_and_win_over_muxed() {
+        let info = StreamInfo {
+            video: vec![fmt(1080, 60), fmt(720, 30), fmt(1080, 30)],
+            muxed: vec![fmt(360, 30)],
+            ..Default::default()
+        };
+        assert_eq!(quality_formats(&info).len(), 3);
+        assert_eq!(quality_formats(&info)[0].height, 1080);
+        assert_eq!(quality_options(&info), vec![(1080, 60.0), (720, 30.0)]);
+    }
+
+    #[test]
+    fn muxed_formats_fill_the_menu_without_adaptive_video() {
+        let info = StreamInfo { muxed: vec![fmt(720, 30), fmt(1080, 60), fmt(1080, 30)], ..Default::default() };
+        assert_eq!(quality_formats(&info).len(), 3);
+        assert_eq!(quality_formats(&info)[0].height, 720);
+        assert_eq!(quality_options(&info), vec![(1080, 60.0), (720, 30.0)]);
+    }
+
+    #[test]
+    fn an_empty_response_offers_nothing() {
+        assert!(quality_options(&StreamInfo::default()).is_empty());
+    }
 }
 
 #[cfg(test)]
