@@ -113,6 +113,8 @@
   "Start page": "Strona startowa",
   "Interface size": "Rozmiar interfejsu",
   "Always show scrollbars": "Zawsze pokazuj paski przewijania",
+  "Smooth scrolling": "Płynne przewijanie",
+  "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable": "Płynnie przesuwaj stronę po każdym obrocie kółka myszy lub naciśnięciu klawisza przewijania. Wyłącz, jeśli ruch jest niekomfortowy",
   "Minimize to tray": "Minimalizuj do zasobnika",
   "Keep Stream Tube open in the Windows notification area when you minimize or close it": "Pozostawiaj Stream Tube w zasobniku Windows po zminimalizowaniu lub zamknięciu",
   "Otherwise they appear when the pointer is over a page. Drag one, or click its track, to scroll": "W przeciwnym razie pojawiają się, gdy wskaźnik jest nad stroną. Przeciągnij pasek lub kliknij jego tor, aby przewinąć",
@@ -135,7 +137,7 @@
   "Full-height theater mode": "Tryb kinowy na pełną wysokość",
   "Fit the video in the space below the top bar and tabs.": "Dopasuj film do obszaru pod górnym paskiem i kartami.",
   "Default quality": "Domyślna jakość",
-  "Maximum resolution to start videos at": "Maksymalna rozdzielczość przy uruchamianiu filmów",
+  "Maximum resolution to start videos at. Above 4K, videos are scaled down to 4K": "Maksymalna rozdzielczość przy uruchamianiu filmów. Powyżej 4K filmy są skalowane w dół do 4K",
   "Preferred codec": "Preferowany kodek",
   "Default speed": "Domyślna prędkość",
   "Remember speed per channel": "Pamiętaj prędkość dla każdego kanału",
@@ -363,6 +365,9 @@
   "Download": "Pobierz",
   "1080p (recommended)": "1080p (zalecane)",
   "MP4 (H.264 + AAC, 1080p)": "MP4 (H.264 + AAC, 1080p)",
+  "MP4 (H.264 + AAC, 720p)": "MP4 (H.264 + AAC, 720p)",
+  "MP4 (H.264 + AAC, 480p)": "MP4 (H.264 + AAC, 480p)",
+  "MP4 (H.264 + AAC, 360p)": "MP4 (H.264 + AAC, 360p)",
   "Best available (up to 4K, large files)": "Najlepsza dostępna (do 4K, duże pliki)",
   "Up to 720p": "Do 720p",
   "Up to 480p": "Do 480p",
@@ -956,5 +961,9 @@
   "Turn off Incognito to post comments": "Wyłącz tryb incognito, aby dodawać komentarze",
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube zablokował anonimowe odtwarzanie tego filmu. Wyłącz tryb incognito, aby odtworzyć go na swoim koncie.",
   "Delete downloaded installer after update": "Usuń pobrany instalator po aktualizacji",
-  "Frees disk space once the update finishes installing": "Zwalnia miejsce na dysku po zakończeniu instalacji aktualizacji"
+  "Frees disk space once the update finishes installing": "Zwalnia miejsce na dysku po zakończeniu instalacji aktualizacji",
+  "Full-resolution rendering": "Renderowanie w pełnej rozdzielczości",
+  "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU": "Renderuj wideo w jego natywnym rozmiarze, do 4K, zamiast zmniejszać je do rozmiaru odtwarzacza. Wyraźniejszy obraz, ale większe zużycie CPU i GPU",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Minimalizuj do miniodtwarzacza / obrazu w obrazie po zamknięciu filmu",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Kontynuuj odtwarzanie w miniodtwarzaczu po opuszczeniu strony filmu lub zamknięciu karty. Wył.: zatrzymaj odtwarzanie."
 }
