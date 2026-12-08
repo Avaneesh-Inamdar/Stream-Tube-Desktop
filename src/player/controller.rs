@@ -1,4 +1,5 @@
 //! Player controller: owns the mpv instance, stream selection, SponsorBlock, queue and progress.
+use super::compressor::{self, Strength};
 use super::mpv::{Mpv, MpvEvent, PropValue};
 use crate::i18n::{t as translate, tf};
 use crate::api::services::{self, Segment};
@@ -89,6 +90,10 @@ pub struct Player {
     preloaded_until: f64,
     pub volume: f64,
     pub muted: bool,
+    pub compressor_enabled: bool,
+    pub compressor_strength: Strength,
+    compressor_override: Option<bool>,
+    last_global_compressor: bool,
     pub speed: f64,
     keyboard_feedback: Option<(KeyboardFeedback, Task<()>)>,
     /// counts feedback shown, so each one starts its animation afresh
@@ -275,6 +280,177 @@ mod audio_filter_tests {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CompressorWrite {
+    None,
+    Channel(bool),
+    Global(bool),
+}
+
+fn apply_compressor_toggle(
+    override_enabled: &mut Option<bool>,
+    last_global: &mut bool,
+    enabled: bool,
+    incognito: bool,
+    remember_per_channel: bool,
+    has_channel: bool,
+) -> CompressorWrite {
+    if incognito {
+        *override_enabled = Some(enabled);
+        CompressorWrite::None
+    } else if remember_per_channel {
+        if has_channel {
+            *override_enabled = None;
+            CompressorWrite::Channel(enabled)
+        } else {
+            *override_enabled = Some(enabled);
+            CompressorWrite::None
+        }
+    } else {
+        *override_enabled = None;
+        *last_global = enabled;
+        CompressorWrite::Global(enabled)
+    }
+}
+
+fn take_pending_channel_compressor_write(
+    override_enabled: &mut Option<bool>,
+    incognito: bool,
+    remember_per_channel: bool,
+    has_channel: bool,
+) -> Option<bool> {
+    if !incognito && remember_per_channel && has_channel {
+        override_enabled.take()
+    } else {
+        None
+    }
+}
+
+fn sync_compressor_override(
+    override_enabled: &mut Option<bool>,
+    last_global: &mut bool,
+    global_enabled: bool,
+) {
+    if global_enabled != *last_global {
+        *last_global = global_enabled;
+        *override_enabled = None;
+    }
+}
+
+#[cfg(test)]
+mod compressor_override_tests {
+    use super::{
+        CompressorWrite, apply_compressor_toggle, sync_compressor_override,
+        take_pending_channel_compressor_write,
+    };
+    use crate::store;
+
+    #[test]
+    fn incognito_toggle_skips_writes_and_survives_settings_and_tab_sync() {
+        for (remember_per_channel, has_channel) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let mut ov = None;
+            let mut last_global = false;
+            let write = apply_compressor_toggle(
+                &mut ov,
+                &mut last_global,
+                true,
+                true,
+                remember_per_channel,
+                has_channel,
+            );
+            assert_eq!(write, CompressorWrite::None);
+            assert_eq!(ov, Some(true));
+            assert!(!last_global);
+
+            // Late channel_id resolution in Incognito must neither write nor clear the override.
+            assert_eq!(
+                take_pending_channel_compressor_write(&mut ov, true, remember_per_channel, true),
+                None
+            );
+            assert_eq!(ov, Some(true));
+
+            // Unrelated apply_settings or another tab changing strength keeps global unchanged.
+            sync_compressor_override(&mut ov, &mut last_global, false);
+            assert_eq!(ov, Some(true));
+            assert!(ov.unwrap_or(false));
+        }
+    }
+
+    #[test]
+    fn early_toggle_before_channel_id_resolves_persists_to_channel_without_mutating_global() {
+        let ch = "UCearly_comp_toggle_test_1";
+        let global_before = store::settings_snapshot().audio_compressor;
+        store::set_channel_compressor(ch, false);
+
+        let mut ov = None;
+        let mut last_global = global_before;
+        // Toggle before channel_id resolves: stay ephemeral, do not mutate global settings.
+        let write = apply_compressor_toggle(&mut ov, &mut last_global, true, false, true, false);
+        assert_eq!(write, CompressorWrite::None);
+        assert_eq!(ov, Some(true));
+        assert_eq!(last_global, global_before);
+
+        // Unrelated settings change or None channel_id keeps the pending override intact.
+        sync_compressor_override(&mut ov, &mut last_global, global_before);
+        assert_eq!(
+            take_pending_channel_compressor_write(&mut ov, false, true, false),
+            None
+        );
+        assert_eq!(ov, Some(true));
+
+        // Once channel_id arrives, persist the override to that channel instead of letting
+        // the old channel row clobber it.
+        let pending = take_pending_channel_compressor_write(&mut ov, false, true, true);
+        assert_eq!(pending, Some(true));
+        assert_eq!(ov, None);
+        store::set_channel_compressor(ch, pending.unwrap());
+        assert_eq!(store::channel_compressor(ch), Some(true));
+        assert_eq!(store::settings_snapshot().audio_compressor, global_before);
+
+        store::clear_channel_compressor(ch);
+    }
+
+    #[test]
+    fn explicit_global_settings_toggle_clears_override_and_updates_active_players() {
+        let mut ov = Some(true);
+        let mut last_global = false;
+
+        // Global switch flipped ON in Settings: clears override and syncs last_global.
+        sync_compressor_override(&mut ov, &mut last_global, true);
+        assert_eq!(ov, None);
+        assert!(last_global);
+
+        // Global switch flipped back OFF in Settings: active player updates to OFF.
+        sync_compressor_override(&mut ov, &mut last_global, false);
+        assert_eq!(ov, None);
+        assert!(!last_global);
+
+        // Normal-mode toggle when per-channel memory is off writes global and updates last_global.
+        let mut tab1_ov = None;
+        let mut tab1_last_global = false;
+        let mut tab2_ov = Some(false);
+        let mut tab2_last_global = false;
+        let write = apply_compressor_toggle(
+            &mut tab1_ov,
+            &mut tab1_last_global,
+            true,
+            false,
+            false,
+            true,
+        );
+        assert_eq!(write, CompressorWrite::Global(true));
+        assert_eq!(tab1_ov, None);
+        assert!(tab1_last_global);
+
+        // Syncing tab2 sees global changed from false -> true and clears tab2's stale override.
+        sync_compressor_override(&mut tab2_ov, &mut tab2_last_global, true);
+        assert_eq!(tab2_ov, None);
+        assert!(tab2_last_global);
+    }
+}
+
 impl Player {
     fn new(cx: &mut Context<Self>) -> Self {
         let s = store::settings_snapshot();
@@ -306,6 +482,10 @@ impl Player {
             preloaded_until: 0.0,
             volume: s.volume,
             muted: false,
+            compressor_enabled: s.audio_compressor,
+            compressor_strength: Strength::parse(&s.audio_compressor_strength),
+            compressor_override: None,
+            last_global_compressor: s.audio_compressor,
             speed: s.default_speed,
             boost: None,
             keyboard_feedback: None,
@@ -512,7 +692,7 @@ impl Player {
         let mut opts_owned: Vec<(String, String)> = opts.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         opts_owned.push((
             "af".into(),
-            audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
+            self.audio_filter_chain(&s.eq_preset, s.normalize_volume),
         ));
         // Embedded libmpv can have no default cache directory.
         let cache_dir = store::data_dir().join("playback-cache");
@@ -1195,6 +1375,11 @@ impl Player {
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
+        self.channel_id = video.channel_id.clone().filter(|id| !id.is_empty());
+        self.compressor_override = None;
+        self.last_global_compressor = store::settings_snapshot().audio_compressor;
+        self.compressor_enabled = store::effective_compressor(self.channel_id.as_deref());
+        let reuse_engine = self.mpv.is_some();
         let Some(mpv) = self.ensure_mpv(cx) else {
             self.video = Some(video);
             self.sync_idle(cx);
@@ -1228,7 +1413,6 @@ impl Player {
         self.endscreen = Arc::new(Vec::new());
         self.ambient = None;
         self.auto_crop = Default::default();
-        self.channel_id = video.channel_id.clone();
         self.audio_track = None;
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
@@ -1237,6 +1421,9 @@ impl Player {
         // mpv can still redraw the stopped video's last picture (when the player moves to
         // another page's slot, say): hold it back until the new video's first picture
         self.hold_picture = Some(mpv.presented_frames());
+        if reuse_engine {
+            self.apply_audio_filters();
+        }
         store::history_add(&video);
         self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), serial);
         self.sync_idle(cx);
@@ -1307,7 +1494,7 @@ impl Player {
                             }
                         }
                         if p.channel_id.is_none() && !info.channel_id.is_empty() {
-                            p.channel_id = Some(info.channel_id.clone());
+                            p.set_channel_id(Some(info.channel_id.clone()));
                         }
                         p.storyboard = info.storyboard.clone();
                         let endscreen = info.endscreen.clone();
@@ -1467,7 +1654,10 @@ impl Player {
         let s = store::settings_snapshot();
         // The static loudness offset belongs to this video, so refresh the
         // filter chain before a new file starts; it costs no lookahead.
-        mpv.set("af", &audio_filter(&s.eq_preset, s.normalize_volume, info.loudness_db));
+        mpv.set(
+            "af",
+            &self.audio_filter_chain(&s.eq_preset, s.normalize_volume),
+        );
         let is_short = self.video.as_ref().is_some_and(|v| v.is_short) && !info.is_live;
         let selection = streams::playback_stream(
             &info,
@@ -1612,11 +1802,13 @@ impl Player {
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let s = store::settings_snapshot();
         self.loop_video = s.loop_video;
+        self.compressor_enabled = self.sync_compressor_from_settings(&s);
+        self.compressor_strength = Strength::parse(&s.audio_compressor_strength);
         if let Some(m) = &self.mpv {
             m.set("hwdec", if s.hwdec { "auto-copy" } else { "no" });
             m.set(
                 "af",
-                &audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
+                &self.audio_filter_chain(&s.eq_preset, s.normalize_volume),
             );
         }
         self.apply_caption_style();
@@ -1809,6 +2001,18 @@ impl Player {
             let rate = f("audio-params/samplerate").map(|r| tf!(", {0} kHz", format_args!("{:.1}", r / 1000.0))).unwrap_or_default();
             let ch = f("audio-params/channel-count").map(|c| tf!(", {0} ch", format_args!("{:.0}", c))).unwrap_or_default();
             out.push(("Audio codec", format!("{c}{rate}{ch}")));
+        }
+        if self.compressor_enabled {
+            let db = self.compressor_reduction_db().unwrap_or(0.0);
+            let level = if db >= 0.05 {
+                tf!("-{0} dB", format_args!("{db:.1}"))
+            } else {
+                translate("0 dB").into()
+            };
+            out.push((
+                "Audio compressor",
+                format!("{} ({level})", translate(self.compressor_strength.label())),
+            ));
         }
         let kbps = |k: &str| f(k).filter(|b| *b > 0.0).map(|b| tf!("{0} kbps", format_args!("{:.0}", b / 1000.0)));
         let rates = [kbps("video-bitrate").map(|v| tf!("video {0}", v)), kbps("audio-bitrate").map(|a| tf!("audio {0}", a))].into_iter().flatten().collect::<Vec<_>>();
@@ -2041,15 +2245,145 @@ impl Player {
     }
 
     pub fn set_eq_preset(&mut self, preset: &str) {
-        let s = store::settings_snapshot();
-        if let Some(m) = &self.mpv {
-            m.set(
+        let p = if EQ_PRESETS.iter().any(|&(k, _, _)| k == preset) {
+            preset
+        } else {
+            "flat"
+        };
+        store::update_settings(|s| s.eq_preset = p.to_string());
+        self.apply_audio_filters();
+    }
+
+    fn audio_filter_chain(&self, eq_preset: &str, normalize: bool) -> String {
+        let base = audio_filter(
+            eq_preset,
+            normalize,
+            self.streams.as_ref().and_then(|i| i.loudness_db),
+        );
+        compressor::build_af_chain(
+            &base,
+            self.compressor_enabled.then_some(self.compressor_strength),
+        )
+    }
+
+    fn apply_audio_filters(&self) {
+        if let Some(mpv) = &self.mpv {
+            let s = store::settings_snapshot();
+            mpv.set(
                 "af",
-                &audio_filter(preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
+                &self.audio_filter_chain(&s.eq_preset, s.normalize_volume),
             );
         }
-        let p = if EQ_PRESETS.iter().any(|&(k, _, _)| k == preset) { preset } else { "flat" };
-        store::update_settings(|s| s.eq_preset = p.to_string());
+    }
+
+    pub(crate) fn set_channel_id(&mut self, channel_id: Option<String>) {
+        self.channel_id = channel_id.filter(|id| !id.is_empty());
+        let s = store::settings_snapshot();
+        if let Some(ov) = take_pending_channel_compressor_write(
+            &mut self.compressor_override,
+            crate::incognito::active(),
+            s.remember_compressor_per_channel,
+            self.channel_id.is_some(),
+        ) {
+            if let Some(id) = self.channel_id.as_deref() {
+                store::set_channel_compressor(id, ov);
+            }
+        }
+        let enabled = self
+            .compressor_override
+            .unwrap_or_else(|| store::effective_compressor(self.channel_id.as_deref()));
+        if self.compressor_enabled != enabled {
+            self.compressor_enabled = enabled;
+            self.apply_audio_filters();
+        }
+    }
+
+    pub fn toggle_compressor(&mut self, cx: &mut Context<Self>) {
+        self.set_compressor_enabled(!self.compressor_enabled, cx);
+    }
+
+    fn set_compressor_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let settings = store::settings_snapshot();
+        match apply_compressor_toggle(
+            &mut self.compressor_override,
+            &mut self.last_global_compressor,
+            enabled,
+            crate::incognito::active(),
+            settings.remember_compressor_per_channel,
+            self.channel_id.is_some(),
+        ) {
+            CompressorWrite::None => {}
+            CompressorWrite::Channel(value) => {
+                if let Some(id) = self.channel_id.as_deref() {
+                    store::set_channel_compressor(id, value);
+                }
+            }
+            CompressorWrite::Global(value) => {
+                store::update_settings(|s| s.audio_compressor = value);
+            }
+        }
+        self.compressor_enabled = enabled;
+        self.apply_audio_filters();
+        Self::sync_other_compressors(cx);
+        cx.notify();
+    }
+
+    fn sync_compressor_from_settings(&mut self, s: &store::Settings) -> bool {
+        sync_compressor_override(
+            &mut self.compressor_override,
+            &mut self.last_global_compressor,
+            s.audio_compressor,
+        );
+        self.compressor_override
+            .unwrap_or_else(|| store::effective_compressor(self.channel_id.as_deref()))
+    }
+
+    pub fn set_compressor_strength(&mut self, strength: Strength, cx: &mut Context<Self>) {
+        if self.compressor_strength == strength {
+            return;
+        }
+        self.compressor_strength = strength;
+        store::update_settings(|s| s.audio_compressor_strength = strength.id().to_string());
+        if self.compressor_enabled {
+            self.apply_audio_filters();
+        }
+        Self::sync_other_compressors(cx);
+        cx.notify();
+    }
+
+    fn sync_other_compressors(cx: &mut Context<Self>) {
+        let current = cx.entity();
+        let s = store::settings_snapshot();
+        let strength = Strength::parse(&s.audio_compressor_strength);
+        for other in tab_players(cx).into_iter().filter(|tab| *tab != current) {
+            other.update(cx, |p, cx| {
+                let enabled = p.sync_compressor_from_settings(&s);
+                let rebuild =
+                    enabled != p.compressor_enabled || enabled && strength != p.compressor_strength;
+                p.compressor_enabled = enabled;
+                p.compressor_strength = strength;
+                if rebuild {
+                    p.apply_audio_filters();
+                }
+                cx.notify();
+            });
+        }
+    }
+
+    pub fn compressor_reduction_db(&self) -> Option<f32> {
+        if !self.compressor_enabled
+            || self.paused
+            || self.loading
+            || self.buffering
+            || self.seeking
+            || self.eof
+        {
+            return None;
+        }
+        let mpv = self.mpv.as_ref()?;
+        let input = mpv.get_string(compressor::INPUT_METADATA)?;
+        let output = mpv.get_string(compressor::OUTPUT_METADATA)?;
+        compressor::measure_reduction_db(&input, &output, self.compressor_strength)
     }
 
     pub fn toggle_mute(&mut self) {
@@ -2228,6 +2562,9 @@ impl Player {
         }
         self.video = None;
         self.streams = None;
+        self.compressor_override = None;
+        self.last_global_compressor = store::settings_snapshot().audio_compressor;
+        self.set_channel_id(None);
         self.loading = false;
         self.autoplay_next = None;
         self.played_before.clear();
@@ -2645,7 +2982,7 @@ pub fn pick_caption(info: &StreamInfo, pref: &str) -> Option<usize> {
 /// the nearest match when one isn't installed.
 /// Caption looks offered in Settings and in the player's Subtitles/CC options, as (value, label).
 pub const CAPTION_FONTS: &[(&str, &str)] = &[("sans", "Sans-serif"), ("serif", "Serif"), ("mono", "Monospace"), ("casual", "Casual")];
-pub const CAPTION_SIZES: &[(u32, &str)] = &[(30, "Small"), (40, "Medium"), (52, "Large"), (64, "Extra large")];
+pub const CAPTION_SIZES: &[(u32, &str)] = &[(30, "Small"), (40, "size\u{4}Medium"), (52, "Large"), (64, "Extra large")];
 pub const CAPTION_COLORS: &[(u32, &str)] = &[
     (0xFFFFFF, "White"),
     (0xFFFF00, "Yellow"),
