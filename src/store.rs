@@ -49,6 +49,8 @@ pub struct Settings {
     pub resume_playback: bool,
     pub volume: f64,
     pub hwdec: bool,
+    /// render video at its native size instead of downscaling it to the player
+    pub full_resolution: bool,
     pub audio_only: bool,
     pub captions_enabled: bool,
     pub captions_lang: String,
@@ -210,6 +212,7 @@ impl Default for Settings {
             resume_playback: true,
             volume: 80.0,
             hwdec: true,
+            full_resolution: false,
             audio_only: false,
             captions_enabled: false,
             captions_lang: "en".into(),

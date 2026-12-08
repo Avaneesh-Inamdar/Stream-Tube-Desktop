@@ -959,5 +959,7 @@
   "Turn off Incognito to post comments": "關閉無痕模式即可發表留言",
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube 封鎖了此影片的匿名播放。關閉無痕模式即可使用你的帳戶播放。",
   "Delete downloaded installer after update": "Delete downloaded installer after update",
-  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing"
+  "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
+  "Full-resolution rendering": "全解析度渲染",
+  "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU": "以影片原始尺寸（最高 4K）呈現，而不是縮小以配合播放器。更清晰，但會佔用更多 CPU 和 GPU"
 }
