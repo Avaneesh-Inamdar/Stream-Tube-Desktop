@@ -2888,6 +2888,19 @@ impl AppView {
                     pl.set_audio_only(a, cx);
                     true
                 }
+                // A-B repeat: Shift+A / Shift+B mark the points, Shift+X clears
+                ("a", true) => {
+                    pl.ab_mark_a(cx);
+                    true
+                }
+                ("b", true) => {
+                    pl.ab_mark_b(cx);
+                    true
+                }
+                ("x", true) => {
+                    pl.ab_clear(cx);
+                    true
+                }
                 // aspect ratio: Original, Auto, Zoom to fill, Stretch, 21:9...
                 ("z", false) => {
                     let next = crate::player::aspect::next_mode(&store::settings_snapshot().aspect_mode);

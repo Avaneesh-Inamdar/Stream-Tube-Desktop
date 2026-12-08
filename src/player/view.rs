@@ -1283,8 +1283,10 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }).unwrap_or_default();
     let t = pl.time.max(0.0) as u64;
     let looping = pl.loop_video;
+    let ab_a = pl.ab_a;
+    let ab_b = pl.ab_b;
     let stats = pl.show_stats;
-    let live = pl.streams.as_ref().is_some_and(|s| s.is_live) || pl.video.as_ref().is_some_and(|v| v.is_live);
+    let live = pl.is_live();
     let can_step = pl.video.is_some() && !pl.loading && !pl.audio_only;
     let fill = ui.windowed;
     let debug = {
@@ -1295,16 +1297,33 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     let mut items = Vec::new();
     // youtube.com has no Loop for live streams
     if !live {
-        let player = player.clone();
+        let p_loop = player.clone();
         items.push(
             MenuItem::new("repeat", translate("Loop"), move |_, cx| {
-                player.update(cx, |p, cx| {
+                p_loop.update(cx, |p, cx| {
                     p.set_loop(!looping);
                     cx.notify()
                 })
             })
             .checked(looping),
         );
+        // A-B repeat: mark the start and end of the section to loop
+        let label_a = match ab_a {
+            Some(a) => tf!("Mark A ({0})", crate::api::json::format_duration(a as u64)),
+            None => translate("Mark A (start)").to_string(),
+        };
+        let p_a = player.clone();
+        items.push(MenuItem::new("flag", label_a, move |_, cx| p_a.update(cx, |p, cx| p.ab_mark_a(cx))));
+        let label_b = match ab_b {
+            Some(b) => tf!("Mark B ({0})", crate::api::json::format_duration(b as u64)),
+            None => translate("Mark B (end)").to_string(),
+        };
+        let p_b = player.clone();
+        items.push(MenuItem::new("flag", label_b, move |_, cx| p_b.update(cx, |p, cx| p.ab_mark_b(cx))));
+        if ab_a.is_some() || ab_b.is_some() {
+            let p_clear = player.clone();
+            items.push(MenuItem::new("x", translate("Clear A-B repeat"), move |_, cx| p_clear.update(cx, |p, cx| p.ab_clear(cx))));
+        }
     }
     // the control bar's Miniplayer button
     if !pip && !ui.shorts {
@@ -1801,6 +1820,34 @@ impl PlayerView {
                     .when(multi && i + 1 < spans.len(), |d| d.pr(px(2.)))
                     .child(seg),
             );
+        }
+        // A-B repeat: shade the looped section and mark each point
+        if duration > 0.0 {
+            if let Some((a, b)) = pl.ab_loop() {
+                let x = |t: f64| (t / duration).clamp(0.0, 1.0) as f32;
+                bar = bar.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(x(a)))
+                        .w(relative((x(b) - x(a)).max(0.0)))
+                        .bg(hsla(0., 0., 1., 0.18)),
+                );
+            }
+            for point in [pl.ab_a, pl.ab_b].into_iter().flatten() {
+                let x = (point / duration).clamp(0.0, 1.0) as f32;
+                bar = bar.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(x))
+                        .ml(px(-1.))
+                        .w(px(2.))
+                        .bg(hsla(0., 0., 1., 0.9)),
+                );
+            }
         }
         // "Most replayed" smooth curve above the bar while hovering it, like YouTube
         let show_heatmap = active && duration > 0.0 && !heatmap.is_empty();
