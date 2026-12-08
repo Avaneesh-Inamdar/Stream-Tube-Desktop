@@ -172,6 +172,14 @@ class ScreensTest {
             .forEach { (id, name) -> c.library.subscribe("https://www.youtube.com/channel/$id", name, null) }
     }
 
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun russianNavigation() {
+        compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
+        compose.onAllNodes(hasContentDescription("Подписки")).onFirst().assertExists()
+        compose.onNode(hasContentDescription("Настройки")).assertExists()
+    }
+
     @Test fun settingsPages() {
         host { SettingsScreen(null) }
         shot("settings_root")
