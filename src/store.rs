@@ -159,6 +159,8 @@ pub struct Settings {
     /// keep page scrollbars on screen instead of showing them on hover
     pub always_scrollbars: bool,
     pub middle_click_scroll: bool,
+    /// glide the page after each mouse-wheel notch or scroll key instead of jumping a step
+    pub smooth_scrolling: bool,
     /// show the video title in the upper-left corner of the player when controls are visible
     pub show_player_title: bool,
     /// group subscriptions feed videos into day buckets (Today, Yesterday, ...)
@@ -230,6 +232,7 @@ impl Default for Settings {
             aspect_mode: "original".into(),
             always_scrollbars: false,
             middle_click_scroll: false,
+            smooth_scrolling: true,
             dearrow_titles: false,
             dearrow_thumbnails: false,
             ryd: true,

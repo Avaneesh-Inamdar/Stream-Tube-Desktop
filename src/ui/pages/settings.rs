@@ -732,6 +732,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
+                "Smooth scrolling",
+                "Glide the page after each mouse-wheel notch or scroll key. Turn off if the motion is uncomfortable",
+                switch("smooth-scroll", s.smooth_scrolling, set_smooth_scrolling, cx),
+                cx,
+            ))
+            .child(row(
                 "Middle-click autoscroll",
                 "Hold the middle button and move the pointer to scroll, then release to stop. You can also middle-click to start and click again to stop.",
                 switch("middle-click-scroll", s.middle_click_scroll, |s, v| s.middle_click_scroll = v, cx),
@@ -1545,6 +1551,15 @@ mod tests {
     fn settings_search_accepts_dotted_and_dotless_i() {
         assert_eq!(settings_search_text("İzleme"), "izleme");
         assert_eq!(settings_search_text("AYARI"), settings_search_text("ayarı"));
+    }
+}
+
+/// Turns smooth scrolling on or off. A glide still in flight would keep moving
+/// the page after the setting is off, so stop it right here.
+fn set_smooth_scrolling(s: &mut Settings, on: bool) {
+    s.smooth_scrolling = on;
+    if !on {
+        crate::ui::widgets::stop_glides();
     }
 }
 
