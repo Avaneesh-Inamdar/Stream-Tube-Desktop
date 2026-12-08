@@ -112,6 +112,11 @@ impl WatchPage {
             match ev {
                 PlayerEvent::Ended => this.on_ended(cx),
                 PlayerEvent::QueueChanged => cx.notify(),
+                PlayerEvent::Feedback => {
+                    if crate::ui::music::on(cx) && !crate::ui::music::state(cx).video {
+                        cx.notify();
+                    }
+                }
                 // Re-rendering the page lays out every comment, queue row and related
                 // video again, so only do it when the glow is actually shown (#307, #332)
                 PlayerEvent::Ambient => {
@@ -1741,14 +1746,14 @@ impl WatchPage {
         let p = pal(cx);
         let ui = *cx.global::<UiState>();
         let m = music::state(cx);
-        let (id, title, channel, queue, pos) = {
+        let (id, title, channel, queue, pos, feedback, feedback_serial) = {
             let r = self.player.read(cx);
             let (id, title, channel) = r
                 .video
                 .as_ref()
                 .map(|v| (v.id.clone(), v.title.clone(), v.channel_name.clone()))
                 .unwrap_or_else(|| (self.id.clone(), String::new(), String::new()));
-            (id, title, channel, r.queue.clone(), r.queue_pos)
+            (id, title, channel, r.queue.clone(), r.queue_pos, r.keyboard_feedback(), r.feedback_serial())
         };
         let width = ui.content_width.max(px(320.));
         // the page area: the window minus the top bar, tab bar (when shown) and music bar
@@ -1786,15 +1791,20 @@ impl WatchPage {
             div().w(w).h(w * (9. / 16.)).rounded_xl().overflow_hidden().bg(black()).child(crate::ui::slot::player_slot(cx)).into_any_element()
         } else {
             let size = art_w.min(art_h).min(px(720.));
+            let pl = self.player.clone();
             div()
                 .id("music-cover")
+                .relative()
                 .size(size)
                 .rounded_xl()
                 .overflow_hidden()
                 .bg(p.surface)
                 .shadow_2xl()
+                .cursor_pointer()
                 .on_scroll(|ev, _, cx| music::scroll_volume(ev, cx))
+                .on_click(move |_, _, cx| pl.update(cx, |p, cx| p.toggle_pause_with_feedback(cx)))
                 .child(music::cover(&id, px(12.)))
+                .children(crate::player::view::feedback_layers(feedback, feedback_serial, None, false))
                 .into_any_element()
         };
         let left = div()

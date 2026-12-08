@@ -31,6 +31,7 @@ pub enum PlayerEvent {
     /// average colour of the picture changed (ambient mode)
     Ambient,
     QueueChanged,
+    Feedback,
 }
 
 /// What a key (or a click on the video) just did, shown over the video the way
@@ -1974,6 +1975,7 @@ impl Player {
                 feedback
             }
         };
+        let hide_serial = self.feedback_serial;
         let shown = match feedback {
             // youtube.com's bezel animation lasts half a second
             KeyboardFeedback::Play | KeyboardFeedback::Pause | KeyboardFeedback::Mute(_) => 600,
@@ -1982,11 +1984,15 @@ impl Player {
         let hide = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(shown)).await;
             let _ = this.update(cx, |player, cx| {
-                player.keyboard_feedback = None;
-                cx.notify();
+                if player.feedback_serial == hide_serial {
+                    player.keyboard_feedback = None;
+                    cx.emit(PlayerEvent::Feedback);
+                    cx.notify();
+                }
             });
         });
         self.keyboard_feedback = Some((feedback, hide));
+        cx.emit(PlayerEvent::Feedback);
         cx.notify();
     }
 
