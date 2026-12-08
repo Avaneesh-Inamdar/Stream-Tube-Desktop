@@ -2112,6 +2112,12 @@ impl Player {
     }
 
     pub fn set_speed(&mut self, s: f64) {
+        self.set_speed_live(s);
+        self.save_speed();
+    }
+
+    /// Applies a speed without saving it: the slider calls this on every move.
+    pub(super) fn set_speed_live(&mut self, s: f64) {
         let s = (s * 100.0).round() / 100.0;
         let s = s.clamp(0.1, 5.0);
         self.boost = None;
@@ -2119,13 +2125,17 @@ impl Player {
         if let Some(m) = &self.mpv {
             m.set_f64("speed", s);
         }
+    }
+
+    /// Remembers the current speed as the last one and for the channel.
+    pub(super) fn save_speed(&self) {
         let settings = store::settings_snapshot();
         if settings.remember_speed {
-            store::update_settings(|st| st.last_speed = Some(s));
+            store::update_settings(|st| st.last_speed = Some(self.speed));
         }
         if settings.remember_speed_per_channel {
             if let Some(c) = &self.channel_id {
-                store::set_channel_speed(c, s);
+                store::set_channel_speed(c, self.speed);
             }
         }
     }
