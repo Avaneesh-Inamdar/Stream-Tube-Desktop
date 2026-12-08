@@ -145,11 +145,13 @@ fun VideoCard(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val branding = rememberBranding(video)
     val rounded = s.roundedThumbnails && !edgeToEdge
+    // TV: one stop per card for the remote. Hold OK for the menu the phone opens from "More".
+    val tv = com.streamtube.app.ui.LocalIsTv.current
     Column(
-        modifier.fillMaxWidth().combinedClickable(
+        modifier.fillMaxWidth().then(if (tv) Modifier.padding(4.dp).clip(RoundedCornerShape(12.dp)) else Modifier).combinedClickable(
             onClick = { if (video.isShort && !s.shortsInRegularPlayer) actions.openShort(video) else actions.playVideo(video, queue) },
             onLongClick = { actions.showVideoMenu(video) },
-        ).padding(bottom = 20.dp)
+        ).padding(top = if (tv) 8.dp else 0.dp, bottom = if (tv) 10.dp else 20.dp)
     ) {
         VideoThumbnail(
             video,
@@ -173,7 +175,7 @@ fun VideoCard(
                 Box(
                     Modifier.size(48.dp)
                         .clip(androidx.compose.foundation.shape.CircleShape)
-                        .clickable(onClick = openChannel),
+                        .then(if (tv) Modifier else Modifier.clickable(onClick = openChannel)),
                     contentAlignment = Alignment.Center,
                 ) {
                     // Some feeds send no avatar for a few channels: look it up instead of leaving a blank circle.
@@ -202,7 +204,7 @@ fun VideoCard(
                     )
                 }
             }
-            IconButton(onClick = { actions.showVideoMenu(video) }, modifier = Modifier.offset(y = (-8).dp)) {
+            if (tv) Spacer(Modifier.width(12.dp)) else IconButton(onClick = { actions.showVideoMenu(video) }, modifier = Modifier.offset(y = (-8).dp)) {
                 Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp))
             }
         }
@@ -257,7 +259,7 @@ fun VideoRow(
             val meta = metaLine(video, s.hideViewCounts, includeChannel = false)
             if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
-        IconButton(onClick = { actions.showVideoMenu(video, playlistId, fromHistory) }, modifier = Modifier.offset(y = (-6).dp)) {
+        if (com.streamtube.app.ui.LocalIsTv.current) Spacer(Modifier.width(12.dp)) else IconButton(onClick = { actions.showVideoMenu(video, playlistId, fromHistory) }, modifier = Modifier.offset(y = (-6).dp)) {
             Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp))
         }
     }

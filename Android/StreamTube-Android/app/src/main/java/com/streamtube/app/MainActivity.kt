@@ -181,6 +181,8 @@ class MainActivity : ComponentActivity(), ActivityHooks {
     private fun pipAllowed(): Boolean {
         val s = container.settings.current
         val st = container.player.state.value
+        // No picture-in-picture on a TV: the video stays fullscreen or in the app's mini bar.
+        if (com.streamtube.app.ui.isTelevision(this, s.tvMode)) return false
         return s.autoPip && st.current != null && !st.audioOnly && container.player.player.isPlaying &&
             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
     }

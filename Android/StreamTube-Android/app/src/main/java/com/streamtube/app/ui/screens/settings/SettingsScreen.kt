@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -196,6 +198,7 @@ fun categoryItems(key: String, s: AppSettings, env: SettingsEnv): List<PrefItem>
 private fun generalItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
     val themes = listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark")
     val starts = listOf("home" to "Home", "shorts" to "Shorts", "subscriptions" to "Subscriptions", "library" to "You")
+    val tvModes = listOf("auto" to "Automatic", "on" to "Always on", "off" to "Off")
     val columns = listOf(0 to "Automatic", 1 to "1 column", 2 to "2 columns", 3 to "3 columns", 4 to "4 columns")
     return listOf(
         PrefItem.Group("Appearance"),
@@ -213,6 +216,11 @@ private fun generalItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
         PrefItem.Choice("Start page", starts.map { it.second }, idx(starts, s.startPage), description = "The tab Stream Tube opens on.") { e.set(K.startPage, starts[it].first) },
         PrefItem.Choice("Grid columns", columns.map { it.second }, idx(columns, s.gridColumns), description = "Automatic fits as many columns as the screen width allows.") { e.set(K.gridColumns, columns[it].first) },
         PrefItem.Toggle("Navigation bar labels", "Labels are shown under the icons", "Only icons are shown", s.showNavLabels) { e.set(K.showNavLabels, it) },
+        PrefItem.Choice(
+            "TV mode", tvModes.map { it.second }, idx(tvModes, s.tvMode),
+            description = "A layout for televisions: a side menu, a highlight on the focused item and a player driven by the remote.",
+            optionDescriptions = listOf("On when the device is an Android TV or Google TV", "For TV boxes that report themselves as a tablet", "Keep the phone and tablet layout"),
+        ) { e.set(K.tvMode, tvModes[it].first) },
         PrefItem.Group("Content language"),
         PrefItem.Choice("YouTube language", LANGUAGES.map { it.second }, idx(LANGUAGES, s.contentLanguage), description = "Language of titles, dates and YouTube's text.") { e.set(K.contentLanguage, LANGUAGES[it].first) },
         PrefItem.Choice("Region", REGIONS.map { it.second }, idx(REGIONS, s.region), description = "Changes trending, Explore and search results.") { e.set(K.region, REGIONS[it].first) },
@@ -273,7 +281,8 @@ private fun playerItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
         PrefItem.Toggle("Force original audio", "Plays the original language instead of auto-dubbed tracks", "Uses YouTube's default audio track", s.forceOriginalAudio) { e.set(K.forceOriginalAudio, it) },
         PrefItem.Group("Background & picture-in-picture"),
         PrefItem.Toggle("Background play", "Keeps playing with the screen off or in other apps", "Pauses when you leave the app", s.backgroundPlay) { e.set(K.backgroundPlay, it) },
-        PrefItem.Toggle("Picture-in-picture", "Leaving the app during playback opens a small window", "Leaving the app doesn't open a window", s.autoPip) { e.set(K.autoPip, it) },
+        if (com.streamtube.app.ui.isTelevision(e.context, s.tvMode)) PrefItem.Toggle("Picture-in-picture", "Not used on TV", checked = false, enabled = false) {}
+        else PrefItem.Toggle("Picture-in-picture", "Leaving the app during playback opens a small window", "Leaving the app doesn't open a window", s.autoPip) { e.set(K.autoPip, it) },
         PrefItem.Group("Player layout"),
         PrefItem.Choice(
             "Mini player style", miniPlayers.map { it.second }, idx(miniPlayers, s.miniPlayerStyle),
@@ -676,6 +685,13 @@ fun SettingsScreen(category: String?) {
     )
 
     val cat = SETTINGS_CATEGORIES.firstOrNull { it.key == category }
+    if (com.streamtube.app.ui.LocalIsTv.current) {
+        Box(Modifier.fillMaxSize()) {
+            TvSettings(category, s, env)
+            busy?.let { BusyBanner(it, Modifier.align(Alignment.BottomCenter)) }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         if (cat == null) RootSettings(s, env) else {
             BackTopBar(cat.title)
@@ -751,6 +767,45 @@ private fun RootSettings(s: AppSettings, env: SettingsEnv) {
                     item(key = "r:$i:${item.title}") { PrefRow(item) }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Settings on a TV: the categories stay in a column on the left and the one under the remote's
+ * focus shows on the right, so nothing is more than a couple of presses away.
+ */
+@Composable
+private fun TvSettings(category: String?, s: AppSettings, env: SettingsEnv) {
+    var selected by rememberSaveable { mutableStateOf(category ?: SETTINGS_CATEGORIES.first().key) }
+    val cat = SETTINGS_CATEGORIES.firstOrNull { it.key == selected } ?: SETTINGS_CATEGORIES.first()
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    Row(Modifier.fillMaxSize()) {
+        Column(Modifier.width(340.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 28.dp, top = 28.dp, bottom = 12.dp))
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
+                item(key = "account") { Box(Modifier.clip(RoundedCornerShape(12.dp))) { AccountEntry(env) } }
+                items(SETTINGS_CATEGORIES, key = { it.key }) { c ->
+                    val on = c.key == cat.key
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp))
+                            .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                            .onFocusChanged { if (it.isFocused) selected = c.key }
+                            .clickable { selected = c.key; focus.moveFocus(androidx.compose.ui.focus.FocusDirection.Right) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(c.icon, null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Text(c.title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                    }
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().padding(top = 28.dp, end = 32.dp)) {
+            Text(cat.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 20.dp))
+            Text(cat.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 20.dp, top = 2.dp, bottom = 8.dp))
+            androidx.compose.runtime.key(cat.key) { PrefList(categoryItems(cat.key, s, env), Modifier.fillMaxSize()) }
         }
     }
 }

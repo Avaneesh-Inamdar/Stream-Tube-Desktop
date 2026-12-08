@@ -17,6 +17,16 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -114,6 +124,9 @@ import kotlin.math.roundToInt
 
 private enum class SeekSide { Back, Forward }
 
+/** The remote's number keys, 0 to 9. */
+private val digitKeys = listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
 /** The see-through dark circle behind each control, as in YouTube's 2025 player. */
 private val ControlBg = Color.Black.copy(alpha = 0.4f)
 
@@ -137,8 +150,16 @@ fun PlayerControls(
     onSwipeUp: () -> Unit = {},
     /** Fullscreen: swiping down closes More videos, else leaves fullscreen (when that setting is on). */
     onSwipeDown: () -> Unit = {},
+    /** TV: Down on the player shows More videos; false when there are none to show. */
+    onTvDown: () -> Boolean = { false },
+    /** Something lies over the player (TV: the More videos shelf): the controls step aside. */
+    covered: Boolean = false,
     /** Fullscreen: tapping the title opens the description beside the video, as on YouTube. */
     onTitleClick: () -> Unit = {},
+    /** TV: the player's own focus stop. While it has the focus the remote drives playback directly. */
+    tvRoot: FocusRequester? = null,
+    /** TV: hands the player sheet what Back does here first. */
+    onTvBack: ((() -> Boolean)?) -> Unit = {},
 ) {
     val appActions = com.streamtube.app.ui.LocalActions.current
     val container = com.streamtube.app.ui.LocalContainer.current
@@ -170,14 +191,109 @@ fun PlayerControls(
             seekAmount = 0
         }
     }
+    // TV: seeking from the bare video shows where it landed on a thin timeline.
+    var timeline by remember { mutableStateOf(false) }
+    var timelineTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(timelineTick) { if (timelineTick > 0) { timeline = true; delay(1500); timeline = false } }
     val latestState by rememberUpdatedState(state)
     val latestSettings by rememberUpdatedState(settings)
     val latestStep by rememberUpdatedState(step)
     val tapScope = rememberCoroutineScope()
     val latestSwipeUp by rememberUpdatedState(onSwipeUp)
     val latestSwipeDown by rememberUpdatedState(onSwipeDown)
+    val latestTvDown by rememberUpdatedState(onTvDown)
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    // TV remote. On the player itself: OK plays or pauses, left and right seek, up brings the
+    // controls, which are then walked with the D-pad like any other screen, and down shows the
+    // recommended videos (or the controls, when there are none).
+    val tv = tvRoot != null
+    val playFocus = remember { FocusRequester() }
+    // As on YouTube's TV app the controls open on the seek bar, so left and right keep seeking;
+    // a live stream (or no seek bar) opens on Play.
+    val seekFocus = remember { FocusRequester() }
+    fun focusControls() {
+        if (runCatching { seekFocus.requestFocus() }.isFailure) runCatching { playFocus.requestFocus() }
+    }
+    var rootFocused by remember { mutableStateOf(false) }
+    var focusInside by remember { mutableStateOf(false) }
+    var seekbarFocused by remember { mutableStateOf(false) }
+    fun keySeek(forward: Boolean, repeat: Int) {
+        if (state.current?.isLive == true) return
+        // Holding the button down speeds the seek up.
+        val amount = step * (1 + repeat / 8).coerceAtMost(6)
+        manager.seekBy(if (forward) amount * 1000L else -amount * 1000L)
+        val side = if (forward) SeekSide.Forward else SeekSide.Back
+        if (seekSide == side) seekAmount += amount else { seekSide = side; seekAmount = amount }
+        seekTick++
+        if (!visible) timelineTick++
+    }
+    val tvKeys = if (tvRoot == null) Modifier else Modifier
+        .onPreviewKeyEvent { e ->
+            val down = e.type == KeyEventType.KeyDown
+            val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+            if (down) interaction++
+
+            if (ok && state.autoplayIn > 0 && state.upNext != null) {
+                if (down && e.nativeKeyEvent.repeatCount == 0) manager.playUpNext()
+                return@onPreviewKeyEvent true
+            }
+            if (!rootFocused) return@onPreviewKeyEvent false
+            when {
+                ok -> {
+                    if (down && e.nativeKeyEvent.repeatCount == 0) {
+                        if (state.skipPrompt != null) manager.skipPrompted() else { manager.togglePlay(); visible = true }
+                    }
+                    true
+                }
+                e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> {
+                    if (down) keySeek(e.key == Key.DirectionRight, e.nativeKeyEvent.repeatCount)
+                    true
+                }
+                e.key == Key.DirectionUp || e.key == Key.DirectionDown -> {
+                    // Brings the controls up, or steps into them when they're already showing.
+                    if (down && e.nativeKeyEvent.repeatCount == 0) when {
+                        !visible && e.key == Key.DirectionDown && latestTvDown() -> {}
+                        !visible -> visible = true
+                        else -> focusControls()
+                    }
+                    true
+                }
+                // 0-9 jump to that tenth of the video, like YouTube.
+                e.key in digitKeys && state.current?.isLive != true && progress.durationMs > 0 -> {
+                    if (down && e.nativeKeyEvent.repeatCount == 0) {
+                        manager.seekTo(progress.durationMs * digitKeys.indexOf(e.key) / 10)
+                        if (!visible) timelineTick++
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusRequester(tvRoot)
+        .onFocusChanged { rootFocused = it.isFocused; focusInside = it.hasFocus }
+        .focusable()
+    if (tvRoot != null) {
+        // Back cancels the countdown, then puts the controls away; only then does it leave the player.
+        // (Back reaches the app as a back gesture, not a key, so it goes through the sheet's handler.)
+        val back by rememberUpdatedState({
+            when {
+                latestState.autoplayIn > 0 -> { manager.cancelAutoplay(); true }
+                visible && scrubMs == null && latestState.isPlaying -> { visible = false; true }
+                else -> false
+            }
+        })
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onTvBack { back() }
+            onDispose { onTvBack(null) }
+        }
+        LaunchedEffect(Unit) { runCatching { tvRoot.requestFocus() } }
+        LaunchedEffect(visible) {
+            if (visible) { if (rootFocused) focusControls() }
+            else if (focusInside) runCatching { tvRoot.requestFocus() }
+        }
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize().then(tvKeys)) {
         // Gesture layer.
         Box(
             Modifier.fillMaxSize()
@@ -309,6 +425,27 @@ fun PlayerControls(
             SeekRipple(seekAmount, forward = true)
         }
 
+        // TV: where a seek from the bare video landed.
+        AnimatedVisibility(
+            tv && timeline && !visible && state.current?.isLive != true,
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 40.dp, vertical = 28.dp),
+            enter = fadeIn(), exit = fadeOut(),
+        ) {
+            Column {
+                Text(
+                    Format.position(progress.positionMs) + " / " + Format.position(progress.durationMs),
+                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(14.dp)).background(ControlBg).padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+                Seekbar(
+                    positionMs = progress.positionMs, bufferedMs = progress.bufferedMs, durationMs = progress.durationMs,
+                    segments = if (settings.sbEnabled) state.segments else emptyList(),
+                    chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
+                    showThumb = true, scrubMs = null, onScrub = {}, onSeek = {},
+                )
+            }
+        }
+
         // Hold-for-speed pill.
         AnimatedVisibility(holding, Modifier.align(Alignment.TopCenter).padding(top = 14.dp), enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut()) {
             Pill { Text(Format.speed(settings.holdSpeed), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Icon(Icons.Filled.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
@@ -327,12 +464,13 @@ fun PlayerControls(
 
         // Main controls.
         AnimatedVisibility(
-            visible = visible || scrubMs != null,
+            visible = (visible || scrubMs != null) && !covered,
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(150)),
             modifier = Modifier.fillMaxSize(),
         ) {
-            val fsPad = if (fullscreen) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier
+            // TV: keep the controls clear of the edges some sets crop.
+            val fsPad = if (tv) Modifier.padding(horizontal = 24.dp, vertical = 10.dp) else if (fullscreen) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
                 // Top row
@@ -341,7 +479,7 @@ fun PlayerControls(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.padding(6.dp)) {
-                        CircleButton(Icons.Rounded.KeyboardArrowDown, "Minimize", 40.dp) { if (fullscreen) onToggleFullscreen() else onCollapse() }
+                        CircleButton(Icons.Rounded.KeyboardArrowDown, "Minimize", 40.dp) { if (fullscreen && !tv) onToggleFullscreen() else onCollapse() }
                     }
                     if (fullscreen && settings.showTitleInPlayer) {
                         Column(Modifier.weight(1f).padding(start = 4.dp).clip(RoundedCornerShape(8.dp)).clickable { interaction++; onTitleClick() }.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -394,11 +532,12 @@ fun PlayerControls(
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 56.dp else 36.dp)) {
                     CircleButton(Icons.Rounded.SkipPrevious, "Previous", 52.dp, enabled = state.hasPrevious || progress.positionMs > 3000) { manager.previous(); interaction++ }
                     Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
-                        if (state.buffering || state.loading) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
-                        } else {
-                            Box(Modifier.size(68.dp).clip(CircleShape).background(ControlBg).clickable { manager.togglePlay(); interaction++ }, contentAlignment = Alignment.Center) {
-                                AnimatedContent(
+                        val busy = state.buffering || state.loading
+                        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
+                        // TV: the button stays in place while buffering, so the remote's focus isn't dropped.
+                        if (!busy || tv) {
+                            Box(Modifier.size(68.dp).clip(CircleShape).background(if (busy) Color.Transparent else ControlBg).focusRequester(playFocus).clickable { manager.togglePlay(); interaction++ }, contentAlignment = Alignment.Center) {
+                                if (!busy) AnimatedContent(
                                     targetState = when { state.ended -> 2; state.isPlaying -> 1; else -> 0 },
                                     transitionSpec = { (scaleIn(initialScale = 0.6f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.6f) + fadeOut()) },
                                     label = "playIcon",
@@ -440,7 +579,7 @@ fun PlayerControls(
                                 }
                             }
                         }
-                        Box(Modifier.padding(end = 4.dp)) {
+                        if (!tv) Box(Modifier.padding(end = 4.dp)) {
                             CircleButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Fullscreen", 40.dp) { interaction++; onToggleFullscreen() }
                         }
                     }
@@ -451,11 +590,37 @@ fun PlayerControls(
                             chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
                             showThumb = true, scrubMs = scrubMs,
                             onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) },
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            // TV: the seek bar takes the focus; left and right seek from it.
+                            modifier = Modifier.padding(horizontal = 16.dp).then(
+                                if (!tv) Modifier else Modifier
+                                    .onFocusChanged { seekbarFocused = it.isFocused }
+                                    .onKeyEvent { e ->
+                                        val down = e.type == KeyEventType.KeyDown
+                                        when (e.key) {
+                                            Key.DirectionLeft, Key.DirectionRight -> { if (down) keySeek(e.key == Key.DirectionRight, e.nativeKeyEvent.repeatCount); true }
+                                            // OK on the seek bar plays or pauses, as on the video itself.
+                                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                                if (down && e.nativeKeyEvent.repeatCount == 0) { manager.togglePlay(); interaction++ }
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    }
+                                    .focusRequester(seekFocus)
+                                    .focusable()
+                                    .background(if (seekbarFocused) Color.White.copy(alpha = 0.22f) else Color.Transparent, RoundedCornerShape(12.dp))
+                            ),
                         )
                     }
                     if (fullscreen && fullscreenActions != null) {
-                        Box(Modifier.padding(top = 6.dp)) { fullscreenActions() }
+                        // TV: down from this last row opens the recommended videos.
+                        Box(
+                            Modifier.padding(top = 6.dp).then(
+                                if (!tv) Modifier else Modifier.onKeyEvent { e ->
+                                    e.key == Key.DirectionDown && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0 && latestTvDown()
+                                }
+                            )
+                        ) { fullscreenActions() }
                     }
                 }
             }

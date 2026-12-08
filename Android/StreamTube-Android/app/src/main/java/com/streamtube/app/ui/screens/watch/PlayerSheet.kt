@@ -10,6 +10,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -109,8 +113,17 @@ class PlayerSheetState {
     var floatScale by mutableFloatStateOf(0.5f)
     /** -1 / 1 while the floating player is tucked into the left / right edge, else 0. */
     var tucked by mutableIntStateOf(0)
+    /** On a TV the open player is always fullscreen; going back leaves the mini bar. */
+    var tv = false
+    /** TV: what Back does inside the player first (cancel the countdown, put the controls away); true when it did something. */
+    var tvBack: (() -> Boolean)? = null
+    /** TV: music mode, where the open player is "Now playing" (cover art and what plays next) instead of the video. */
+    var music by mutableStateOf(false)
 
-    suspend fun expand(velocity: Float = 0f) = progress.animateTo(1f, velocity)
+    suspend fun expand(velocity: Float = 0f) {
+        if (tv) fullscreen = true
+        progress.animateTo(1f, velocity)
+    }
     suspend fun collapse(velocity: Float = 0f) {
         fullscreen = false
         progress.animateTo(0f, velocity)
@@ -176,11 +189,17 @@ fun PlayerSheet(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val onLink = rememberLinkHandler(manager) { sheet.panel = null }
 
+    // TV has no mini player: leaving the player ends the video and goes back to browsing.
+    val leave: () -> Unit = {
+        if (sheet.tv) { sheet.music = false; manager.stop(); onClosed() } else scope.launch { sheet.collapse() }
+    }
+
     BackHandler(enabled = sheet.progress.targetValue > 0.5f) {
+        if (sheet.panel == null && sheet.tvBack?.invoke() == true) return@BackHandler
         when {
             sheet.panel != null -> sheet.panel = null
-            sheet.fullscreen -> sheet.fullscreen = false
-            else -> scope.launch { sheet.collapse() }
+            sheet.fullscreen && !sheet.tv -> sheet.fullscreen = false
+            else -> leave()
         }
     }
 
@@ -197,7 +216,7 @@ fun PlayerSheet(
             else -> (videoWExpanded / aspect).coerceIn(videoWExpanded * 9f / 16f, fullH * 0.6f)
         }
         // "youtube": the floating window of YouTube's app; else the classic bar docked above the tabs.
-        val floating = settings.miniPlayerStyle == "youtube"
+        val floating = settings.miniPlayerStyle == "youtube" && !sheet.tv
         val miniH = 64.dp
         val miniW = miniH * 16f / 9f
         // Floating window: a 16:9 video the user can move, pinch to resize and tuck into an edge.
@@ -391,6 +410,29 @@ fun PlayerSheet(
             val sideW by androidx.compose.animation.core.animateDpAsState(if (sheet.fullscreen && sheet.panel != null) panelW else 0.dp, label = "sidePanel")
             var moreVideos by remember { mutableStateOf(false) }
             LaunchedEffect(sheet.fullscreen, current.id) { moreVideos = false }
+            // TV: the remote's focus stays inside the open player, and goes to whatever just opened.
+            val tv = sheet.tv
+            val tvRoot = remember { FocusRequester() }
+            val tvPanel = remember { FocusRequester() }
+            val tvShelf = remember { FocusRequester() }
+            val tvMusic = remember { FocusRequester() }
+            // TV music mode: the open player shows "Now playing" instead of the video.
+            val musicView = tv && sheet.fullscreen && sheet.music
+            if (tv) {
+                BackHandler(enabled = moreVideos) { moreVideos = false }
+                LaunchedEffect(sheet.fullscreen, sheet.panel, moreVideos, musicView) {
+                    if (!sheet.fullscreen) return@LaunchedEffect
+                    delay(60)
+                    runCatching {
+                        when {
+                            musicView -> tvMusic.requestFocus()
+                            moreVideos -> tvShelf.requestFocus()
+                            sheet.panel != null -> tvPanel.requestFocus()
+                            else -> tvRoot.requestFocus()
+                        }
+                    }
+                }
+            }
             Box(
                 (if (sheet.fullscreen) Modifier.fillMaxSize() else Modifier.offset(x = videoX, y = videoY).size(videoW, videoH)
                     .then(if (floating && p < 1f) Modifier.shadow(10.dp * (1f - p), RoundedCornerShape(12.dp * (1f - p))).clip(RoundedCornerShape(12.dp * (1f - p))) else Modifier))
@@ -400,15 +442,20 @@ fun PlayerSheet(
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                     }
                     .background(Color.Black).then(if (floatingRest) floatGestures else dragModifier)
+                    .then(if (tv && sheet.fullscreen) Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup() else Modifier)
             ) {
+                // Over the picture the focus ring is white whatever the app's theme.
+                val overVideo = if (tv) arrayOf(androidx.compose.foundation.LocalIndication provides com.streamtube.app.ui.TvFocusIndication(Color.White)) else emptyArray()
+                androidx.compose.runtime.CompositionLocalProvider(*overVideo) {
                 Box(Modifier.fillMaxSize().padding(end = sideW)) {
-                    if (state.audioOnly || state.details == null && state.loading) {
+                    if (musicView) TvNowPlaying(manager, state, vm, onShowVideo = { sheet.music = false }, playFocus = tvMusic)
+                    else if (state.audioOnly || state.details == null && state.loading) {
                         coil3.compose.AsyncImage(
                             model = current.thumbnail, contentDescription = null,
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
                         )
                     }
-                    if (!state.audioOnly) {
+                    if (!state.audioOnly && !musicView) {
                         androidx.compose.runtime.key(manager.player) {
                             VideoSurface(
                                 manager.player,
@@ -428,15 +475,23 @@ fun PlayerSheet(
                     if (floating && p < 0.05f) FloatingOverlay(manager, state.isPlaying, floatControls, onExpand = { floatControls = false; scope.launch { sheet.expand() } }) {
                         manager.stop(); onClosed()
                     }
-                    if (p > 0.6f) {
+                    if (p > 0.6f && !musicView) {
                         PlayerControls(
                             manager, state, sheet.fullscreen,
-                            onToggleFullscreen = { sheet.fullscreen = !sheet.fullscreen },
-                            onCollapse = { scope.launch { sheet.collapse() } },
+                            onToggleFullscreen = { if (tv) leave() else sheet.fullscreen = !sheet.fullscreen },
+                            tvRoot = tvRoot.takeIf { tv },
+                            onTvBack = { sheet.tvBack = it },
+                            onCollapse = leave,
                             onOpenSettings = { showSettings = true },
                             onOpenChapters = { sheet.panel = WatchPanel.Chapters },
                             onTitleClick = { if (state.details != null) sheet.panel = if (sheet.panel == WatchPanel.Description) null else WatchPanel.Description },
                             onSwipeUp = { if (state.details?.related?.any { it is com.streamtube.app.data.model.VideoItem } == true) moreVideos = true },
+                            onTvDown = {
+                                val any = sheet.fullscreen && state.details?.related?.any { it is com.streamtube.app.data.model.VideoItem && !it.isShort } == true
+                                if (any) moreVideos = true
+                                any
+                            },
+                            covered = tv && moreVideos,
                             onSwipeDown = { if (moreVideos) moreVideos = false else if (settings.swipeToDismissFullscreen) sheet.fullscreen = false },
                             fullscreenActions = {
                                 FullscreenActions(
@@ -456,19 +511,20 @@ fun PlayerSheet(
                     val appActions = com.streamtube.app.ui.LocalActions.current
                     val cards by vm.endScreen.collectAsState()
                     val pos by manager.progress.collectAsState()
-                    if (p > 0.6f && cards.isNotEmpty() && !moreVideos) EndScreenOverlay(
+                    if (p > 0.6f && cards.isNotEmpty() && !moreVideos && !musicView) EndScreenOverlay(
                         cards, pos.positionMs, state.aspectRatio,
-                        onOpen = { card -> card.open(manager, appActions) { sheet.fullscreen = false } },
+                        onOpen = { card -> card.open(manager, appActions) { if (!tv) sheet.fullscreen = false } },
                     )
-                    if (p > 0.6f) UpNextOverlay(state, manager, sheet.fullscreen)
+                    if (p > 0.6f && !musicView) UpNextOverlay(state, manager, sheet.fullscreen)
                     androidx.compose.animation.AnimatedVisibility(
-                        sheet.fullscreen && moreVideos, Modifier.align(Alignment.BottomCenter),
+                        sheet.fullscreen && moreVideos && !musicView, Modifier.align(Alignment.BottomCenter),
                         enter = androidx.compose.animation.slideInVertically { it } + fadeIn(),
                         exit = androidx.compose.animation.slideOutVertically { it } + fadeOut(),
                     ) {
                         val related = state.details?.related.orEmpty().filterIsInstance<com.streamtube.app.data.model.VideoItem>().filter { !it.isShort }
-                        MoreVideosShelf(related, onPlay = { v -> moreVideos = false; manager.play(v) }, onClose = { moreVideos = false })
+                        MoreVideosShelf(related, onPlay = { v -> moreVideos = false; manager.play(v) }, onClose = { moreVideos = false }, modifier = Modifier.focusRequester(tvShelf).focusGroup())
                     }
+                }
                 }
                 // Fullscreen: chapters, comments and the rest open beside the video, as on YouTube.
                 androidx.compose.animation.AnimatedVisibility(
@@ -479,7 +535,7 @@ fun PlayerSheet(
                     var lastPanel by remember { mutableStateOf(sheet.panel) }
                     sheet.panel?.let { lastPanel = it }
                     Box(
-                        Modifier.fillMaxHeight().width(panelW)
+                        Modifier.fillMaxHeight().width(panelW).focusRequester(tvPanel).focusGroup()
                             .background(MaterialTheme.colorScheme.background)
                             .windowInsetsPadding(WindowInsets.navigationBars.only(androidx.compose.foundation.layout.WindowInsetsSides.End))
                     ) {

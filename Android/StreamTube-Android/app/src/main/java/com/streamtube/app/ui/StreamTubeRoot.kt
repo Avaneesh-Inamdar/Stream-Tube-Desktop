@@ -21,6 +21,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -98,6 +103,9 @@ import com.streamtube.app.ui.screens.watch.VideoSurface
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.outlined.MusicNote
 
 /** What the activity does for the UI: fullscreen, picture-in-picture, the media session. */
 interface ActivityHooks {
@@ -121,7 +129,9 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
     StreamTubeTheme(settings) {
         val context = LocalContext.current
         val nav = rememberNavController()
+        val isTv = remember(settings.tvMode) { isTelevision(context, settings.tvMode) }
         val sheet = remember { PlayerSheetState() }
+        sheet.tv = isTv
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         var menuFor by remember { mutableStateOf<MenuTarget?>(null) }
@@ -149,7 +159,12 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 override fun playVideo(video: VideoItem, queue: List<VideoItem>?, queueTitle: String?, startMs: Long?) {
                     manager.play(video, queue, queueTitle, startMs)
                     sheet.panel = null
+                    sheet.music = false
                     scope.launch { sheet.expand() }
+                }
+                override fun playMusic(video: VideoItem, queue: List<VideoItem>?, queueTitle: String?) {
+                    playVideo(video, queue, queueTitle)
+                    sheet.music = sheet.tv
                 }
                 override fun playOffline(video: VideoItem, uri: android.net.Uri) {
                     manager.playOffline(video, uri)
@@ -200,7 +215,9 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                     return true
                 }
                 private fun collapsePlayer() {
-                    if (sheet.progress.value > 0.5f && manager.state.value.current != null) scope.launch { sheet.collapse() }
+                    if (sheet.progress.value <= 0.5f || manager.state.value.current == null) return
+                    // TV has no mini player, so opening a page from the player ends the video.
+                    if (sheet.tv) { sheet.music = false; manager.stop(); hooks.setPipSourceRect(null) } else scope.launch { sheet.collapse() }
                 }
             }
         }
@@ -243,7 +260,19 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             }
         }
 
-        CompositionLocalProvider(LocalContainer provides container, LocalSettings provides settings, LocalActions provides actions, LocalTabReselect provides reselect) {
+        // On a TV the focused item gets a ring you can see from across the room, instead of the ripple's faint tint.
+        // TVs report a phone-like density (960dp wide at 1080p), which makes everything look zoomed in:
+        // draw at 80% so more of each page fits, as on YouTube's TV app.
+        val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+        val tvDensity = remember(baseDensity) { androidx.compose.ui.unit.Density(baseDensity.density * 0.8f, baseDensity.fontScale) }
+        val tvLocals = if (isTv) arrayOf(
+            androidx.compose.ui.platform.LocalDensity provides tvDensity,
+            androidx.compose.foundation.LocalIndication provides TvFocusIndication(MaterialTheme.colorScheme.onSurface),
+            androidx.compose.material3.LocalRippleConfiguration provides androidx.compose.material3.RippleConfiguration(
+                rippleAlpha = androidx.compose.material.ripple.RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.34f, hoveredAlpha = 0.08f, pressedAlpha = 0.22f),
+            ),
+        ) else emptyArray()
+        CompositionLocalProvider(LocalContainer provides container, LocalSettings provides settings, LocalActions provides actions, LocalTabReselect provides reselect, LocalIsTv provides isTv, *tvLocals) {
             if (hooks.isInPictureInPicture && hasPlayer) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     VideoSurface(manager.player, Modifier.fillMaxSize(), captionScale = settings.captionScale * 0.8f, captionBackground = settings.captionBackground)
@@ -254,15 +283,17 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             val dest = backStack?.destination
             val showBottomBar = dest != null && !(dest.hasRoute<SearchRoute>() || dest.hasRoute<SettingsRoute>() || dest.hasRoute<ShortsViewerRoute>() || (settings.shortsFullscreen && dest.hasRoute<ShortsRoute>()) || dest.hasRoute<WebSignInRoute>() || dest.hasRoute<AccountRoute>())
             val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            val barHeight = if (showBottomBar) 56.dp + navInset else navInset
+            val barHeight = if (showBottomBar && !isTv) 56.dp + navInset else navInset
             val p = if (hasPlayer) sheet.progress.value else 0f
             // The floating mini player sits over the page, as on YouTube; the docked bar takes its own row.
-            val miniSpace = if (hasPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
+            val miniSpace = if (hasPlayer && !sheet.fullscreen && !isTv && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
 
             val tabs = buildList {
                 add(Tab(HomeRoute, "Home", AppIcons.HomeOutlined, AppIcons.Home))
                 if (!settings.hideShortsNavButton) add(Tab(ShortsRoute, "Shorts", AppIcons.ShortsOutlined, AppIcons.Shorts))
                 add(Tab(SubscriptionsRoute, "Subscriptions", AppIcons.SubsOutlined, AppIcons.Subs))
+                // TV: Music mode lives in the side menu, as its own page.
+                if (isTv) add(Tab(MusicRoute, "Music", Icons.Outlined.MusicNote, Icons.Filled.MusicNote))
                 add(Tab(LibraryRoute, "You", AppIcons.LibraryOutlined, AppIcons.Library))
             }
             val start: Any = remember {
@@ -281,11 +312,74 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             }
             val currentTab = activeTab ?: start::class.qualifiedName
 
+            val selectTab: (Tab) -> Unit = { t ->
+                val name = t.route::class.qualifiedName
+                val onRoot = dest?.hasRoute(t.route::class) == true
+                when {
+                    // Already on the tab's main page: scroll it to the top (or refresh), like YouTube.
+                    onRoot -> reselect.tryEmit(t.route)
+                    // Deeper inside the same tab: back to its main page.
+                    currentTab == name -> {
+                        if (!nav.popBackStack(t.route, inclusive = false)) {
+                            nav.navigate(t.route) {
+                                popUpTo(nav.graph.findStartDestination().id)
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                    else -> {
+                        activeTab = name
+                        nav.navigate(t.route) {
+                            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
+                }
+            }
+
+            // TV: a page that just opened takes the remote's focus, so the next press lands in it.
+            val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            var contentHasFocus by remember { mutableStateOf(false) }
+            var railHasFocus by remember { mutableStateOf(false) }
+            var appJustOpened by remember { mutableStateOf(true) }
+            val railFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            val playerOpen = hasPlayer && sheet.progress.targetValue > 0.5f
+            // Leaving the player gives the remote back to the page, on the video that was opened.
+            if (isTv) LaunchedEffect(playerOpen) {
+                if (playerOpen || appJustOpened) return@LaunchedEffect
+                kotlinx.coroutines.delay(250)
+                runCatching { contentFocus.requestFocus() }
+            }
+            // TV: Back on a tab's main page goes to the side menu first; from there it leaves the app.
+            val onTabRoot = dest != null && tabs.any { dest.hasRoute(it.route::class) }
+            androidx.activity.compose.BackHandler(enabled = isTv && onTabRoot && !railHasFocus && !playerOpen) {
+                runCatching { railFocus.requestFocus() }
+            }
+            if (isTv) LaunchedEffect(backStack?.id) {
+                if (backStack == null) return@LaunchedEffect
+                if (appJustOpened) { appJustOpened = false; return@LaunchedEffect }
+                kotlinx.coroutines.delay(350)
+                val inPlayer = hasPlayer && sheet.fullscreen
+                if (!contentHasFocus && !inPlayer && !(railHasFocus && showBottomBar)) runCatching { contentFocus.requestFocus() }
+            }
+
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+              Row(Modifier.fillMaxSize().padding(bottom = barHeight + miniSpace)) {
+                // TV: the tabs, search and settings live in a rail on the left.
+                if (isTv && showBottomBar) {
+                    TvRail(
+                        tabs.map { t -> TvRailItem(t.route::class.qualifiedName.orEmpty(), t.label, t.icon, t.iconSelected) { selectTab(t) } },
+                        currentTab, onSearch = { actions.openSearch() }, onSettings = { actions.openSettings() },
+                        autoFocus = appJustOpened, onFocusChanged = { railHasFocus = it }, first = railFocus,
+                    )
+                }
                 NavHost(
                     navController = nav,
                     startDestination = start,
-                    modifier = Modifier.fillMaxSize().padding(bottom = barHeight + miniSpace),
+                    modifier = Modifier.weight(1f).fillMaxHeight().then(
+                        if (isTv) Modifier.onFocusChanged { contentHasFocus = it.hasFocus }.focusRequester(contentFocus).focusRestorer().focusGroup() else Modifier
+                    ),
                     enterTransition = { pushEnter() },
                     exitTransition = { pushExit() },
                     popEnterTransition = { popEnter() },
@@ -295,6 +389,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                     composable<ShortsRoute>(enterTransition = { tabEnter() }, exitTransition = { tabExit() }, popEnterTransition = { tabEnter() }, popExitTransition = { tabExit() }) { ShortsScreen(session = null) }
                     composable<SubscriptionsRoute>(enterTransition = { tabEnter() }, exitTransition = { tabExit() }, popEnterTransition = { tabEnter() }, popExitTransition = { tabExit() }) { SubscriptionsScreen() }
                     composable<LibraryRoute>(enterTransition = { tabEnter() }, exitTransition = { tabExit() }, popEnterTransition = { tabEnter() }, popExitTransition = { tabExit() }) { LibraryScreen() }
+                    composable<MusicRoute>(enterTransition = { tabEnter() }, exitTransition = { tabExit() }, popEnterTransition = { tabEnter() }, popExitTransition = { tabExit() }) { com.streamtube.app.ui.screens.music.MusicScreen() }
                     composable<SearchRoute> { SearchScreen(it.toRoute<SearchRoute>().query) }
                     composable<ChannelRoute> { val r = it.toRoute<ChannelRoute>(); ChannelScreen(r.url, r.name) }
                     composable<PlaylistRoute> { PlaylistScreen(it.toRoute<PlaylistRoute>().url) }
@@ -312,9 +407,10 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                         }
                     }
                 }
+              }
 
                 // Bottom navigation slides away as the player opens.
-                if (showBottomBar && !sheet.fullscreen) {
+                if (showBottomBar && !sheet.fullscreen && !isTv) {
                     Column(
                         Modifier.align(Alignment.BottomStart).fillMaxWidth().offset(y = barHeight * p)
                             .background(MaterialTheme.colorScheme.background)
@@ -324,30 +420,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                             tabs.forEach { t ->
                                 val name = t.route::class.qualifiedName
                                 val selected = currentTab == name
-                                BottomItem(t, selected, settings.showNavLabels, Modifier.weight(1f)) {
-                                    val onRoot = dest?.hasRoute(t.route::class) == true
-                                    when {
-                                        // Already on the tab's main page: scroll it to the top (or refresh), like YouTube.
-                                        onRoot -> reselect.tryEmit(t.route)
-                                        // Deeper inside the same tab: back to its main page.
-                                        selected -> {
-                                            if (!nav.popBackStack(t.route, inclusive = false)) {
-                                                nav.navigate(t.route) {
-                                                    popUpTo(nav.graph.findStartDestination().id)
-                                                    launchSingleTop = true
-                                                }
-                                            }
-                                        }
-                                        else -> {
-                                            activeTab = name
-                                            nav.navigate(t.route) {
-                                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        }
-                                    }
-                                }
+                                BottomItem(t, selected, settings.showNavLabels, Modifier.weight(1f)) { selectTab(t) }
                             }
                         }
                         Spacer(Modifier.height(navInset))

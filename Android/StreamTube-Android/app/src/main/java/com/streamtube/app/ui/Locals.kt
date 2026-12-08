@@ -13,6 +13,8 @@ val LocalActions = staticCompositionLocalOf<AppActions> { error("No AppActions")
 /** Navigation and app-wide actions any screen can trigger. */
 interface AppActions {
     fun playVideo(video: VideoItem, queue: List<VideoItem>? = null, queueTitle: String? = null, startMs: Long? = null)
+    /** Plays [video] in Music mode where there is one (TV); elsewhere like [playVideo]. */
+    fun playMusic(video: VideoItem, queue: List<VideoItem>? = null, queueTitle: String? = null) = playVideo(video, queue, queueTitle)
     fun playOffline(video: VideoItem, uri: android.net.Uri)
     fun openShort(video: VideoItem, list: List<VideoItem> = listOf(video))
     fun openChannel(url: String, name: String? = null)

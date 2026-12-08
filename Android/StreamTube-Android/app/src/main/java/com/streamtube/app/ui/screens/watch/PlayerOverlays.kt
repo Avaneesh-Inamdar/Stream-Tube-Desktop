@@ -49,6 +49,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -144,13 +149,20 @@ fun MoreVideosShelf(related: List<VideoItem>, onPlay: (VideoItem) -> Unit, onClo
             .draggable(rememberDraggableState { dragged += it }, Orientation.Vertical, onDragStopped = { v -> if (dragged > 120f || v > 1500f) onClose(); dragged = 0f })
             .padding(top = 28.dp, bottom = 16.dp),
     ) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // On a TV the remote's focus starts on the first video; Back or Up closes the shelf.
+        val tv = com.streamtube.app.ui.LocalIsTv.current
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = if (tv) 10.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("More videos", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
+            if (!tv) IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = if (!tv) Modifier else Modifier.onPreviewKeyEvent { e ->
+                if (e.key == Key.DirectionUp && e.type == KeyEventType.KeyDown) { onClose(); true } else false
+            },
+        ) {
             items(related, key = { it.id }) { v ->
-                Column(Modifier.width(240.dp).clip(RoundedCornerShape(8.dp)).clickable { onPlay(v) }) {
+                Column(Modifier.width(240.dp).clip(RoundedCornerShape(8.dp)).clickable { onPlay(v) }.padding(if (tv) 4.dp else 0.dp)) {
                     Box {
                         AsyncImage(v.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
                         if (v.durationSec > 0) Text(

@@ -68,6 +68,8 @@ data class AppSettings(
     val startPage: String = "home",
     val gridColumns: Int = 0,
     val showNavLabels: Boolean = true,
+    /** "auto" follows the device; "on" / "off" force the TV layout and remote navigation. */
+    val tvMode: String = "auto",
     val region: String = "",
     val contentLanguage: String = "",
     // Feed & layout
@@ -170,6 +172,7 @@ object K {
     val startPage = stringPreferencesKey("start_page")
     val gridColumns = intPreferencesKey("grid_columns")
     val showNavLabels = booleanPreferencesKey("show_nav_labels")
+    val tvMode = stringPreferencesKey("tv_mode")
     val region = stringPreferencesKey("region")
     val contentLanguage = stringPreferencesKey("content_language")
     val homeFeed = stringPreferencesKey("home_feed")
@@ -273,6 +276,7 @@ fun Preferences.toSettings(): AppSettings {
         startPage = this[K.startPage] ?: d.startPage,
         gridColumns = this[K.gridColumns] ?: d.gridColumns,
         showNavLabels = this[K.showNavLabels] ?: d.showNavLabels,
+        tvMode = this[K.tvMode] ?: d.tvMode,
         region = this[K.region] ?: d.region,
         contentLanguage = this[K.contentLanguage] ?: d.contentLanguage,
         homeFeed = this[K.homeFeed] ?: d.homeFeed,

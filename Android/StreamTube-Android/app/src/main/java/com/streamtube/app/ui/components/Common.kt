@@ -220,6 +220,18 @@ fun RefreshBox(
     modifier: Modifier = Modifier,
     content: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
+    // A TV has nothing to pull with, and the remote's focus scrolling past the top of a list
+    // would leave the pull indicator stuck half out: there it only shows a refresh in progress.
+    if (com.streamtube.app.ui.LocalIsTv.current) {
+        androidx.compose.foundation.layout.Box(modifier) {
+            content()
+            if (refreshing) androidx.compose.material3.CircularProgressIndicator(
+                Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = topInset + 12.dp).size(32.dp),
+                color = androidx.compose.material3.MaterialTheme.colorScheme.primary, strokeWidth = 3.dp,
+            )
+        }
+        return
+    }
     val state = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier, state = state,

@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -87,6 +90,7 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     var code by remember { mutableStateOf<DeviceCode?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    val isTv = com.streamtube.app.ui.LocalIsTv.current
 
     fun startCode() {
         if (busy) return
@@ -103,7 +107,8 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
             targetState = when { code != null -> 2; web != null || tv != null -> 1; else -> 0 },
             transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "account",
         ) { page ->
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            // TV: a centred column instead of buttons stretched across the whole screen.
+            Column(Modifier.fillMaxSize().then(if (isTv) Modifier.wrapContentWidth().widthIn(max = 720.dp) else Modifier).verticalScroll(rememberScrollState()).navigationBarsPadding()) {
                 when (page) {
                     2 -> code?.let { dc ->
                         CodeSignIn(dc, onCancel = { code = null }, onApproved = { a ->
@@ -119,7 +124,7 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
                         onSignOutTv = { scope.launch { c.account.signOutTv(); actions.toast("Signed out") } },
                         onSignOutAll = { confirmSignOut = true },
                     )
-                    else -> SignedOut(onWebSignIn, ::startCode, busy)
+                    else -> SignedOut(onWebSignIn, ::startCode, busy, isTv)
                 }
             }
         }
@@ -141,7 +146,7 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
 }
 
 @Composable
-private fun SignedOut(onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean) {
+private fun SignedOut(onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean, tv: Boolean = false) {
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(24.dp))
         Box(Modifier.size(88.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
@@ -155,6 +160,25 @@ private fun SignedOut(onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(28.dp))
+        if (tv) {
+            // The remote starts on this button rather than the back arrow (after the page's own focus move).
+            val primary = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(Unit) { delay(500); runCatching { primary.requestFocus() } }
+            // With a remote, a code typed on a phone beats Google's page and an on-screen keyboard.
+            Button(onClick = onCode, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp).focusRequester(primary), shape = RoundedCornerShape(26.dp)) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Tv, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp)); Text("Sign in with a code from your phone")
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = onWebSignIn, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) {
+                Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Sign in on Google's page")
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "The code signs you in for likes, subscriptions and your home feed. Commenting also needs Google's page.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+        } else {
         Button(onClick = onWebSignIn, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
             Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Sign in with Google")
         }
@@ -162,6 +186,7 @@ private fun SignedOut(onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean
         OutlinedButton(onClick = onCode, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
             if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Tv, null, Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp)); Text("Sign in with a code")
+        }
         }
         Spacer(Modifier.height(28.dp))
         PrivacyNote()
@@ -191,6 +216,7 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
     val context = LocalContext.current
     var error by remember(dc) { mutableStateOf<String?>(null) }
     var left by remember(dc) { mutableFloatStateOf(1f) }
+    val tv = com.streamtube.app.ui.LocalIsTv.current
 
     // Polls at the interval Google asks for, slowing down when told to; gives up when the code expires.
     LaunchedEffect(dc) {
@@ -218,24 +244,30 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
         Text("Sign in with a code", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "On your phone or computer, go to youtube.com/activate, sign in, and enter this code:",
+            if (tv) "Scan the QR code with your phone: it opens YouTube with this code filled in. Or go to youtube.com/activate and type it."
+            else "On your phone or computer, go to youtube.com/activate, sign in, and enter this code:",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
-        Box(
-            Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                .clickable { copy(context, dc.userCode); actions.toast("Code copied") }.padding(horizontal = 28.dp, vertical = 18.dp),
-        ) {
-            Text(dc.userCode, fontFamily = FontFamily.Monospace, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
-        }
+        // TV: the QR code (the activation page with the code filled in) beside the code to type.
+        if (tv) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            QrCode(dc.activateUrl, Modifier.size(200.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CodeBox(dc.userCode, tv = true) {}
+                Spacer(Modifier.height(14.dp))
+                // The full link the QR code holds, for anyone who would rather type it.
+                Text(dc.activateUrl, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
+        } else CodeBox(dc.userCode, tv = false) { copy(context, dc.userCode); actions.toast("Code copied") }
         Spacer(Modifier.height(12.dp))
         LinearProgressIndicator(progress = { left }, modifier = Modifier.width(180.dp).clip(CircleShape))
         Spacer(Modifier.height(24.dp))
-        Button(onClick = { copy(context, dc.userCode); actions.openUrl(dc.activateUrl) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
+        // TV: the code is typed on another device, so there is nothing to open or copy here.
+        if (!tv) Button(onClick = { copy(context, dc.userCode); actions.openUrl(dc.activateUrl) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
             Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Open youtube.com/activate")
         }
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(onClick = { copy(context, dc.userCode); actions.toast("Code copied") }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
+        if (!tv) Spacer(Modifier.height(10.dp))
+        if (!tv) OutlinedButton(onClick = { copy(context, dc.userCode); actions.toast("Code copied") }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
             Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Copy code")
         }
         Spacer(Modifier.height(24.dp))
@@ -249,7 +281,43 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
             Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             TextButton(onClick = onRestart) { Text("Get a new code") }
         }
-        TextButton(onClick = onCancel) { Text("Cancel") }
+        // TV: nothing else here takes a press, so the remote starts on Cancel.
+        val cancel = remember { androidx.compose.ui.focus.FocusRequester() }
+        if (tv) LaunchedEffect(Unit) { delay(300); runCatching { cancel.requestFocus() } }
+        TextButton(onClick = onCancel, modifier = Modifier.focusRequester(cancel)) { Text("Cancel") }
+    }
+}
+
+@Composable
+private fun CodeBox(code: String, tv: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            .then(if (tv) Modifier else Modifier.clickable(onClick = onClick)).padding(horizontal = 28.dp, vertical = 18.dp),
+    ) {
+        Text(code, fontFamily = FontFamily.Monospace, fontSize = if (tv) 32.sp else 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp, maxLines = 1, softWrap = false)
+    }
+}
+
+/** [text] as a QR code: dark modules on a white card with the quiet zone scanners need. */
+@Composable
+private fun QrCode(text: String, modifier: Modifier = Modifier) {
+    val matrix = remember(text) {
+        runCatching {
+            com.google.zxing.qrcode.QRCodeWriter().encode(
+                text, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
+                mapOf(com.google.zxing.EncodeHintType.MARGIN to 2, com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M),
+            )
+        }.getOrNull()
+    } ?: return
+    androidx.compose.foundation.Canvas(modifier.clip(RoundedCornerShape(12.dp)).background(androidx.compose.ui.graphics.Color.White)) {
+        val cell = size.minDimension / matrix.width
+        for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+            if (matrix[x, y]) drawRect(
+                androidx.compose.ui.graphics.Color.Black,
+                androidx.compose.ui.geometry.Offset(x * cell, y * cell),
+                androidx.compose.ui.geometry.Size(cell + 0.5f, cell + 0.5f),
+            )
+        }
     }
 }
 

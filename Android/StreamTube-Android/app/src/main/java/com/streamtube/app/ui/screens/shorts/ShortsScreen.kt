@@ -32,6 +32,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -245,6 +256,21 @@ fun ShortsScreen(session: ShortsSession?) {
         onDispose { shorts.release() }
     }
 
+    // TV remote: on the Short itself up and down change it and OK pauses; right reaches
+    // its buttons, and Back from a button (or a panel) returns to the Short.
+    val tv = com.streamtube.app.ui.LocalIsTv.current
+    val tvRoot = remember { androidx.compose.ui.focus.FocusRequester() }
+    val tvButtons = remember { androidx.compose.ui.focus.FocusRequester() }
+    var rootFocused by remember { mutableStateOf(false) }
+    var focusInside by remember { mutableStateOf(false) }
+    var okPresses by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var hint by remember { mutableStateOf(false) }
+    if (tv) LaunchedEffect(rootFocused) { hint = rootFocused; if (rootFocused) { delay(4000); hint = false } }
+    val closePanel: () -> Unit = {
+        commentsFor = null; descriptionFor = null
+        if (tv) runCatching { tvButtons.requestFocus() }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
             loading && items.isEmpty() -> ShortSkeleton()
@@ -272,8 +298,62 @@ fun ShortsScreen(session: ShortsSession?) {
                     shorts.player.addListener(l)
                     onDispose { shorts.player.removeListener(l) }
                 }
-                VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { items[it].id }) { page ->
-                    ShortPage(items[page], active = pager.currentPage == page, shorts = shorts, onComments = { commentsFor = it }, onDescription = { descriptionFor = it })
+                if (tv) LaunchedEffect(Unit) { runCatching { tvRoot.requestFocus() } }
+                androidx.activity.compose.BackHandler(enabled = tv && focusInside && !rootFocused) { runCatching { tvRoot.requestFocus() } }
+                fun page(by: Int) {
+                    val to = (pager.currentPage + by).coerceIn(0, items.lastIndex)
+                    if (!pager.isScrollInProgress) scope.launch { pager.animateScrollToPage(to) }
+                }
+                fun togglePlay() { shorts.player.playWhenReady = !shorts.player.playWhenReady; okPresses++ }
+                val tvKeys = if (!tv) Modifier else Modifier
+                    .onPreviewKeyEvent { e ->
+                        val down = e.type == KeyEventType.KeyDown
+                        val first = down && e.nativeKeyEvent.repeatCount == 0
+                        // The remote's media and channel keys work wherever the focus is on the page.
+                        when (e.key) {
+                            Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> { if (first) togglePlay(); return@onPreviewKeyEvent true }
+                            Key.ChannelDown, Key.MediaNext, Key.PageDown -> { if (down) page(1); return@onPreviewKeyEvent true }
+                            Key.ChannelUp, Key.MediaPrevious, Key.PageUp -> { if (down) page(-1); return@onPreviewKeyEvent true }
+                        }
+                        if (!rootFocused) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            Key.DirectionUp, Key.DirectionDown -> {
+                                if (down) page(if (e.key == Key.DirectionDown) 1 else -1)
+                                true
+                            }
+                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                if (first) togglePlay()
+                                true
+                            }
+                            // The buttons lie inside the Short, so a focus search from it finds nothing to its right.
+                            Key.DirectionRight -> {
+                                if (down) runCatching { tvButtons.requestFocus() }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .focusRequester(tvRoot)
+                    .onFocusChanged { rootFocused = it.isFocused; focusInside = it.hasFocus }
+                    .focusable()
+                VerticalPager(pager, Modifier.fillMaxSize().then(tvKeys), beyondViewportPageCount = 1, key = { items[it].id }) { page ->
+                    val active = pager.currentPage == page
+                    // TV: the Short stands in the middle at its own 9:16, its buttons just to its right.
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        ShortPage(
+                            items[page], active = active, shorts = shorts, onComments = { commentsFor = it }, onDescription = { descriptionFor = it },
+                            buttonsFocus = if (tv && active) tvButtons else null,
+                            okPresses = if (active) okPresses else 0,
+                            modifier = if (tv) Modifier.fillMaxHeight().aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).offset(x = (-40).dp) else Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                AnimatedVisibility(hint, Modifier.align(Alignment.TopCenter).padding(top = 20.dp), enter = fadeIn(), exit = fadeOut()) {
+                    Text(
+                        "▲ ▼  Next Short     OK  Pause     ▶  Like, comments and more",
+                        color = Color.White, fontSize = 13.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                 }
             }
         }
@@ -283,8 +363,8 @@ fun ShortsScreen(session: ShortsSession?) {
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { actions.openSearch() }) { Icon(Icons.Outlined.Search, "Search", tint = Color.White) }
         }
-        ShortsSheet(commentsFor, onDismiss = { commentsFor = null }) { v -> ShortsComments(c, v) { commentsFor = null } }
-        ShortsSheet(descriptionFor, onDismiss = { descriptionFor = null }) { v -> ShortsDescription(c, v) { descriptionFor = null } }
+        ShortsSheet(commentsFor, tv, onDismiss = closePanel) { v -> ShortsComments(c, v, closePanel) }
+        ShortsSheet(descriptionFor, tv, onDismiss = closePanel) { v -> ShortsDescription(c, v, closePanel) }
     }
 }
 
@@ -293,9 +373,24 @@ fun ShortsScreen(session: ShortsSession?) {
  * scrolls on its own instead of fighting a resizing sheet. Swipe it down, tap above it or go back to close.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.ShortsSheet(target: VideoItem?, onDismiss: () -> Unit, content: @Composable (VideoItem) -> Unit) {
+private fun androidx.compose.foundation.layout.BoxScope.ShortsSheet(target: VideoItem?, tv: Boolean, onDismiss: () -> Unit, content: @Composable (VideoItem) -> Unit) {
     var last by remember { mutableStateOf(target) }
     if (target != null) last = target
+    if (tv) {
+        // TV: a panel down the right side that takes the remote's focus; Back closes it.
+        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+        AnimatedVisibility(
+            target != null, Modifier.align(Alignment.CenterEnd),
+            enter = androidx.compose.animation.slideInHorizontally { it } + fadeIn(), exit = androidx.compose.animation.slideOutHorizontally { it } + fadeOut(),
+        ) {
+            LaunchedEffect(Unit) { delay(150); runCatching { focus.requestFocus() } }
+            Box(
+                Modifier.fillMaxHeight().width(460.dp).padding(12.dp).clip(RoundedCornerShape(16.dp))
+                    .focusRequester(focus).focusGroup()
+            ) { last?.let { content(it) } }
+        }
+        return
+    }
     AnimatedVisibility(target != null, enter = fadeIn(), exit = fadeOut()) {
         // Touches above the panel close it and never reach the Shorts underneath.
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
@@ -320,7 +415,15 @@ private fun androidx.compose.foundation.layout.BoxScope.ShortsSheet(target: Vide
 }
 
 @Composable
-private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, onComments: (VideoItem) -> Unit, onDescription: (VideoItem) -> Unit) {
+private fun ShortPage(
+    video: VideoItem, active: Boolean, shorts: ShortsPlayer, onComments: (VideoItem) -> Unit, onDescription: (VideoItem) -> Unit,
+    /** On a TV, where the remote's Right goes from the Short: its first button. */
+    buttonsFocus: androidx.compose.ui.focus.FocusRequester? = null,
+    /** Counts the remote's OK presses on this Short, to flash play or pause. */
+    okPresses: Int = 0,
+    modifier: Modifier = Modifier.fillMaxSize(),
+) {
+    val tv = com.streamtube.app.ui.LocalIsTv.current
     val c = LocalContainer.current
     val actions = LocalActions.current
     val settings = LocalSettings.current
@@ -366,9 +469,10 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         onDispose { shorts.player.removeListener(l) }
     }
     LaunchedEffect(tapIcon) { if (tapIcon != null) { delay(600); tapIcon = null } }
+    LaunchedEffect(okPresses) { if (okPresses > 0) tapIcon = if (shorts.player.playWhenReady) Icons.Filled.PlayArrow else Icons.Filled.Pause }
 
     Box(
-        Modifier.fillMaxSize().pointerInput(active, settings.holdForSpeed, settings.holdSpeed) {
+        modifier.pointerInput(active, settings.holdForSpeed, settings.holdSpeed) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
                 if (!active) return@awaitEachGesture
@@ -421,10 +525,15 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         Box(Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
 
         // Right action rail.
-        Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.align(Alignment.BottomEnd).then(if (tv) Modifier.offset(x = 80.dp) else Modifier).padding(end = 8.dp, bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val liked = rating == com.streamtube.app.data.Rating.Liked
             val disliked = rating == com.streamtube.app.data.Rating.Disliked
-            RailButton(Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(it + if (liked) 1 else 0) } ?: "Like", active = liked) {
+            RailButton(
+                Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(it + if (liked) 1 else 0) } ?: "Like", active = liked,
+                modifier = if (buttonsFocus != null) Modifier.focusRequester(buttonsFocus) else Modifier,
+            ) {
                 rate(if (liked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Liked)
             }
             RailButton(Icons.Filled.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(it + if (disliked) 1 else 0) } ?: "Dislike", active = disliked) {
@@ -436,7 +545,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         }
 
         // Channel and title.
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.8f).padding(start = 14.dp, bottom = 24.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(if (tv) 0.94f else 0.8f).padding(start = 14.dp, bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val url = details?.channelUrl?.takeIf { it.isNotBlank() } ?: video.channelUrl
                 val chName = details?.channelName ?: video.channelName
@@ -542,12 +651,12 @@ private fun ShortProgress(player: Player, modifier: Modifier) {
 }
 
 @Composable
-private fun RailButton(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
+private fun RailButton(icon: ImageVector, label: String, active: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(active) {
         if (active) { pop.animateTo(1.25f, androidx.compose.animation.core.tween(110)); pop.animateTo(1f, androidx.compose.animation.core.spring(androidx.compose.animation.core.Spring.DampingRatioMediumBouncy)) }
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(3.dp)) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(3.dp)) {
         Surface(shape = CircleShape, color = if (active) Color.White else Color.Black.copy(alpha = 0.3f), modifier = Modifier.size(40.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
             Box(contentAlignment = Alignment.Center) { Icon(icon, label, tint = if (active) Color.Black else Color.White, modifier = Modifier.size(22.dp)) }
         }

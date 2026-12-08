@@ -6,6 +6,8 @@ import kotlinx.serialization.Serializable
 @Serializable object ShortsRoute
 @Serializable object SubscriptionsRoute
 @Serializable object LibraryRoute
+/** TV only: the side menu's Music page. */
+@Serializable object MusicRoute
 @Serializable data class SearchRoute(val query: String? = null)
 @Serializable data class ChannelRoute(val url: String, val name: String? = null)
 @Serializable data class PlaylistRoute(val url: String)

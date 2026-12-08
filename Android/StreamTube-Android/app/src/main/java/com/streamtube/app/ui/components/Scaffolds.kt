@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -98,6 +100,15 @@ fun HideOnScrollScaffold(
     // Tapping the current tab again scrolls to the top: bring the header back too.
     val reselect = com.streamtube.app.ui.LocalTabReselect.current
     androidx.compose.runtime.LaunchedEffect(reselect) { reselect.collect { offset.animateTo(0f, tween(180)) } }
+    // TV: the header stays put above the list, so the focused row is never scrolled under it.
+    if (com.streamtube.app.ui.LocalIsTv.current) {
+        Column(modifier.fillMaxSize()) {
+            header()
+            // Coming back from the player, the remote lands on the video it left from.
+            Box(Modifier.fillMaxWidth().weight(1f).focusRestorer().focusGroup()) { content(PaddingValues()) }
+        }
+        return
+    }
     val density = LocalDensity.current
     Box(modifier.fillMaxSize().nestedScroll(connection)) {
         val top = with(density) { headerHeight.toDp() }
@@ -138,6 +149,11 @@ fun AppLogo(modifier: Modifier = Modifier) {
 @Composable
 fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
     val actions = LocalActions.current
+    // TV: the logo's row is dropped; search and settings are in the side rail.
+    if (com.streamtube.app.ui.LocalIsTv.current) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp, end = 16.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End, verticalAlignment = Alignment.CenterVertically) { extraActions() }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

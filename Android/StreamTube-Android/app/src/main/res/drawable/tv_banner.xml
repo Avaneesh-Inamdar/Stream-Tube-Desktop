@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The 16:9 tile Android TV's launcher shows for the app. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="320" android:endY="180">
+                <item android:offset="0" android:color="#FFFF5A5F" />
+                <item android:offset="0.5" android:color="#FFF0307E" />
+                <item android:offset="1" android:color="#FF7A3CF5" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group android:scaleX="3" android:scaleY="3" android:translateX="76" android:translateY="-6">
+        <path android:pathData="M11,24L21,24" android:strokeColor="#A6FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" />
+        <path android:pathData="M8,32L22,32" android:strokeColor="#E6FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" />
+        <path android:pathData="M11,40L21,40" android:strokeColor="#A6FFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" />
+        <path android:pathData="M29,19.5L48.5,32L29,44.5Z" android:fillColor="#FFFFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineJoin="round" />
+    </group>
+</vector>

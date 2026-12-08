@@ -105,6 +105,7 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
     var host by remember { mutableStateOf("accounts.google.com") }
     var finishing by remember { mutableStateOf(false) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    val tv = com.streamtube.app.ui.LocalIsTv.current
 
     // Keep the password page out of screenshots and the recent-apps preview.
     DisposableEffect(Unit) {
@@ -198,6 +199,8 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
                             override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress / 100f }
                         }
                         loadUrl(SIGN_IN_URL)
+                        // TV: the page takes the remote, whose D-pad steps through its fields and buttons.
+                        if (tv) { isFocusable = true; isFocusableInTouchMode = true; requestFocus() }
                         webView = this
                     }
                 },

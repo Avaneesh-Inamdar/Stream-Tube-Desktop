@@ -303,6 +303,9 @@ class PlayerManager(
         }
     }
 
+    /** True while Android Auto is connected: nothing shows the picture there, so videos load as audio only. */
+    @Volatile var carConnected = false
+
     private fun load(video: VideoItem, startMs: Long?) {
         cancelAutoplay()
         savePosition()
@@ -316,7 +319,7 @@ class PlayerManager(
                 current = video, details = null, loading = true, error = null, ended = false, offline = false,
                 segments = emptyList(), skipPrompt = null, qualities = emptyList(), captions = emptyList(),
                 audioTracks = emptyList(), aspectRatio = 16f / 9f, playingQuality = 0,
-                audioOnly = s.audioOnly, loop = it.loop || (s.loop && it.current == null),
+                audioOnly = s.audioOnly || carConnected, loop = it.loop || (s.loop && it.current == null),
                 selectedQuality = defaultQuality(),
             )
         }
