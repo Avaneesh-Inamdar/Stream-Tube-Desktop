@@ -961,5 +961,7 @@
   "Delete downloaded installer after update": "Delete downloaded installer after update",
   "Frees disk space once the update finishes installing": "Frees disk space once the update finishes installing",
   "Full-resolution rendering": "Tam ayırdetmə ilə göstərmə",
-  "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU": "Videonu pleyerə sığdırmaq üçün kiçiltmək əvəzinə öz ölçüsündə, 4K-a qədər göstər. Daha kəskin, lakin daha çox CPU və GPU istifadə edir"
+  "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU": "Videonu pleyerə sığdırmaq üçün kiçiltmək əvəzinə öz ölçüsündə, 4K-a qədər göstər. Daha kəskin, lakin daha çox CPU və GPU istifadə edir",
+  "Minimize to miniplayer / Picture-in-Picture when closing a video": "Videonu bağlayarkən mini pleyerə / şəkil içində şəkil rejiminə kiçilt",
+  "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Video səhifəsindən çıxdıqdan və ya onun vərəqini bağladıqdan sonra mini pleyerdə oxutmağa davam et. Söndürülüb: oxutmanı dayandır."
 }

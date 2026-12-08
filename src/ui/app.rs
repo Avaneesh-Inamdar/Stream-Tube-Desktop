@@ -198,6 +198,51 @@ mod link_tests {
     }
 }
 
+#[cfg(test)]
+mod miniplayer_tests {
+    use super::{Route, stop_on_leave_needed, stops_closed_tab, stops_instead_of_miniplayer};
+
+    #[test]
+    fn leaving_a_video_stops_only_when_the_miniplayer_is_off() {
+        let watch = Route::Watch { id: "video".into(), playlist: None, start: None };
+        let shorts = Route::Shorts(None);
+        assert!(!stops_instead_of_miniplayer(true, &watch, &Route::Home));
+        assert!(stops_instead_of_miniplayer(false, &watch, &Route::Home));
+        assert!(!stops_instead_of_miniplayer(false, &watch, &watch));
+        assert!(!stops_instead_of_miniplayer(false, &watch, &shorts));
+        assert!(!stops_instead_of_miniplayer(false, &Route::Home, &Route::Home));
+    }
+
+    #[test]
+    fn explicit_miniplayer_pip_and_music_keep_playing() {
+        let watch = Route::Watch { id: "video".into(), playlist: None, start: None };
+        assert!(stop_on_leave_needed(false, false, false, false, &watch, &Route::Home));
+        assert!(!stop_on_leave_needed(false, true, false, false, &watch, &Route::Home));
+        assert!(!stop_on_leave_needed(false, false, true, false, &watch, &Route::Home));
+        assert!(!stop_on_leave_needed(false, false, false, true, &watch, &Route::Home));
+        assert!(!stop_on_leave_needed(true, false, false, false, &watch, &Route::Home));
+        assert!(!stop_on_leave_needed(false, false, false, false, &watch, &watch));
+    }
+
+    #[test]
+    fn closing_a_background_video_tab_stops_only_the_shared_video() {
+        let watch = Route::Watch { id: "video".into(), playlist: None, start: None };
+        assert!(stops_closed_tab(false, &Route::Home, Some("video"), Some("video")));
+        assert!(!stops_closed_tab(true, &Route::Home, Some("video"), Some("video")));
+        assert!(!stops_closed_tab(false, &watch, Some("video"), Some("video")));
+        assert!(!stops_closed_tab(false, &Route::Home, Some("video"), Some("other")));
+        assert!(!stops_closed_tab(false, &Route::Home, None, Some("video")));
+    }
+
+    #[test]
+    fn forward_from_a_video_uses_the_same_stop_rule() {
+        let watch = Route::Watch { id: "video".into(), playlist: None, start: None };
+        assert!(stop_on_leave_needed(false, false, false, false, &watch, &Route::Home));
+        assert!(!stop_on_leave_needed(true, false, false, false, &watch, &Route::Home));
+        assert!(!stop_on_leave_needed(false, false, false, false, &Route::Home, &watch));
+    }
+}
+
 pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
     // Ctrl+click (Cmd+click) on any card or link opens it in a new tab, like a browser
     if window.modifiers().secondary(cx) {
@@ -221,6 +266,29 @@ fn pause_short_on_leave(old: &Route, new: &Route, cx: &mut App) {
             }
         });
     }
+}
+
+/// Whether leaving `from` for `to` stops the video instead of keeping it in the
+/// mini player (#282).
+fn stops_instead_of_miniplayer(miniplayer: bool, from: &Route, to: &Route) -> bool {
+    !miniplayer && matches!(from, Route::Watch { .. }) && !matches!(to, Route::Watch { .. } | Route::Shorts(_))
+}
+
+/// The explicit Miniplayer action and an open PiP window are requests to keep
+/// the video, so automatic navigation must not undo them. Music mode replaces
+/// the mini player with its own bar and keeps playing too.
+fn stop_on_leave_needed(miniplayer: bool, explicit: bool, pip: bool, music: bool, from: &Route, to: &Route) -> bool {
+    !explicit && !pip && !music && stops_instead_of_miniplayer(miniplayer, from, to)
+}
+
+/// Closing a tab stops its video only when that tab owns the video the shared
+/// player is showing and no video page is on screen (a neighbouring watch tab
+/// keeps its own video).
+fn stops_closed_tab(miniplayer: bool, active: &Route, closed_video: Option<&str>, playing: Option<&str>) -> bool {
+    !miniplayer
+        && !matches!(active, Route::Watch { .. } | Route::Shorts(_))
+        && closed_video.is_some()
+        && closed_video == playing
 }
 
 /// Whether the watch page for `video_id` is the page on screen (not one kept in
@@ -887,6 +955,9 @@ pub struct AppView {
     mini_drag: Option<MiniDrag>,
     /// the last press on the mini player's title moved it (so its click doesn't open the video)
     mini_dragged: bool,
+    /// the user asked for the mini player explicitly; automatic navigation must
+    /// not stop that video while the setting would otherwise do so
+    explicit_miniplayer: bool,
     main_view: Entity<PlayerView>,
     player_observer: Subscription,
     preview_view: Entity<crate::player::preview::PreviewView>,
@@ -927,14 +998,66 @@ impl AppView {
     /// mini player. Earlier watch pages (videos picked from "Up next") are
     /// skipped: going back to one would load that video instead (#321).
     fn leave_to_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.explicit_miniplayer = true;
         while matches!(self.history.last(), Some((Route::Watch { .. } | Route::Shorts(_), _))) {
             self.history.pop();
         }
         if self.history.is_empty() {
-            self.go(Route::Home, window, cx);
+            self.go_inner(Route::Home, true, window, cx);
         } else {
-            self.back(window, cx);
+            self.back_inner(true, window, cx);
         }
+    }
+
+    /// A video page on screen ends the explicit mini-player session: leaving that
+    /// page again follows the setting again.
+    fn note_video_page(&mut self) {
+        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+            self.explicit_miniplayer = false;
+        }
+    }
+
+    /// Remembers the video the active tab was watching, so closing the tab can
+    /// stop it when it is still playing in the mini player (#282).
+    fn remember_tab_video(&mut self, video_id: &str, cx: &mut Context<Self>) {
+        let pl = player(cx).read(cx);
+        let playback = pl.video.as_ref().filter(|v| v.id == video_id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time));
+        self.tabs[self.active_tab].playback = playback;
+    }
+
+    /// Stops the video instead of leaving it in the mini player when the user
+    /// turned that behavior off (#282). An explicit mini player, an open PiP
+    /// window and music mode are left alone.
+    fn stop_on_leave(&mut self, from: &Route, to: &Route, cx: &mut Context<Self>) {
+        let p = player(cx);
+        let pip = crate::ui::pip::owner(cx).as_ref() == Some(&p);
+        let music = super::music::on(cx);
+        if !stop_on_leave_needed(
+            store::settings_snapshot().miniplayer_on_leave,
+            self.explicit_miniplayer,
+            pip,
+            music,
+            from,
+            to,
+        ) {
+            return;
+        }
+        self.stop_shared_video(cx);
+    }
+
+    /// Stops the shared player, closing its PiP window first.
+    fn stop_shared_video(&mut self, cx: &mut Context<Self>) {
+        let p = player(cx);
+        if p.read(cx).video.is_none() {
+            return;
+        }
+        if crate::ui::pip::owner(cx).as_ref() == Some(&p) {
+            if let Some(pip) = crate::ui::pip::handle(cx) {
+                let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
+            }
+        }
+        p.update(cx, |p, cx| p.stop(cx));
+        self.explicit_miniplayer = false;
     }
 
     fn mini_video(player: &Player) -> Option<&VideoItem> {
@@ -1215,6 +1338,7 @@ impl AppView {
             mini_geom: load_mini_geom(),
             mini_drag: None,
             mini_dragged: false,
+            explicit_miniplayer: false,
             main_view,
             player_observer,
             preview_view,
@@ -1795,6 +1919,12 @@ impl AppView {
     }
 
     pub fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_inner(route, false, window, cx);
+    }
+
+    /// `keep_playing` is set only by the explicit Miniplayer action, which must
+    /// still minimize even when automatic minimization is turned off.
+    fn go_inner(&mut self, route: Route, keep_playing: bool, window: &mut Window, cx: &mut Context<Self>) {
         // items without a known channel/video/playlist have nothing to open
         match &route {
             Route::Channel(id) | Route::Playlist(id) | Route::Watch { id, .. } if id.is_empty() => return,
@@ -1825,6 +1955,15 @@ impl AppView {
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
         pause_short_on_leave(&old_route, &self.route, cx);
+        self.note_video_page();
+        if !keep_playing {
+            let new_route = self.route.clone();
+            self.stop_on_leave(&old_route, &new_route, cx);
+        }
+        if let Route::Watch { id, .. } = &old_route {
+            let id = id.clone();
+            self.remember_tab_video(&id, cx);
+        }
         // Don't keep stale watch pages in history for the same video
         self.history.push((old_route, old_page));
         if self.history.len() > 40 {
@@ -1865,6 +2004,7 @@ impl AppView {
         if index >= self.tabs.len() || index == self.active_tab {
             return;
         }
+        let old_route = self.route.clone();
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
         crate::ui::image_cache::on_navigate(cx);
@@ -1883,13 +2023,13 @@ impl AppView {
             self.space_down = false;
             self.pending_watch_sync = None;
         }
-        cur.playback = match &cur.route {
-            Route::Watch { id, .. } => {
-                let pl = player(cx).read(cx);
-                pl.video.as_ref().filter(|v| &v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time))
-            }
-            _ => None,
-        };
+        if let Route::Watch { id, .. } = &cur.route {
+            let id = id.clone();
+            let pl = player(cx).read(cx);
+            cur.playback = pl.video.as_ref().filter(|v| v.id == id).map(|v| (v.id.clone(), pl.queue.clone(), pl.queue_pos, pl.time));
+        }
+        // a tab that left its watch page keeps the video it owned, so closing
+        // it can still stop that video
         // and show the other one
         self.active_tab = index;
         if self.independent_tab_playback {
@@ -1938,6 +2078,13 @@ impl AppView {
         if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
         }
+        self.note_video_page();
+        // with independent playback the old tab keeps its own player running in
+        // the background; the mini player setting only covers the shared player
+        if !self.independent_tab_playback {
+            let new_route = self.route.clone();
+            self.stop_on_leave(&old_route, &new_route, cx);
+        }
         window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
@@ -1983,6 +2130,8 @@ impl AppView {
             self.switch_tab(to, window, cx);
         }
         let tab = self.tabs.remove(index);
+        let closed_video = tab.playback.as_ref().map(|(id, ..)| id.clone());
+        let had_own_player = tab.player.is_some();
         if let Some(player) = tab.player {
             if crate::ui::pip::owner(cx).as_ref() == Some(&player) {
                 if let Some(pip) = crate::ui::pip::handle(cx) {
@@ -1990,6 +2139,19 @@ impl AppView {
                 }
             }
             player.update(cx, |p, cx| p.release_tab_engine(cx));
+        }
+        // A shared player has no player on the tab: when the closed tab owned the
+        // video still showing in the mini player, stop that video too.
+        if !had_own_player {
+            let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
+            if stops_closed_tab(
+                store::settings_snapshot().miniplayer_on_leave,
+                &self.route,
+                closed_video.as_deref(),
+                playing.as_deref(),
+            ) {
+                self.stop_shared_video(cx);
+            }
         }
         if index < self.active_tab {
             self.active_tab -= 1;
@@ -2215,11 +2377,26 @@ impl AppView {
     }
 
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.back_inner(false, window, cx);
+    }
+
+    /// `keep_playing` is set only by the explicit Miniplayer action, which must
+    /// still minimize even when automatic minimization is turned off.
+    fn back_inner(&mut self, keep_playing: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.history.pop() {
             crate::ui::slot::clear_slot(cx);
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
+            self.note_video_page();
+            if !keep_playing {
+                let new_route = self.route.clone();
+                self.stop_on_leave(&cur_r, &new_route, cx);
+            }
+            if let Route::Watch { id, .. } = &cur_r {
+                let id = id.clone();
+                self.remember_tab_video(&id, cx);
+            }
             self.forward.push((cur_r, cur_p));
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
@@ -2242,6 +2419,13 @@ impl AppView {
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
+            self.note_video_page();
+            let new_route = self.route.clone();
+            self.stop_on_leave(&cur_r, &new_route, cx);
+            if let Route::Watch { id, .. } = &cur_r {
+                let id = id.clone();
+                self.remember_tab_video(&id, cx);
+            }
             self.history.push((cur_r, cur_p));
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
