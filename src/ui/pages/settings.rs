@@ -437,6 +437,7 @@ impl SettingsPage {
                 AppLanguage::Azerbaijani => "POMI (MrPOMIDOR4EK)",
                 AppLanguage::Russian => "Kushida",
                 AppLanguage::Vietnamese => "byocao",
+                AppLanguage::PortugueseBrazil => "reginaldosevero",
                 _ => "",
             };
             (name.to_string(), credit.to_string(), selected, language)
