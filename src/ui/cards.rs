@@ -187,19 +187,25 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
 pub fn download_menu_items(video: &VideoItem, anchor: Point<Pixels>) -> Vec<MenuItem> {
     let mut items: Vec<_> = crate::downloads::FORMATS
         .iter()
-        .map(|&(format, label)| {
+        .map(|&(format, label, group)| {
             let video = video.clone();
             let icon = if format == "audio" { "music" } else { "film" };
             MenuItem::new(icon, t(label), move |_, cx| {
                 crate::downloads::start(video.clone(), Some(format.into()), cx);
             })
+            // lines between the recommended, MP4, any-codec and audio-only groups
+            .divider(group)
         })
         .collect();
-    for &(format, label) in crate::downloads::TRANSCRIPTS {
+    for (i, &(format, label)) in crate::downloads::TRANSCRIPTS.iter().enumerate() {
         let video = video.clone();
-        items.push(MenuItem::new("captions", t(label), move |window, cx| {
-            super::transcript_menu::open_picker(anchor, &video, format, window, cx);
-        }));
+        items.push(
+            MenuItem::new("captions", t(label), move |window, cx| {
+                super::transcript_menu::open_picker(anchor, &video, format, window, cx);
+            })
+            // the transcripts are a group of their own
+            .divider(i == 0),
+        );
     }
     items
 }

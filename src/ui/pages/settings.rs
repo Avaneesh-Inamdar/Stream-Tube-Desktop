@@ -1232,7 +1232,7 @@ impl SettingsPage {
             .child(row(
                 "Default format",
                 "",
-                self.choice("df", &crate::downloads::FORMATS.iter().map(|(k, l)| (k.to_string(), *l)).collect::<Vec<_>>(), s.download_format.clone(), |s, v| s.download_format = v, cx),
+                self.choice("df", &crate::downloads::FORMATS.iter().map(|&(k, l, _)| (k.to_string(), l)).collect::<Vec<_>>(), s.download_format.clone(), |s, v| s.download_format = v, cx),
                 cx,
             ))
             .child(row(
