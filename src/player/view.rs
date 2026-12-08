@@ -2190,6 +2190,10 @@ impl PlayerView {
                 d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
                     crate::ui::app::toggle_theater_mode(cx);
                 }))
+                // The menu item is easy to miss; bring the button back next to Theater (#462).
+                .child(ctl_btn("c-fill", if ui.windowed { "shrink" } else { "expand" }).tooltip(control_tip(if ui.windowed { "Exit full window" } else { "Fill the window" }, "'")).on_click(|_, window, cx| {
+                    crate::ui::app::toggle_windowed_fullscreen(window, cx);
+                }))
             })
             .when(!self.pip, |d| {
                 d.child(ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" }).tooltip(control_tip(if ui.fullscreen { "Exit full screen" } else { "Full screen" }, "f")).on_click(|_, window, cx| {
