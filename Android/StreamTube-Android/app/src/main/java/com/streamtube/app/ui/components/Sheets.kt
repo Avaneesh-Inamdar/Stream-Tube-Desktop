@@ -68,7 +68,7 @@ fun VideoMenuSheet(
 ) {
     val c = LocalContainer.current
     val actions = LocalActions.current
-    val scope = rememberCoroutineScope()
+    // Actions run on the app scope (c.scope): each item closes the menu, which would cancel a scope of its own first.
     val playing = c.player.state.collectAsState().value.current != null
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -109,7 +109,7 @@ fun VideoMenuSheet(
                 onDismiss()
             }
             MenuItem(Icons.Outlined.WatchLater, "Save to Watch later") {
-                scope.launch {
+                c.scope.launch {
                     val added = c.library.toggleWatchLater(video)
                     actions.toast(if (added) "Saved to Watch later" else "Removed from Watch later")
                 }
@@ -121,13 +121,13 @@ fun VideoMenuSheet(
             if (video.channelUrl.isNotBlank()) {
                 MenuItem(Icons.Outlined.Person, "Go to channel") { actions.openChannel(video.channelUrl, video.channelName); onDismiss() }
                 MenuItem(Icons.Outlined.Block, "Don't recommend channel") {
-                    scope.launch { c.library.block(video.channelUrl, video.channelName) }
+                    c.scope.launch { c.library.block(video.channelUrl, video.channelName) }
                     actions.toast("${video.channelName} is blocked. Unblock it in Settings › Feed & content.")
                     onDismiss()
                 }
             }
             if (fromHistory) MenuItem(Icons.Outlined.Delete, "Remove from watch history") {
-                scope.launch {
+                c.scope.launch {
                     val entry = c.db.history().get(video.id)
                     c.library.removeFromHistory(video.id)
                     if (entry != null) actions.toast("Removed from watch history", "Undo") { c.scope.launch { c.db.history().upsert(entry) } }
