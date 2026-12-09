@@ -425,7 +425,7 @@ private fun downloadItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = list
 
 private fun privacyItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listOf(
     PrefItem.Group("Watch history"),
-    PrefItem.Toggle("Save watch history", "Watched videos and resume positions are saved on this device", "Watch history is paused", s.saveWatchHistory) { e.set(K.saveWatchHistory, it) },
+    PrefItem.Toggle("Save watch history", "Kept on this device, and in your YouTube history when signed in with the TV code", "Watch history is paused", s.saveWatchHistory) { e.set(K.saveWatchHistory, it) },
     PrefItem.Action("Clear watch history", "Removes every watched video and resume position", Icons.Outlined.DeleteOutline, destructive = true, confirm = "All watch history will be deleted. This can't be undone.") {
         e.scope.launch { e.c.library.clearHistory(); e.actions.toast("Watch history cleared") }
     },
