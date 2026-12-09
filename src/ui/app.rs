@@ -1066,6 +1066,8 @@ pub struct AppView {
     show_suggestions: bool,
     suggestion_serial: u64,
     sel_suggestion: Option<usize>,
+    ignore_search_change: bool,
+    /// To notify the changed text is because of "up/down" key, not user input
     mini_view: Entity<PlayerView>,
     /// The player bar in music mode
     music_bar: Entity<super::music::MusicBar>,
@@ -1253,6 +1255,10 @@ impl AppView {
                 this.submit_search(q, window, cx);
             }
             InputEvent::Change => {
+                if this.ignore_search_change {
+                    this.ignore_search_change = false;
+                    return;
+                }
                 this.sel_suggestion = None;
                 let q = state.read(cx).value().to_string();
                 this.update_suggestions(q, cx);
@@ -1452,6 +1458,7 @@ impl AppView {
             show_suggestions: false,
             suggestion_serial: 0,
             sel_suggestion: None,
+            ignore_search_change: false,
             mini_view,
             music_bar,
             mini_geom: load_mini_geom(),
@@ -3011,14 +3018,21 @@ impl AppView {
         }
         if search_focused || dialog_focused {
             if search_focused && (k == "down" || k == "up") {
-                let n = self.all_suggestions().len();
+                let suggestions = self.all_suggestions();
+                let n = suggestions.len();
                 if n > 0 {
-                    self.sel_suggestion = Some(match (self.sel_suggestion, k) {
+                    let idx = match (self.sel_suggestion, k) {
                         (None, "down") => 0,
                         (None, _) => n - 1,
                         (Some(i), "down") => (i + 1) % n,
                         (Some(i), _) => (i + n - 1) % n,
-                    });
+                    };
+
+                    self.sel_suggestion = Some(idx);
+                    if let Some(text) = suggestions.get(idx).cloned() {
+                        self.ignore_search_change = true;
+                        self.search.update(cx, |s, cx| s.set_value(text, window, cx));
+                    }
                     cx.notify();
                 }
             }
