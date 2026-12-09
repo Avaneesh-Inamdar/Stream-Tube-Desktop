@@ -371,10 +371,11 @@ impl Player {
         self
     }
 
-    /// True while mpv is actually progressing through a video.
+    /// Keep the display awake during video, including temporary buffering.
     fn should_inhibit_idle(&self) -> bool {
         self.mpv.is_some()
             && self.video.is_some()
+            && !self.audio_only
             && !self.loading
             && !self.paused
             && !self.eof
@@ -382,18 +383,34 @@ impl Player {
     }
 
     fn sync_idle(&self, cx: &mut App) {
-        if self.in_pip || self.foreground && crate::ui::pip::handle(cx).is_none() {
-            crate::idle_inhibit::set_playing(cx, self.should_inhibit_idle());
+        if self.foreground || self.in_pip {
+            let playing = self.should_inhibit_idle();
+            crate::idle_inhibit::set_playing(
+                cx,
+                self.foreground.then_some(playing && !self.in_pip),
+                self.in_pip.then_some(playing),
+            );
         }
     }
 
     pub(crate) fn set_foreground(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.foreground && !active {
+            crate::idle_inhibit::set_playing(cx, Some(false), None);
+        }
         self.foreground = active;
         self.update_video_output(cx);
     }
 
     pub(crate) fn set_in_pip(&mut self, in_pip: bool, cx: &mut Context<Self>) {
         self.in_pip = in_pip;
+        if !in_pip {
+            // Switch the request back to the main window in the same update.
+            crate::idle_inhibit::set_playing(
+                cx,
+                self.foreground.then_some(self.should_inhibit_idle()),
+                Some(false),
+            );
+        }
         self.update_video_output(cx);
     }
 
@@ -784,7 +801,7 @@ impl Player {
                     cx.notify();
                 }
             }
-            MpvEvent::Shutdown => {}
+            MpvEvent::Shutdown => self.mpv = None,
         }
         if tracked {
             self.sync_idle(cx);
