@@ -77,10 +77,10 @@ pub fn open(cx: &mut App) {
     match res {
         Ok((h, _)) => {
             cx.set_global(PipWindow(Some((h, active.clone()))));
-            active.update(cx, |p, cx| p.set_in_pip(true, cx));
             let _ = h.update(cx, |_, window, cx| {
                 crate::idle_inhibit::set_pip_window(cx, Some(window));
             });
+            active.update(cx, |p, cx| p.set_in_pip(true, cx));
         }
         Err(e) => toast(cx, crate::ui::friendly_error(&e.to_string())),
     }
@@ -96,10 +96,10 @@ pub fn close(window: &mut Window, cx: &mut App) {
 fn clear(cx: &mut App) {
     let previous = owner(cx);
     cx.set_global(PipWindow(None));
-    crate::idle_inhibit::set_pip_window(cx, None);
     if let Some(previous) = previous {
         previous.update(cx, |p, cx| p.set_in_pip(false, cx));
     }
+    crate::idle_inhibit::set_pip_window(cx, None);
     player(cx).update(cx, |p, cx| p.refresh_idle_guard(cx));
 }
 
