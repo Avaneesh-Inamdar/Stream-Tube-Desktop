@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -127,6 +128,7 @@ private fun settingsCategories(context: Context) = listOf(
     SettingsCategory("player", context.getString(R.string.settings_category_player), context.getString(R.string.settings_category_player_summary), Icons.Outlined.PlayCircle),
     SettingsCategory("gestures", context.getString(R.string.settings_category_gestures), context.getString(R.string.settings_category_gestures_summary), Icons.Outlined.SwipeVertical),
     SettingsCategory("captions", context.getString(R.string.settings_category_captions), context.getString(R.string.settings_category_captions_summary), Icons.Outlined.ClosedCaption),
+    SettingsCategory("voiceover", context.getString(R.string.settings_category_voiceover), context.getString(R.string.settings_category_voiceover_summary), Icons.Outlined.RecordVoiceOver),
     SettingsCategory("shorts", context.getString(R.string.settings_category_shorts), context.getString(R.string.settings_category_shorts_summary), com.streamtube.app.ui.icons.AppIcons.ShortsOutlined),
     SettingsCategory("sponsorblock", context.getString(R.string.settings_category_sponsorblock), context.getString(R.string.settings_category_sponsorblock_summary), Icons.Outlined.Block),
     SettingsCategory("ryd", context.getString(R.string.settings_category_ryd), context.getString(R.string.settings_category_ryd_summary), Icons.Outlined.ThumbDown),
@@ -186,6 +188,7 @@ fun categoryItems(key: String, s: AppSettings, env: SettingsEnv): List<PrefItem>
     "player" -> playerItems(s, env)
     "gestures" -> gestureItems(s, env)
     "captions" -> captionItems(s, env)
+    "voiceover" -> voiceOverItems(s, env)
     "shorts" -> shortsItems(s, env)
     "sponsorblock" -> sponsorBlockItems(s, env)
     "ryd" -> rydItems(s, env)
@@ -342,6 +345,19 @@ private fun captionItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listO
     floatChoice("Caption size", CAPTION_SIZES, s.captionScale, { if (it == 1f) "100% (default)" else "${(it * 100).toInt()}%" }) { e.set(K.captionScale, it) },
     PrefItem.Toggle("Caption background", "Captions sit on a dark box", "Captions have an outline and no box", s.captionBackground) { e.set(K.captionBackground, it) },
     PrefItem.Custom("Preview", "") { CaptionPreview(s) },
+)
+
+private fun voiceOverItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listOf(
+    PrefItem.Custom("Note", "") {
+        Text(
+            "Turn on from the player's voice-over button. Speech is synthesized on the device from the video's own captions; a TTS voice for the target language must be installed.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    },
+    PrefItem.Choice("Target language", LANGUAGES.map { it.second }, idx(LANGUAGES, s.voiceOverLanguage), description = "What the dub speaks. Auto-generated captions are translated by YouTube.") { e.set(K.voiceOverLanguage, LANGUAGES[it].first) },
+    PrefItem.Toggle("Adaptive speech rate", "Fit each phrase into the speaker's timing", "Keep the speech rate constant", s.voiceOverAdaptiveRate) { e.set(K.voiceOverAdaptiveRate, it) },
+    floatChoice("Speech rate", listOf(0.75f, 1f, 1.25f, 1.5f, 2f), s.voiceOverRate, { Format.speed(it) }) { e.set(K.voiceOverRate, it) },
+    floatChoice("Original volume while speaking", listOf(0f, 0.15f, 0.3f, 0.5f, 0.75f, 1f), s.voiceOverOriginalVolume, { "${(it * 100).toInt()}%" }) { e.set(K.voiceOverOriginalVolume, it) },
 )
 
 private fun shortsItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listOf(

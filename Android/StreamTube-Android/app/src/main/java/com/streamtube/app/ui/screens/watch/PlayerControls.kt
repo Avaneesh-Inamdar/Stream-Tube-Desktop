@@ -16,6 +16,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -49,6 +51,8 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.outlined.RecordVoiceOver as RecordVoiceOverOutlined
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
@@ -146,6 +150,39 @@ fun PlayerControls(
     val settings = LocalSettings.current
     val progress by manager.progress.collectAsState()
     val context = LocalContext.current
+    // Surface voice-over failures once: toast, then clear the sticky error.
+    LaunchedEffect(state.voiceOverError) {
+        state.voiceOverError?.let { appActions.toast(it); manager.clearVoiceOverError() }
+    }
+
+    // Voice-over language picker: the video's caption languages, one tap to dub.
+    if (state.voiceOverLanguages.isNotEmpty()) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { manager.dismissVoiceOverPicker() },
+            title = { Text("Voice-over language", color = Color.White) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    state.voiceOverLanguages.forEach { lang ->
+                        Text(
+                            lang,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .clickable { manager.startVoiceOver(lang) }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { manager.dismissVoiceOverPicker() }) {
+                    Text("Cancel", color = Color.White.copy(alpha = 0.7f))
+                }
+            },
+            containerColor = Color(0xE6101010),
+        )
+    }
     var visible by remember { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) }
     var scrubMs by remember { mutableStateOf<Long?>(null) }
@@ -385,6 +422,17 @@ fun PlayerControls(
                             if (state.selectedCaption != null) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaptionOff, "Captions",
                             tint = Color.White.copy(alpha = if (state.captions.isEmpty()) 0.5f else 1f), modifier = Modifier.size(22.dp),
                         )
+                    }
+                    IconButton(onClick = { interaction++; manager.toggleVoiceOver() }, modifier = Modifier.size(40.dp)) {
+                        if (state.voiceOverLoading) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                        } else {
+                            Icon(
+                                if (state.voiceOverOn) Icons.Filled.RecordVoiceOver else Icons.Outlined.RecordVoiceOverOutlined, "Voice-over translation",
+                                tint = if (state.voiceOverOn) Color.White else Color.White.copy(alpha = if (state.voiceOverError == null) 1f else 0.6f),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                     IconButton(onClick = { interaction++; onOpenSettings() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.Settings, "Settings", tint = Color.White, modifier = Modifier.size(22.dp)) }
                     }
