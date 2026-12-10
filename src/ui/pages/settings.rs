@@ -1107,6 +1107,7 @@ impl SettingsPage {
             .gap_6()
             .child(
                 card(cx)
+                    .child(row("Hide Home feed", "Keep recommendations off Home until you select a category", switch("hhf", s.hide_home_feed, |s, v| s.hide_home_feed = v, cx), cx))
                     .child(row("Hide Shorts", "", switch("hs", s.hide_shorts, |s, v| s.hide_shorts = v, cx), cx))
                     .child(row("Hide live streams", "", switch("hl", s.hide_live, |s, v| s.hide_live = v, cx), cx))
                     .child(row("Hide upcoming / premieres", "", switch("hu", s.hide_upcoming, |s, v| s.hide_upcoming = v, cx), cx))
