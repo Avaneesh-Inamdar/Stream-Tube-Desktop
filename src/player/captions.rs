@@ -319,7 +319,6 @@ fn html_plain(markup: &str, keep_newlines: bool) -> Option<String> {
             c
         };
         if c == '\n' && keep_newlines {
-            while out.ends_with(' ') { out.pop(); }
             out.push('\n');
         } else if matches!(c, ' ' | '\n') {
             if !out.is_empty() && !out.ends_with([' ', '\n']) {
@@ -334,10 +333,9 @@ fn html_plain(markup: &str, keep_newlines: bool) -> Option<String> {
 }
 
 // SmartTube parses WebVTT markup again after Html.fromHtml, even if entities were decoded.
-// Manual tracks skip that pass so decoded text such as `Mix&Mastering` survives.
-fn parse_payload(markup: &str, auto: bool) -> Option<String> {
-    let html = html_plain(markup, !auto)?;
-    if !auto { return Some(html); }
+// Manual tracks skip that pass (see parse_vtt) so decoded text such as `Mix&Mastering` survives.
+fn parse_payload(markup: &str) -> Option<String> {
+    let html = html_plain(markup, false)?;
     let mut out = String::new();
     let mut rest = html.as_str();
     while let Some(c) = rest.chars().next() {
@@ -415,7 +413,7 @@ fn parse_vtt(raw: &str, auto: bool) -> Option<Vec<Cue>> {
         cues.push(Cue {
             start,
             end,
-            text: parse_payload(&markup, auto)?,
+            text: if auto { parse_payload(&markup)? } else { html_plain(&markup, true)? },
             positioned: positioned(&rest[end_index..]),
         });
         if cues.len() > 100_000 { return None; }
@@ -449,12 +447,17 @@ fn manual_frames(cues: &[Cue]) -> Option<Vec<(u64, String)>> {
         for i in ends { active.remove(&i); }
         active.extend(starts);
         if active.len() > MAX_ACTIVE { return None; }
+        // Drop lines another active cue already shows; a cue's own repeated lines stay.
         let mut lines: Vec<&str> = Vec::new();
         for &i in &active {
-            let text = texts[i].as_str();
-            if !text.is_empty() && !lines.contains(&text) { lines.push(text); }
+            let shown = lines.len();
+            for line in texts[i].split('\n').filter(|line| !line.is_empty()) {
+                if !lines[..shown].contains(&line) { lines.push(line); }
+            }
         }
         let text = lines.join("\n");
+        // Karaoke color steps and duplicated cues repeat the same lines.
+        if frames.last().is_some_and(|(_, last): &(u64, String)| *last == text) { continue; }
         bytes = bytes.checked_add(text.len())?;
         if bytes > MAX_OUTPUT_BYTES { return None; }
         frames.push((ms, text));
@@ -634,6 +637,17 @@ mod tests {
             "WEBVTT\n\n\
 00:00:07.000 --> 00:00:07.800\nOye,\n\n\
 00:00:07.800 --> 00:00:10.700\nSi hay algo más allá,\n\n"
+        );
+    }
+
+    #[test]
+    fn manual_tracks_show_a_line_shared_by_active_cues_once() {
+        let raw = "WEBVTT\n\n\
+00:00:00.000 --> 00:00:02.000\nkiete\nMix\n\n\
+00:00:00.000 --> 00:00:02.000\nMix\n\n";
+        assert_eq!(
+            render_webvtt(raw, false).unwrap(),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nkiete\nMix\n\n"
         );
     }
 
