@@ -1661,7 +1661,7 @@ impl Player {
         let _ = mpv.command(&["sub-remove"]);
         if let Some(c) = self.caption.and_then(|i| info.captions.get(i)) {
             let url = if !info.is_live {
-                crate::player::proxy::local_caption(&c.url)
+                crate::player::proxy::local_caption(&c.url, c.auto)
             } else if crate::store::proxy_setting().is_some() {
                 crate::player::proxy::local_pass(&c.url)
             } else {

@@ -24,7 +24,8 @@ struct Normalizer {
 }
 
 impl Normalizer {
-    // SmartTube's repeated-line fix (MIT); keep its whitespace and replacement semantics.
+    // SmartTube's repeated-line fix for auto-generated (rolling) captions (MIT); keep its
+    // whitespace and replacement semantics.
     // https://github.com/yuliskov/SmartTube/blob/b6a1c8221fa395f91786d29202454b864df2a91e/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/exoplayer/other/SubtitleManager.java#L98-L129
     fn apply(&mut self, cues: &[String]) -> Vec<String> {
         let mut out = Vec::new();
@@ -285,7 +286,8 @@ fn html_entity(entity: &str) -> Option<char> {
 }
 
 // Approximate Android Html.fromHtml for YouTube markup; fall back on unknown tags/entities.
-fn html_plain(markup: &str) -> Option<String> {
+// Manual tracks keep authored line breaks, such as a lyric line above its translation.
+fn html_plain(markup: &str, keep_newlines: bool) -> Option<String> {
     let mut out = String::new();
     let mut rest = markup;
     while !rest.is_empty() {
@@ -316,7 +318,9 @@ fn html_plain(markup: &str) -> Option<String> {
         } else {
             c
         };
-        if matches!(c, ' ' | '\n') {
+        if c == '\n' && keep_newlines {
+            out.push('\n');
+        } else if matches!(c, ' ' | '\n') {
             if !out.is_empty() && !out.ends_with([' ', '\n']) {
                 out.push(' ');
             }
@@ -329,8 +333,9 @@ fn html_plain(markup: &str) -> Option<String> {
 }
 
 // SmartTube parses WebVTT markup again after Html.fromHtml, even if entities were decoded.
+// Manual tracks skip that pass (see parse_vtt) so decoded text such as `Mix&Mastering` survives.
 fn parse_payload(markup: &str) -> Option<String> {
-    let html = html_plain(markup)?;
+    let html = html_plain(markup, false)?;
     let mut out = String::new();
     let mut rest = html.as_str();
     while let Some(c) = rest.chars().next() {
@@ -367,7 +372,7 @@ fn parse_payload(markup: &str) -> Option<String> {
     Some(out)
 }
 
-fn parse_vtt(raw: &str) -> Option<Vec<Cue>> {
+fn parse_vtt(raw: &str, auto: bool) -> Option<Vec<Cue>> {
     if raw.len() > MAX_INPUT_BYTES { return None; }
     let raw = raw.replace("\r\n", "\n").replace('\r', "\n");
     // ParsableByteArray.readLine discards a BOM at every line start.
@@ -408,13 +413,56 @@ fn parse_vtt(raw: &str) -> Option<Vec<Cue>> {
         cues.push(Cue {
             start,
             end,
-            text: parse_payload(&markup)?,
+            text: if auto { parse_payload(&markup)? } else { html_plain(&markup, true)? },
             positioned: positioned(&rest[end_index..]),
         });
         if cues.len() > 100_000 { return None; }
     }
     if skipped && cues.is_empty() { return None; }
     Some(cues)
+}
+
+fn trim_line_edges(text: &str) -> String {
+    let edge = |c: char| c.is_whitespace() || c == '\u{200b}';
+    text.split('\n').map(|line| line.trim_matches(edge)).filter(|line| !line.is_empty())
+        .collect::<Vec<_>>().join("\n")
+}
+
+// Manual tracks are authored cue by cue, so the ASR repeated-line fix only erases real text:
+// styled lyrics repeat each cue and each karaoke color step, and songs repeat lines.
+// Show the distinct active lines instead.
+fn manual_frames(cues: &[Cue]) -> Option<Vec<(u64, String)>> {
+    let mut events = BTreeMap::<u64, (Vec<usize>, Vec<usize>)>::new();
+    for (i, cue) in cues.iter().enumerate() {
+        if cue.start < cue.end {
+            events.entry(cue.start).or_default().0.push(i);
+            events.entry(cue.end).or_default().1.push(i);
+        }
+    }
+    let texts: Vec<_> = cues.iter().map(|cue| trim_line_edges(&cue.text)).collect();
+    let mut active = BTreeSet::new();
+    let mut frames = Vec::with_capacity(events.len());
+    let mut bytes = 0usize;
+    for (ms, (starts, ends)) in events {
+        for i in ends { active.remove(&i); }
+        active.extend(starts);
+        if active.len() > MAX_ACTIVE { return None; }
+        // Drop lines another active cue already shows; a cue's own repeated lines stay.
+        let mut lines: Vec<&str> = Vec::new();
+        for &i in &active {
+            let shown = lines.len();
+            for line in texts[i].split('\n').filter(|line| !line.is_empty()) {
+                if !lines[..shown].contains(&line) { lines.push(line); }
+            }
+        }
+        let text = lines.join("\n");
+        // Karaoke color steps and duplicated cues repeat the same lines.
+        if frames.last().is_some_and(|(_, last): &(u64, String)| *last == text) { continue; }
+        bytes = bytes.checked_add(text.len())?;
+        if bytes > MAX_OUTPUT_BYTES { return None; }
+        frames.push((ms, text));
+    }
+    Some(frames)
 }
 
 fn format_timestamp(ms: u64) -> String {
@@ -498,24 +546,35 @@ fn wrap_points(text: &str) -> String {
 
 /// Strip source geometry so mpv can wrap captions to fit the window.
 /// Return `None` for unsupported tracks.
-pub(super) fn render_webvtt(raw: &str) -> Option<String> {
-    let frames = timeline(&parse_vtt(raw)?)?;
+/// Only auto-generated tracks get SmartTube's repeated-line fix for rolling captions.
+pub(super) fn render_webvtt(raw: &str, auto: bool) -> Option<String> {
+    let cues = parse_vtt(raw, auto)?;
+    let frames = if auto {
+        timeline(&cues)?.into_iter()
+            .map(|f| (f.ms, visible(&f.normalized).last().cloned().unwrap_or_default()))
+            .collect()
+    } else {
+        manual_frames(&cues)?
+    };
     let mut out = String::from("WEBVTT\n\n");
-    for pair in frames.windows(2) {
-        let a = &pair[0];
-        let b = &pair[1];
-        for text in visible(&a.normalized) {
-            if text.trim().is_empty() { continue; }
+    let mut i = 0;
+    while i + 1 < frames.len() {
+        let (start, text) = &frames[i];
+        // Join frames that show the same text, such as karaoke color steps.
+        let mut end = i + 1;
+        while end + 1 < frames.len() && frames[end].1 == *text { end += 1; }
+        if !text.trim().is_empty() {
             let text = wrap_points(&wrap_lines(text));
             writeln!(
                 out,
                 "{} --> {}\n{}\n",
-                format_timestamp(a.ms),
-                format_timestamp(b.ms),
+                format_timestamp(*start),
+                format_timestamp(frames[end].0),
                 escape_payload(&text)
             ).ok()?;
             if out.len() > MAX_OUTPUT_BYTES { return None; }
         }
+        i = end;
     }
     Some(out)
 }
@@ -542,4 +601,72 @@ pub(super) fn write_http_response(
     write!(out, "Content-Type: text/vtt; charset=utf-8\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len())?;
     if !head { out.write_all(bytes)?; }
     out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_webvtt;
+
+    // Shape of YouTube's styled lyrics VTT (e.g. vcw5THyM7Jo): duplicated cues, karaoke
+    // color steps that repeat the line, zero-width spaces, and two-line cues.
+    const STYLED: &str = "WEBVTT\nKind: captions\nLanguage: en\nStyle:\n::cue(c.color847BAF) { color: rgb(132,123,175);\n }\n##\n\n\
+00:00:07.124 --> 00:00:07.391 line:64%\n<c.colorA0AAB4>\u{200b}\u{200b}</c><c.color847BAF>\u{200b} \u{200b}Hey, </c><c.color000000>listen\u{200b} \u{200b}</c><c.colorA0AAB4>\u{200b}</c>\n\n\
+00:00:07.124 --> 00:00:07.391 line:64%\n<c.colorA0AAB4>\u{200b}\u{200b}</c><c.color847BAF>\u{200b} \u{200b}Hey, </c><c.color000000>listen\u{200b} \u{200b}</c><c.colorA0AAB4>\u{200b}</c>\n\n\
+00:00:07.391 --> 00:00:07.858 line:64%\n<c.colorA0AAB4>\u{200b}\u{200b}</c><c.color847BAF>\u{200b} \u{200b}Hey, </c><c.colorC7BE3D>listen\u{200b} \u{200b}</c><c.colorA0AAB4>\u{200b}</c>\n\n\
+00:00:07.391 --> 00:00:07.858 line:64%\n<c.colorA0AAB4>\u{200b}\u{200b}</c><c.color847BAF>\u{200b} \u{200b}Hey, </c><c.colorC7BE3D>listen\u{200b} \u{200b}</c><c.colorA0AAB4>\u{200b}</c>\n\n\
+00:00:08.000 --> 00:00:09.000 position:50%\n<c.colorFEFEFE><i>\u{200b} \u{200b}kiete shimaitai\u{200b} \u{200b}</i></c>\u{200b}\n\u{200b}<c.colorEE509C><i>\u{200b} \u{200b}Mix&amp;Mastering\u{200b} \u{200b}</i></c>\n\n";
+
+    #[test]
+    fn styled_lyrics_survive_duplicates_and_color_steps() {
+        let out = render_webvtt(STYLED, false).unwrap();
+        assert_eq!(
+            out,
+            "WEBVTT\n\n\
+00:00:07.124 --> 00:00:07.858\nHey, listen\n\n\
+00:00:08.000 --> 00:00:09.000\nkiete shimaitai\nMix&amp;Mastering\n\n"
+        );
+    }
+
+    #[test]
+    fn manual_tracks_keep_one_cue_per_line() {
+        let raw = "WEBVTT\nKind: captions\nLanguage: es\n\n\
+00:00:07.000 --> 00:00:07.800\nOye,\n\n\
+00:00:07.800 --> 00:00:10.700\nSi hay algo más allá,\n\n";
+        assert_eq!(
+            render_webvtt(raw, false).unwrap(),
+            "WEBVTT\n\n\
+00:00:07.000 --> 00:00:07.800\nOye,\n\n\
+00:00:07.800 --> 00:00:10.700\nSi hay algo más allá,\n\n"
+        );
+    }
+
+    #[test]
+    fn manual_tracks_show_a_line_shared_by_active_cues_once() {
+        let raw = "WEBVTT\n\n\
+00:00:00.000 --> 00:00:02.000\nkiete\nMix\n\n\
+00:00:00.000 --> 00:00:02.000\nMix\n\n";
+        assert_eq!(
+            render_webvtt(raw, false).unwrap(),
+            "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nkiete\nMix\n\n"
+        );
+    }
+
+    #[test]
+    fn repeated_line_fix_only_applies_to_auto_generated_tracks() {
+        let raw = "WEBVTT\n\n\
+00:00:00.000 --> 00:00:01.000\nOh\n\n\
+00:00:01.000 --> 00:00:02.000\nOh, oh\n\n";
+        assert_eq!(
+            render_webvtt(raw, false).unwrap(),
+            "WEBVTT\n\n\
+00:00:00.000 --> 00:00:01.000\nOh\n\n\
+00:00:01.000 --> 00:00:02.000\nOh, oh\n\n"
+        );
+        assert_eq!(
+            render_webvtt(raw, true).unwrap(),
+            "WEBVTT\n\n\
+00:00:00.000 --> 00:00:01.000\nOh\n\n\
+00:00:01.000 --> 00:00:02.000\n, oh\n\n"
+        );
+    }
 }
