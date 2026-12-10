@@ -619,6 +619,29 @@ impl Render for PlayerView {
                             } else {
                                 bounds
                             };
+                            // Snap to whole device pixels and clip to the picture itself: at a
+                            // fractional edge the GPU blends in the frame's padding (mpv pads its
+                            // width to a multiple of 16), which shows as a flickering 1px line
+                            // around the video, most visible in the small PiP window.
+                            let s = window.scale_factor();
+                            let snap = |b: Bounds<Pixels>| {
+                                let x0 = (f32::from(b.origin.x) * s).round() / s;
+                                let y0 = (f32::from(b.origin.y) * s).round() / s;
+                                let x1 = ((f32::from(b.origin.x) + f32::from(b.size.width)) * s).round() / s;
+                                let y1 = ((f32::from(b.origin.y) + f32::from(b.size.height)) * s).round() / s;
+                                Bounds::new(point(px(x0), px(y0)), size(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))))
+                            };
+                            let image = snap(image);
+                            let picture_area = {
+                                let (px_, py_, pw_, ph_) = region.in_frame(layout);
+                                // one device pixel inside the picture, so padding never shows
+                                let inset = 1.0 / s;
+                                Bounds::new(
+                                    bounds.origin + point(px(px_ + inset), px(py_ + inset)),
+                                    size(px((pw_ - 2.0 * inset).max(0.0)), px((ph_ - 2.0 * inset).max(0.0))),
+                                )
+                            };
+                            let clip = snap(clip.intersect(&picture_area));
                             let _ = window.paint_image(clip, image, corners, f, 0, false);
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
@@ -672,6 +695,16 @@ impl Render for PlayerView {
             .overflow_hidden()
             .when(mini, |d| d.rounded_t(radius))
             .when(round_all, |d| d.rounded_xl())
+            // mouse wheel = volume in the mini player and picture-in-picture
+            .when(mini || self.pip, |d| {
+                d.on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                    if crate::ui::music::scroll_volume_of(ev, &this.player, cx) {
+                        this.player.update(cx, |p, cx| {
+                            p.show_keyboard_feedback(KeyboardFeedback::Volume(p.volume), cx)
+                        });
+                    }
+                }))
+            })
             // the mini player's progress strip is a seek bar: a pointer over it seeks
             .when(self.drag_seek.is_some() || (mini && self.hover_frac.is_some()), |d| d.cursor_pointer())
             .bg(black())
@@ -1667,12 +1700,43 @@ impl PlayerView {
         let pp = self.player.clone();
         let pp2 = self.player.clone();
         let pp3 = self.player.clone();
+        let pp4 = self.player.clone();
+        let (volume, muted) = {
+            let p = self.player.read(cx);
+            (p.volume, p.muted)
+        };
+        let vol_icon = if muted || volume <= 0.0 { "volume-x" } else if volume < 50.0 { "volume-1" } else { "volume-2" };
+        let vol_label = if muted { translate("Muted").to_string() } else { format!("{:.0}%", volume) };
         div()
             .absolute()
             .inset_0()
             .rounded_t(radius)
             .when(show, |d| {
                 d.bg(hsla(0., 0., 0., 0.4))
+                    // volume: click = mute, mouse wheel anywhere on the player = louder/quieter
+                    .child(
+                        div().absolute().bottom_2().left_1().child(
+                            div()
+                                .id("mini-mute")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_1()
+                                .py(px(2.))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(hsla(0., 0., 1., 0.2)))
+                                .child(icon(vol_icon).size_5().text_color(white()))
+                                .child(div().text_xs().text_color(white()).child(vol_label))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    pp4.update(cx, |p, cx| {
+                                        p.toggle_mute_with_feedback(cx);
+                                        cx.notify()
+                                    })
+                                }),
+                        ),
+                    )
                     .child(
                         div()
                             .absolute()
