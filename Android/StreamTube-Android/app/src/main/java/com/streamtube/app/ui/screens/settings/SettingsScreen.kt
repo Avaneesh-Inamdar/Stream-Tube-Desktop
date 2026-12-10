@@ -466,6 +466,11 @@ private fun AboutHeader() {
 @Composable
 private fun UpdateStatusRow(e: SettingsEnv) {
     val state by e.c.updater.state.collectAsState()
+    UpdateStatusRow(state, onCheck = { e.c.updater.checkForUpdate(manual = true) }, onUpdate = { e.c.updater.openDialog() })
+}
+
+@Composable
+internal fun UpdateStatusRow(state: com.streamtube.app.data.update.UpdateState, onCheck: () -> Unit, onUpdate: () -> Unit) {
     val subtitle = when (val st = state) {
         com.streamtube.app.data.update.UpdateState.Idle -> "Check GitHub Releases for a newer APK"
         com.streamtube.app.data.update.UpdateState.Checking -> "Checking…"
@@ -481,20 +486,22 @@ private fun UpdateStatusRow(e: SettingsEnv) {
     ) {
         Column(Modifier.weight(1f)) {
             Text("Updates", style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(subtitle, minLines = 2, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
         when (val st = state) {
             is com.streamtube.app.data.update.UpdateState.Available,
             is com.streamtube.app.data.update.UpdateState.ReadyToInstall -> {
-                TextButton(onClick = { e.c.updater.openDialog() }) { Text("Update") }
+                TextButton(onClick = onUpdate) { Text("Update") }
             }
             com.streamtube.app.data.update.UpdateState.Checking,
             is com.streamtube.app.data.update.UpdateState.Downloading -> {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Box(Modifier.width(64.dp).height(48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
             }
             else -> {
-                TextButton(onClick = { e.c.updater.checkForUpdate(manual = true) }) { Text("Check") }
+                TextButton(onClick = onCheck) { Text("Check") }
             }
         }
     }
