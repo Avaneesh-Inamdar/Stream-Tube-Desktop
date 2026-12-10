@@ -265,6 +265,24 @@ class ScreensTest {
         shot("downloads")
     }
 
+    @Test fun searchFromKeyboardShowsResults() {
+        host { SearchScreen(null) }
+        val input = compose.onNode(hasSetTextAction())
+        input.performTextInput("jojolion")
+        input.performImeAction()
+        compose.onNode(hasContentDescription("Search filters")).assertExists()
+    }
+
+    @Test fun searchFromSuggestionKeepsSelectedQuery() {
+        runBlocking { c.library.addSearch("jojolion ending") }
+        host { SearchScreen(null) }
+        val input = compose.onNode(hasSetTextAction())
+        input.performTextInput("jojo")
+        compose.onNode(hasText("jojolion ending")).performClick()
+        compose.onNode(hasContentDescription("Search filters")).assertExists()
+        compose.onNode(hasSetTextAction() and hasText("jojolion ending")).assertExists()
+    }
+
     @Test fun searchLive() {
         host { SearchScreen("lofi hip hop") }
         waitFor { exists(" views") || exists("subscribers") }
