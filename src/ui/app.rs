@@ -3405,7 +3405,9 @@ impl AppView {
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
             );
-        #[cfg(target_os = "linux")]
+        // On narrow windows the drag gaps shrink to a few pixels, so the controls
+        // and search field move the window too.
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         let bar = super::topbar_drag::wrap(bar, self.search.clone(), window, cx);
         bar
     }
