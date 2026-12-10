@@ -184,9 +184,11 @@ fun SearchScreen(initial: String?) {
     fun go(q: String) {
         if (q.isBlank()) return
         if (actions.handleLink(q.trim())) return
+        // Losing focus may commit the IME's composing text. Finish that session
+        // before installing the selected suggestion and switching to results.
+        focusManager.clearFocus()
         field = TextFieldValue(q, TextRange(q.length))
         editing = false
-        focusManager.clearFocus()
         vm.submit(q)
     }
 
