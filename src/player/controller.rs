@@ -1661,7 +1661,8 @@ impl Player {
         let _ = mpv.command(&["sub-remove"]);
         if let Some(c) = self.caption.and_then(|i| info.captions.get(i)) {
             let url = if !info.is_live {
-                crate::player::proxy::local_caption(&c.url, c.auto)
+                // mpv 0.42+ built with subrandr renders YouTube's styled srv3 captions; others get plain text.
+                crate::player::proxy::local_caption(c, mpv.get_string("subrandr-version").is_some())
             } else if crate::store::proxy_setting().is_some() {
                 crate::player::proxy::local_pass(&c.url)
             } else {
@@ -2938,9 +2939,9 @@ mod caption_tests {
         let info = StreamInfo {
             original_language: Some("ja".into()),
             captions: vec![
-                CaptionTrack { lang: "en".into(), name: "English".into(), url: String::new(), json3_url: None, auto: false },
-                CaptionTrack { lang: "ja".into(), name: "Japanese (auto-generated)".into(), url: String::new(), json3_url: None, auto: true },
-                CaptionTrack { lang: "ja".into(), name: "Japanese".into(), url: String::new(), json3_url: None, auto: false },
+                CaptionTrack { lang: "en".into(), name: "English".into(), auto: false, ..Default::default() },
+                CaptionTrack { lang: "ja".into(), name: "Japanese (auto-generated)".into(), auto: true, ..Default::default() },
+                CaptionTrack { lang: "ja".into(), name: "Japanese".into(), auto: false, ..Default::default() },
             ],
             ..Default::default()
         };
@@ -2954,8 +2955,8 @@ mod caption_tests {
             title: "Ev Genci Nedir? Gençler Neden Çalışmıyor?".into(),
             description: "Bu bölümde yeni neslin sorunlarını konuşuyoruz. https://instagram.com/test".into(),
             captions: vec![
-                CaptionTrack { lang: "en".into(), name: "English (auto-generated)".into(), url: String::new(), json3_url: None, auto: true },
-                CaptionTrack { lang: "tr".into(), name: "Turkish".into(), url: String::new(), json3_url: None, auto: false },
+                CaptionTrack { lang: "en".into(), name: "English (auto-generated)".into(), auto: true, ..Default::default() },
+                CaptionTrack { lang: "tr".into(), name: "Turkish".into(), auto: false, ..Default::default() },
             ],
             ..Default::default()
         };
@@ -2966,8 +2967,8 @@ mod caption_tests {
             title: "How Rockets Work and Why They Don't Fall".into(),
             description: "In this video we explain how orbital mechanics work for beginners.".into(),
             captions: vec![
-                CaptionTrack { lang: "en".into(), name: "English (auto-generated)".into(), url: String::new(), json3_url: None, auto: true },
-                CaptionTrack { lang: "tr".into(), name: "Turkish".into(), url: String::new(), json3_url: None, auto: false },
+                CaptionTrack { lang: "en".into(), name: "English (auto-generated)".into(), auto: true, ..Default::default() },
+                CaptionTrack { lang: "tr".into(), name: "Turkish".into(), auto: false, ..Default::default() },
             ],
             ..Default::default()
         };

@@ -65,11 +65,6 @@ struct Frame {
     normalized: Vec<String>,
 }
 
-// SmartTube's SubtitleView keeps the last cue to avoid overlapping captions.
-fn visible(cues: &[String]) -> &[String] {
-    &cues[cues.len().saturating_sub(1)..]
-}
-
 fn decode_active(cues: &[Cue], active: impl Iterator<Item = usize>) -> (Vec<String>, Option<usize>) {
     let mut decoded = Vec::new();
     let mut normal = Vec::new();
@@ -91,21 +86,28 @@ fn decode_active(cues: &[Cue], active: impl Iterator<Item = usize>) -> (Vec<Stri
     (decoded, unpositioned.or(positioned))
 }
 
-// Precompute the callbacks in playback order so seeking does not depend on playback history.
-fn timeline(cues: &[Cue]) -> Option<Vec<Frame>> {
-    #[derive(Default)]
-    struct Event {
-        starts: Vec<usize>,
-        ends: Vec<usize>,
-    }
+#[derive(Default)]
+struct Event {
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+/// Cue starts and ends in playback order; `max_ms` caps how long a cue stays up.
+fn cue_events(cues: &[Cue], max_ms: u64) -> BTreeMap<u64, Event> {
     let mut events = BTreeMap::<u64, Event>::new();
     for (i, cue) in cues.iter().enumerate() {
-        let end = cue.end.min(cue.start.saturating_add(MAX_CUE_MS));
+        let end = cue.end.min(cue.start.saturating_add(max_ms));
         if cue.start < end {
             events.entry(cue.start).or_default().starts.push(i);
             events.entry(end).or_default().ends.push(i);
         }
     }
+    events
+}
+
+// Precompute the callbacks in playback order so seeking does not depend on playback history.
+fn timeline(cues: &[Cue]) -> Option<Vec<Frame>> {
+    let events = cue_events(cues, MAX_CUE_MS);
     let mut normalizer = Normalizer::default();
     let mut active = BTreeSet::new();
     struct Displayed {
@@ -153,7 +155,7 @@ fn timeline(cues: &[Cue]) -> Option<Vec<Frame>> {
             (Vec::new(), false)
         };
         if let Some(i) = winner {
-            if let Some(text) = visible(&normalized).last() {
+            if let Some(text) = normalized.last() {
                 displayed.insert(i, Displayed {
                     text: text.clone(), buffer: normalizer.buffer.clone(), standalone,
                 });
@@ -432,20 +434,14 @@ fn trim_line_edges(text: &str) -> String {
 // styled lyrics repeat each cue and each karaoke color step, and songs repeat lines.
 // Show the distinct active lines instead.
 fn manual_frames(cues: &[Cue]) -> Option<Vec<(u64, String)>> {
-    let mut events = BTreeMap::<u64, (Vec<usize>, Vec<usize>)>::new();
-    for (i, cue) in cues.iter().enumerate() {
-        if cue.start < cue.end {
-            events.entry(cue.start).or_default().0.push(i);
-            events.entry(cue.end).or_default().1.push(i);
-        }
-    }
+    let events = cue_events(cues, u64::MAX);
     let texts: Vec<_> = cues.iter().map(|cue| trim_line_edges(&cue.text)).collect();
     let mut active = BTreeSet::new();
     let mut frames = Vec::with_capacity(events.len());
     let mut bytes = 0usize;
-    for (ms, (starts, ends)) in events {
-        for i in ends { active.remove(&i); }
-        active.extend(starts);
+    for (ms, event) in events {
+        for i in event.ends { active.remove(&i); }
+        active.extend(event.starts);
         if active.len() > MAX_ACTIVE { return None; }
         // Drop lines another active cue already shows; a cue's own repeated lines stay.
         let mut lines: Vec<&str> = Vec::new();
@@ -544,37 +540,42 @@ fn wrap_points(text: &str) -> String {
     out
 }
 
+/// YouTube turns srv3 pens and window styles into a `Style:` header; such tracks have an
+/// srv3 version worth rendering instead.
+pub(super) fn is_styled(raw: &str) -> bool {
+    let mut lines = raw.trim_start_matches('\u{feff}').lines();
+    lines.next().is_some_and(|first| first.starts_with("WEBVTT"))
+        && lines.take_while(|line| !line.is_empty()).any(|line| line.starts_with("Style:"))
+}
+
 /// Strip source geometry so mpv can wrap captions to fit the window.
 /// Return `None` for unsupported tracks.
 /// Only auto-generated tracks get SmartTube's repeated-line fix for rolling captions.
 pub(super) fn render_webvtt(raw: &str, auto: bool) -> Option<String> {
     let cues = parse_vtt(raw, auto)?;
-    let frames = if auto {
+    let mut frames: Vec<(u64, String)> = if auto {
+        // SmartTube's SubtitleView keeps the last cue to avoid overlapping captions.
         timeline(&cues)?.into_iter()
-            .map(|f| (f.ms, visible(&f.normalized).last().cloned().unwrap_or_default()))
+            .map(|mut f| (f.ms, f.normalized.pop().unwrap_or_default()))
             .collect()
     } else {
         manual_frames(&cues)?
     };
+    // Join frames that show the same text, such as a rolling caption that did not change.
+    frames.dedup_by(|next, kept| next.1 == kept.1);
     let mut out = String::from("WEBVTT\n\n");
-    let mut i = 0;
-    while i + 1 < frames.len() {
-        let (start, text) = &frames[i];
-        // Join frames that show the same text, such as karaoke color steps.
-        let mut end = i + 1;
-        while end + 1 < frames.len() && frames[end].1 == *text { end += 1; }
-        if !text.trim().is_empty() {
-            let text = wrap_points(&wrap_lines(text));
-            writeln!(
-                out,
-                "{} --> {}\n{}\n",
-                format_timestamp(*start),
-                format_timestamp(frames[end].0),
-                escape_payload(&text)
-            ).ok()?;
-            if out.len() > MAX_OUTPUT_BYTES { return None; }
-        }
-        i = end;
+    for pair in frames.windows(2) {
+        let (start, text) = &pair[0];
+        if text.trim().is_empty() { continue; }
+        let text = wrap_points(&wrap_lines(text));
+        writeln!(
+            out,
+            "{} --> {}\n{}\n",
+            format_timestamp(*start),
+            format_timestamp(pair[1].0),
+            escape_payload(&text)
+        ).ok()?;
+        if out.len() > MAX_OUTPUT_BYTES { return None; }
     }
     Some(out)
 }
@@ -582,6 +583,7 @@ pub(super) fn render_webvtt(raw: &str, auto: bool) -> Option<String> {
 pub(super) fn write_http_response(
     out: &mut impl std::io::Write,
     body: &[u8],
+    mime: &str,
     range: Option<(u64, Option<u64>)>,
     head: bool,
 ) -> std::io::Result<()> {
@@ -598,7 +600,7 @@ pub(super) fn write_http_response(
         out.write_all(b"HTTP/1.1 200 OK\r\n")?;
         body
     };
-    write!(out, "Content-Type: text/vtt; charset=utf-8\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len())?;
+    write!(out, "Content-Type: {mime}; charset=utf-8\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len())?;
     if !head { out.write_all(bytes)?; }
     out.flush()
 }
@@ -625,6 +627,14 @@ mod tests {
 00:00:07.124 --> 00:00:07.858\nHey, listen\n\n\
 00:00:08.000 --> 00:00:09.000\nkiete shimaitai\nMix&amp;Mastering\n\n"
         );
+    }
+
+    #[test]
+    fn styled_tracks_are_detected_from_the_header() {
+        assert!(super::is_styled(STYLED));
+        assert!(super::is_styled("\u{feff}WEBVTT\r\nKind: captions\r\nStyle:\r\n##\r\n\r\n"));
+        assert!(!super::is_styled("WEBVTT\nKind: captions\nLanguage: es\n\n00:00:01.000 --> 00:00:02.000\nStyle: not a header\n"));
+        assert!(!super::is_styled("<timedtext>Style:</timedtext>"));
     }
 
     #[test]

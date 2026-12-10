@@ -223,6 +223,8 @@ pub struct StreamFormat {
 #[derive(Clone, Debug, Default)]
 pub struct CaptionTrack {
     pub json3_url: Option<String>,
+    /// YouTube's native format, with the pens and positions of styled tracks.
+    pub srv3_url: Option<String>,
     pub lang: String,
     pub name: String,
     pub url: String,
