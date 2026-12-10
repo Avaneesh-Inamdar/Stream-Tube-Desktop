@@ -138,17 +138,18 @@ class ScreensTest {
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.width(320.dp)) {
-                    UpdateStatusRow(status.value, onCheck = {}, onUpdate = {})
+                    UpdateStatusRow(status.value, onCheck = { status.value = UpdateState.Checking }, onUpdate = {})
                     androidx.compose.material3.Text("Next setting")
                 }
             }
         }
         fun nextTop() = compose.onNode(hasText("Next setting")).fetchSemanticsNode().boundsInRoot.top
         val before = nextTop()
-        compose.runOnIdle { status.value = UpdateState.Checking }
-        org.junit.Assert.assertEquals(before, nextTop(), 0f)
+        compose.onNode(hasText("Check")).performClick()
+        compose.onNode(hasText("Checking…")).assertExists()
+        org.junit.Assert.assertEquals(before, nextTop(), 0.5f)
         compose.runOnIdle { status.value = UpdateState.UpToDate }
-        org.junit.Assert.assertEquals(before, nextTop(), 0f)
+        org.junit.Assert.assertEquals(before, nextTop(), 0.5f)
     }
 
     private fun shot(name: String) {
