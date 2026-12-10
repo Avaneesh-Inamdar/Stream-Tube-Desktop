@@ -29,6 +29,16 @@ pub fn ui_scale_step(cur: f32, steps: i32) -> f32 {
 pub const DEFAULT_UP_NEXT_THUMBNAIL_WIDTH: u32 = 168;
 pub const UP_NEXT_THUMBNAIL_SIZES: &[(u32, &str)] = &[(128, "Small"), (DEFAULT_UP_NEXT_THUMBNAIL_WIDTH, "Medium"), (208, "Large")];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SubscriptionFilter {
+    #[default]
+    All,
+    Videos,
+    Shorts,
+    Live,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -110,6 +120,7 @@ pub struct Settings {
     /// look for a new version on GitHub at startup
     pub check_updates: bool,
     // Subscriptions
+    pub subscription_filter: SubscriptionFilter,
     pub feed_source: String,
     pub feed_include_shorts: bool,
     pub feed_include_live: bool,
@@ -277,6 +288,7 @@ impl Default for Settings {
             feed_source: "full".into(),
             feed_include_shorts: false,
             feed_include_live: true,
+            subscription_filter: SubscriptionFilter::All,
             feed_group_by_day: true,
             show_player_title: false,
             eq_preset: "flat".into(),
