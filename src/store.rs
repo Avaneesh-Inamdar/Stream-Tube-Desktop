@@ -1755,14 +1755,6 @@ mod settings_tests {
     }
 
     #[test]
-    fn video_wheel_volume_is_opt_in() {
-        let old = settings_from_value(serde_json::json!({}));
-        assert!(!old.video_wheel_volume);
-        let enabled = Settings { video_wheel_volume: true, ..old };
-        assert!(settings_from_value(serde_json::to_value(enabled).unwrap()).video_wheel_volume);
-    }
-
-    #[test]
     fn a_bad_field_keeps_the_others() {
         let raw = serde_json::json!({
             "hide_shorts": true,
@@ -1777,6 +1769,14 @@ mod settings_tests {
         assert_eq!(s.blocked_keywords, vec!["spoiler".to_string()]);
         assert_eq!(s.sb_actions.get("sponsor").map(String::as_str), Some("ask"));
         assert_eq!(s.default_quality, Settings::default().default_quality);
+    }
+
+    #[test]
+    fn video_wheel_volume_is_opt_in() {
+        let old = settings_from_value(serde_json::json!({}));
+        assert!(!old.video_wheel_volume);
+        let enabled = Settings { video_wheel_volume: true, ..old };
+        assert!(settings_from_value(serde_json::to_value(enabled).unwrap()).video_wheel_volume);
     }
 
     #[test]
