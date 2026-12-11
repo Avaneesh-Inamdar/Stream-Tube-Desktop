@@ -36,8 +36,11 @@ pub(crate) fn remember_vod_playlist(url: &str, text: Arc<str>) {
     cache.push_back((url.to_owned(), text));
 }
 
-const MAX_ENTRIES: usize = 20_000;
-const KEEP_MEDIA_ENTRIES: usize = 10_000;
+const MAX_ENTRIES: usize = 60_000;
+// Every segment of the video and audio playlists of the playing video must fit:
+// 2 × 20 000 segments of 5.33 s is about 29 h. Fewer evicted a 14 h video's first
+// playlist while its second was being rewritten, so mpv skipped those segments.
+const KEEP_MEDIA_ENTRIES: usize = 40_000;
 const MAX_HLS_ENTRIES: usize = 1_024;
 
 struct Entry {
@@ -1239,6 +1242,28 @@ mod live_hls_table_tests {
     }
 
     #[test]
+    fn long_vod_keeps_every_segment_of_its_video_and_audio_playlists() {
+        let p = test_proxy();
+        // a 14.5 h video: 11 068 segments of 5.33 s in each rendition
+        let playlist = |itag: u32| {
+            let mut text = String::from("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:7\n");
+            for sq in 0..11_068 {
+                text.push_str(&format!("#EXTINF:5.333333,\nhttps://rr1.googlevideo.com/videoplayback/itag/{itag}/sq/{sq}/file/seg.ts\n"));
+            }
+            text.push_str("#EXT-X-ENDLIST\n");
+            text
+        };
+        let base = "https://manifest.googlevideo.com/api/manifest/hls_playlist/";
+        let video = rewrite_playlist(&p, base, &playlist(311), 0);
+        let audio = rewrite_playlist(&p, base, &playlist(234), 0);
+        let mut table = p.table.lock();
+        for line in video.lines().chain(audio.lines()).filter(|l| l.contains("/p/")) {
+            let id: u64 = line.rsplit('/').next().and_then(|f| f.split('.').next()).and_then(|n| n.parse().ok()).unwrap();
+            assert!(table.get_url(id).is_some(), "segment {line} was evicted");
+        }
+    }
+
+    #[test]
     fn unique_segment_churn_past_eviction_limit_keeps_hls_playlists_and_bounds_table() {
         let p = test_proxy();
         let master = "https://manifest.googlevideo.com/api/manifest/hls_variant/master.m3u8";
@@ -1246,10 +1271,10 @@ mod live_hls_table_tests {
         let master_id = register(&p, master, None, HLS);
         let media_id = register(&p, media, None, HLS);
 
-        // Even if every reload produces 720 brand-new unique segment URLs (50 * 720 = 36,000 > MAX_ENTRIES),
+        // Even if every reload produces 720 brand-new unique segment URLs (past MAX_ENTRIES),
         // cleanup must stay bounded and NEVER evict the active HLS playlist entries.
         let mut last_seg_id = 0;
-        for reload in 0..50usize {
+        for reload in 0..(MAX_ENTRIES / 720 + 20) {
             assert_eq!(p.table.lock().get_url(media_id).as_deref(), Some(media));
             for seg in 0..720usize {
                 let url =
