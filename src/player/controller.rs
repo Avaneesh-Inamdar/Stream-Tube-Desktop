@@ -1201,9 +1201,7 @@ impl Player {
     }
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
-        if self.video.as_ref().is_none_or(|current| current.id != video.id) {
-            self.rotation = 0;
-        }
+        self.rotation = rotation_for_video(self.video.as_ref().map(|current| current.id.as_str()), &video.id, self.rotation);
         self.remember_played(&video);
         self.autoplay_next = None;
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
@@ -2909,6 +2907,22 @@ mod ab_repeat_tests {
         assert_eq!(super::ab_range(Some(2.0), Some(2.2)), None);
         assert_eq!(super::ab_range(Some(2.0), Some(1.0)), None);
         assert_eq!(super::ab_range(Some(2.0), Some(2.5)), Some((2.0, 2.5)));
+    }
+}
+
+fn rotation_for_video(current_id: Option<&str>, next_id: &str, rotation: u16) -> u16 {
+    if current_id == Some(next_id) { rotation } else { 0 }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::rotation_for_video;
+
+    #[test]
+    fn rotation_belongs_to_the_current_video() {
+        assert_eq!(rotation_for_video(Some("a"), "a", 270), 270);
+        assert_eq!(rotation_for_video(Some("a"), "b", 270), 0);
+        assert_eq!(rotation_for_video(None, "b", 270), 0);
     }
 }
 
