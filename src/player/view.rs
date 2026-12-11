@@ -292,6 +292,7 @@ enum Menu {
     Audio,
     Equalizer,
     Aspect,
+    Rotation,
     AudioOnly,
     Ambient,
     Annotations,
@@ -2564,6 +2565,7 @@ impl PlayerView {
                     .when(!audio_only, |d| {
                         let cur = translate(aspect::label(&store::settings_snapshot().aspect_mode)).to_string();
                         d.child(row("m-ar".into(), Some("ratio"), translate("Aspect ratio").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Aspect); cx.notify() })))
+                            .child(row("m-rotation".into(), Some("rotate-cw"), translate("Video rotation").into(), Some(format!("{}°", pl.rotation)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Rotation); cx.notify() })))
                     })
                     .child({
                         let ambient = store::settings_snapshot().ambient_mode;
@@ -2794,6 +2796,17 @@ impl PlayerView {
                         t.player.read(cx).restyle_captions();
                         // back to the list, like youtube.com, to change something else
                         t.menu = Some(Menu::CaptionOptions);
+                        cx.notify();
+                    })));
+                }
+            }
+            Menu::Rotation => {
+                let current = self.player.read(cx).rotation;
+                panel = panel.child(header("Video rotation", Menu::Main, cx));
+                for degrees in [0, 90, 180, 270] {
+                    panel = panel.child(row(format!("rotate-{degrees}").into(), None, format!("{degrees}°"), None, current == degrees).on_click(cx.listener(move |t, _, _, cx| {
+                        t.player.update(cx, |p, cx| { p.set_rotation(degrees); cx.notify() });
+                        t.menu = None;
                         cx.notify();
                     })));
                 }

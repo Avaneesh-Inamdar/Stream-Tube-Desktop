@@ -90,6 +90,7 @@ pub struct Player {
     preloaded_until: f64,
     pub volume: f64,
     pub muted: bool,
+    pub rotation: u16,
     pub speed: f64,
     /// Frame rate of the file mpv plays, kept from the `container-fps` event so
     /// the quality readout does not query mpv on every render.
@@ -312,6 +313,7 @@ impl Player {
             preloaded_until: 0.0,
             volume: s.volume,
             muted: false,
+            rotation: 0,
             speed: s.default_speed,
             fps: 0.0,
             boost: None,
@@ -1199,6 +1201,7 @@ impl Player {
     }
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
+        self.rotation = rotation_for_video(self.video.as_ref().map(|current| current.id.as_str()), &video.id, self.rotation);
         self.remember_played(&video);
         self.autoplay_next = None;
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
@@ -1534,7 +1537,7 @@ impl Player {
             return;
         };
         let was_paused = self.paused;
-        let mut opts = vec![format!("speed={}", self.speed)];
+        let mut opts = vec![format!("speed={}", self.speed), format!("video-rotate={}", self.rotation)];
         if self.recovering_picture {
             opts.push("hwdec=no".into());
         } else if info.hls_only && !info.is_live {
@@ -2220,6 +2223,13 @@ impl Player {
         self.set_speed(next * 0.25);
     }
 
+    pub fn set_rotation(&mut self, degrees: u16) {
+        self.rotation = degrees;
+        if let Some(mpv) = &self.mpv {
+            mpv.set("video-rotate", &degrees.to_string());
+        }
+    }
+
     pub fn set_loop(&mut self, l: bool) {
         self.loop_video = l;
     }
@@ -2897,6 +2907,22 @@ mod ab_repeat_tests {
         assert_eq!(super::ab_range(Some(2.0), Some(2.2)), None);
         assert_eq!(super::ab_range(Some(2.0), Some(1.0)), None);
         assert_eq!(super::ab_range(Some(2.0), Some(2.5)), Some((2.0, 2.5)));
+    }
+}
+
+fn rotation_for_video(current_id: Option<&str>, next_id: &str, rotation: u16) -> u16 {
+    if current_id == Some(next_id) { rotation } else { 0 }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::rotation_for_video;
+
+    #[test]
+    fn rotation_belongs_to_the_current_video() {
+        assert_eq!(rotation_for_video(Some("a"), "a", 270), 270);
+        assert_eq!(rotation_for_video(Some("a"), "b", 270), 0);
+        assert_eq!(rotation_for_video(None, "b", 270), 0);
     }
 }
 

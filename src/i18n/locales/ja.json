@@ -919,6 +919,7 @@
   "Character edge style": "文字の縁取り",
   "Reset": "リセット",
   "Custom": "カスタム",
+"Video rotation": "動画の回転",
   "Aspect ratio": "アスペクト比",
   "Aspect ratio: {0}": "アスペクト比: {0}",
   "Couldn't save to that YouTube playlist": "その YouTube 再生リストに保存できませんでした",
