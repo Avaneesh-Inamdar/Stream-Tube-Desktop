@@ -79,6 +79,7 @@ import com.streamtube.app.player.PlayerEvent
 import com.streamtube.app.ui.components.DownloadDialog
 import com.streamtube.app.ui.components.SaveToPlaylistSheet
 import com.streamtube.app.ui.components.VideoMenuSheet
+import com.streamtube.app.ui.focusRing
 import com.streamtube.app.ui.icons.AppIcons
 import com.streamtube.app.ui.screens.channel.ChannelScreen
 import com.streamtube.app.ui.screens.downloads.DownloadsScreen
@@ -480,7 +481,7 @@ private fun AppUpdateDialog(
 @Composable
 private fun BottomItem(tab: Tab, selected: Boolean, showLabel: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = androidx.compose.material3.ripple(bounded = false, radius = 36.dp), onClick = onClick),
+        modifier.fillMaxSize().focusRing().clickable(interactionSource = remember { MutableInteractionSource() }, indication = androidx.compose.material3.ripple(bounded = false, radius = 36.dp), onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
