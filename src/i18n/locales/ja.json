@@ -205,6 +205,8 @@
   "No submissions yet for this ID. Segments you submit will count here.": "この ID に対してはまだ提出がありません。提出したセグメントはここで計算されます。",
   "Your SponsorBlock stats": "あなたのスポンサーブロックの統計",
   "Unblock": "ブロックを解除",
+"Hide Home feed": "ホームフィードを隠す",
+"Keep recommendations off Home until you select a category": "カテゴリを選択するまでホームにおすすめを表示しない",
   "Hide Shorts": "ショートカットを隠す",
   "Hide live streams": "ライブストリームを隠す",
   "Hide upcoming / premieres": "予定中の作品/初回放送作品を隠す",
