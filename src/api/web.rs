@@ -32,8 +32,17 @@ struct Session {
     account: Option<String>,
     #[serde(default)]
     page_id: Option<String>,
+    /// the channel's picture, so menus can tell the channels apart before the
+    /// list is fetched again
+    #[serde(default)]
+    avatar: Option<String>,
     #[serde(default)]
     history_key: Option<u64>,
+    /// Which Google account the browser's session slot is (`X-Goog-AuthUser`): 0 for
+    /// the one it signed in first, 1 for the next email in the same browser. The
+    /// account's brand channels all ride on it, so this only differs between emails.
+    #[serde(default)]
+    session_index: u32,
     #[serde(skip)]
     identity: Arc<()>,
 }
@@ -88,19 +97,21 @@ pub fn disconnect() {
     let mut s = session().lock();
     *s = None;
     save(None);
+    channel_cache().lock().clear();
 }
 
 /// Stores a set of youtube.com cookies and checks they belong to a signed-in account.
-fn connect(cookies: BTreeMap<String, String>, page_id: Option<String>) -> Result<String> {
+fn connect(cookies: BTreeMap<String, String>, page_id: Option<String>, session_index: u32) -> Result<String> {
     if !has_login(&cookies) {
         return Err(anyhow!("These cookies aren't from a signed-in YouTube session."));
     }
-    let mut candidate = Session { cookies, page_id, history_key: Some(rand::random()), ..Default::default() };
+    let mut candidate = Session { cookies, page_id, session_index, history_key: Some(rand::random()), ..Default::default() };
     let name = fetch_account_name(&candidate).context("YouTube didn't accept the session")?;
     candidate.account = Some(name.clone());
     let mut s = session().lock();
     save(Some(&candidate));
     *s = Some(Arc::new(candidate));
+    channel_cache().lock().clear();
     Ok(name)
 }
 
@@ -203,11 +214,21 @@ pub fn web_call(endpoint: &str, body: Value) -> Result<Value> {
     web_call_with_session(&connected, endpoint, body)
 }
 
+/// The same call, made as the Google account itself rather than as the channel in
+/// use. The account switcher answers with one channel only when asked as a brand
+/// account, and with all of them when asked as the account that owns them.
+fn web_call_as_account(endpoint: &str, body: Value) -> Result<Value> {
+    let connected = active_session().ok_or_else(|| anyhow!("browser sign-in not connected"))?;
+    let as_account = Session { page_id: None, ..(*connected).clone() };
+    web_call_with_session(&as_account, endpoint, body)
+}
+
 fn web_call_with_session(session: &Session, endpoint: &str, mut body: Value) -> Result<Value> {
     let cookie = cookie_header(session);
     let auth = sapisid_auth(session).ok_or_else(|| anyhow!("browser sign-in not connected"))?;
     let st = crate::store::settings_snapshot();
     let cver = reporting::web_client_version();
+    let slot = session.session_index.to_string();
     body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": cver, "hl": st.language, "gl": st.region } });
     let mut headers: Vec<(&str, &str)> = vec![
         ("Cookie", &cookie),
@@ -215,7 +236,7 @@ fn web_call_with_session(session: &Session, endpoint: &str, mut body: Value) -> 
         ("Origin", ORIGIN),
         ("X-Origin", ORIGIN),
         ("Referer", "https://www.youtube.com/"),
-        ("X-Goog-AuthUser", "0"),
+        ("X-Goog-AuthUser", &slot),
         ("X-Youtube-Bootstrap-Logged-In", "true"),
         ("X-Youtube-Client-Name", "1"),
         ("X-Youtube-Client-Version", cver),
@@ -250,6 +271,159 @@ fn fetch_account_name(session: &Session) -> Result<String> {
     let name = header.get("accountName").map(crate::api::json::text).filter(|s| !s.is_empty());
     let handle = header.get("channelHandle").map(crate::api::json::text).filter(|s| !s.is_empty());
     name.or(handle).ok_or_else(|| anyhow!("not signed in"))
+}
+
+/// A channel the signed-in Google account can act as, as youtube.com's account
+/// switcher lists them. A brand account is one of these.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Channel {
+    pub name: String,
+    pub handle: Option<String>,
+    pub avatar: Option<String>,
+    /// `None` for the Google account's own channel, which youtube.com lists
+    /// without a page id.
+    pub page_id: Option<String>,
+}
+
+impl Channel {
+    /// "Name  ·  @handle", the way the account menu and the settings row name it.
+    pub fn label(&self) -> String {
+        match self.handle.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+            Some(handle) => format!("{}  ·  {handle}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+fn channel_cache() -> &'static Mutex<Vec<Channel>> {
+    static C: OnceLock<Mutex<Vec<Channel>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// The channels last listed, so a menu can draw before the network answers.
+pub fn channels_cached() -> Vec<Channel> {
+    channel_cache().lock().clone()
+}
+
+/// The channels this browser session can act as: the account's own channel first,
+/// then its brand accounts, the way youtube.com's account switcher lists them.
+///
+/// A TV sign-in can't do this: its token is granted to one channel and YouTube
+/// refuses another channel's page id with it (401).
+pub fn channels() -> Result<Vec<Channel>> {
+    let r = web_call_as_account("account/accounts_list", json!({}))?;
+    let list = parse_channels(&r);
+    anyhow::ensure!(!list.is_empty(), "YouTube listed no channels for this account");
+    *channel_cache().lock() = list.clone();
+    remember_active(&list);
+    Ok(list)
+}
+
+/// Keeps the session's channel name and picture in step with the list's active one,
+/// so menus that draw before the list is fetched again still name the channel right.
+fn remember_active(list: &[Channel]) {
+    let Some(active) = active_session().and_then(|s| {
+        let found = list.iter().find(|c| c.page_id == s.page_id)?;
+        Some((found.name.clone(), found.avatar.clone()))
+    }) else {
+        return;
+    };
+    let mut s = session().lock();
+    let Some(cur) = s.as_ref().cloned() else { return };
+    if cur.account.as_deref() == Some(active.0.as_str()) && cur.avatar == active.1 {
+        return;
+    }
+    let next = Arc::new(Session { account: Some(active.0), avatar: active.1, ..(*cur).clone() });
+    save(Some(&next));
+    *s = Some(next);
+}
+
+/// Lists the channels again, keeping the last list when YouTube can't be asked.
+pub fn refresh_channels() -> Vec<Channel> {
+    channels().unwrap_or_else(|_| channels_cached())
+}
+
+/// The page id the session acts as; `None` when no browser sign-in is connected,
+/// and `Some(None)` for the account's own channel.
+pub fn current_channel() -> Option<Option<String>> {
+    active_session().map(|s| s.page_id.clone())
+}
+
+/// The channel the sign-in acts as, its name and picture as last known — what the
+/// menus name it by before the list is fetched again.
+pub fn stored_channel() -> Option<(String, Option<String>)> {
+    active_session().and_then(|s| s.account.clone().map(|name| (name, s.avatar.clone())))
+}
+
+/// Acts as another channel of the same Google account — youtube.com's channel
+/// picker, without signing in again. `None` page id for the account's own channel.
+/// Returns the channel's name.
+pub fn switch_channel(channel: Channel) -> Result<String> {
+    anyhow::ensure!(channel.page_id.as_deref().is_none_or(valid_page_id), "Invalid YouTube page ID");
+    let current = active_session().ok_or_else(|| anyhow!("browser sign-in not connected"))?;
+    if current.page_id == channel.page_id && current.account.is_some() {
+        return Ok(current.account.clone().unwrap_or_default());
+    }
+    let mut next = (*current).clone();
+    next.page_id = channel.page_id;
+    next.avatar = channel.avatar.clone();
+    // answers still in flight belong to the channel being left
+    next.identity = Arc::new(());
+    // asked as the new channel: its name is the proof YouTube took it
+    let name = fetch_account_name(&next).context("YouTube didn't accept the channel")?;
+    next.account = Some(name.clone());
+    let mut s = session().lock();
+    save(Some(&next));
+    *s = Some(Arc::new(next));
+    crate::api::streams::clear_cache();
+    Ok(name)
+}
+
+/// youtube.com's account switcher: a brand account carries a page id, the account's
+/// own channel doesn't. Other items without one are other Google accounts signed in
+/// in the same browser, which a page id can't act as.
+fn parse_channels(v: &Value) -> Vec<Channel> {
+    let plain = |key: &str, item: &Value| -> Option<String> {
+        item.get(key).map(crate::api::json::text).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+    };
+    let mut found: Vec<&Value> = Vec::new();
+    crate::api::json::find_all(v, "accountItem", &mut found);
+    // (the Google account it belongs to, the channel)
+    let listed: Vec<(Option<String>, Channel)> = found
+        .into_iter()
+        .filter_map(|item| {
+            let tokens = item.pointer("/serviceEndpoint/selectActiveIdentityEndpoint/supportedTokens")?.as_array()?;
+            // "<page>||<manager>" for a brand channel, "<account>||" for an account's own
+            let datasync = tokens
+                .iter()
+                .find_map(|t| t.pointer("/datasyncIdToken/datasyncIdToken").and_then(Value::as_str))
+                .and_then(|d| d.split_once("||"));
+            let page_id = tokens.iter().find_map(|t| t.pointer("/pageIdToken/pageId").and_then(Value::as_str)).map(str::to_owned);
+            let login = datasync.map(|(a, b)| if b.is_empty() { a } else { b }).filter(|l| !l.is_empty()).map(str::to_owned);
+            let handle = plain("channelHandle", item).or_else(|| plain("accountByline", item).filter(|b| b.starts_with('@')));
+            let avatar = item.get("accountPhoto").and_then(crate::api::json::best_thumb);
+            Some((login, Channel { name: plain("accountName", item)?, handle, avatar, page_id }))
+        })
+        .collect();
+    // The account's own channel is the entry with no page id, whether or not the
+    // website marked it as the one in use: while the app acts as a brand account,
+    // that brand is the selected entry instead.
+    let Some(own) = listed.iter().position(|(_, channel)| channel.page_id.is_none()) else {
+        return Vec::new();
+    };
+    let login = listed[own].0.clone();
+    let alone = listed.iter().filter(|(_, channel)| channel.page_id.is_none()).count() == 1;
+    let mut out = vec![listed[own].1.clone()];
+    for (theirs, channel) in listed {
+        let belongs = match (&login, &theirs) {
+            (Some(own), Some(theirs)) => own == theirs,
+            _ => alone,
+        };
+        if channel.page_id.is_some() && belongs && !out.iter().any(|o| o.page_id == channel.page_id) {
+            out.push(channel);
+        }
+    }
+    out
 }
 
 fn active_session() -> Option<Arc<Session>> {
@@ -446,9 +620,68 @@ fn find_browser() -> Option<(String, PathBuf)> {
     }
 }
 
+/// The browser the sign-in runs in: a Chromium one, whose cookies are read over
+/// DevTools, or Firefox, whose cookies are read from the profile it wrote.
+enum SignInBrowser {
+    Chromium(String, PathBuf),
+    Firefox(PathBuf),
+}
+
+impl SignInBrowser {
+    fn name(&self) -> &str {
+        match self {
+            Self::Chromium(name, _) => name,
+            Self::Firefox(_) => "Firefox",
+        }
+    }
+}
+
+/// Firefox's own executable. The sign-in can use it when no Chromium browser is
+/// installed, which is common on machines whose Edge was removed.
+fn find_firefox() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(exe) = default_browser_exe()
+            && exe.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case("firefox.exe"))
+        {
+            return Some(exe);
+        }
+        let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+        let pf86 = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        [
+            format!(r"{pf}\Mozilla Firefox\firefox.exe"),
+            format!(r"{pf86}\Mozilla Firefox\firefox.exe"),
+            format!(r"{local}\Mozilla Firefox\firefox.exe"),
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Some(PathBuf::from("/Applications/Firefox.app/Contents/MacOS/firefox")).filter(|p| p.is_file())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .flat_map(|dir| ["firefox", "firefox-esr"].map(|bin| dir.join(bin)))
+            .find(|p| p.is_file())
+    }
+}
+
+/// The browser the sign-in will open: a Chromium one when there is one, since it
+/// also reports the channel the browser was acting as, else Firefox.
+fn find_sign_in_browser() -> Option<SignInBrowser> {
+    find_browser()
+        .map(|(name, exe)| SignInBrowser::Chromium(name, exe))
+        .or_else(|| find_firefox().map(SignInBrowser::Firefox))
+}
+
 /// Name of the browser the sign-in will open, if there is one.
 pub fn browser_name() -> Option<String> {
-    find_browser().map(|(n, _)| n)
+    find_sign_in_browser().map(|b| b.name().to_string())
 }
 
 /// The sign-in browser's DevTools connection. It runs over a pair of pipes that
@@ -573,8 +806,10 @@ impl Cdp {
         Ok(v.pointer("/result/cookies").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
-    /// The selected channel comes from the YouTube page in this temporary profile.
-    fn selected_page_id(&mut self) -> Result<Option<String>> {
+    /// The channel and account slot come from the YouTube page in this temporary
+    /// profile: `DELEGATED_SESSION_ID` names the brand channel it acts as, and
+    /// `SESSION_INDEX` which of the browser's signed-in emails it is.
+    fn selected_channel(&mut self) -> Result<(Option<String>, u32)> {
         let tabs = self.call("Target.getTargets")?;
         let target = tabs.pointer("/result/targetInfos").and_then(Value::as_array)
             .and_then(|tabs| tabs.iter().find(|tab| {
@@ -586,15 +821,16 @@ impl Cdp {
         let attached = self.request("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None)?;
         let target_session = attached.pointer("/result/sessionId").and_then(Value::as_str).ok_or_else(|| anyhow!("YouTube page closed"))?;
         let evaluated = self.request("Runtime.evaluate", json!({
-            "expression": "(location.origin === 'https://www.youtube.com' && window.ytcfg?.get('LOGGED_IN') === true) ? (window.ytcfg.get('DELEGATED_SESSION_ID') || '') : null",
+            "expression": "(location.origin === 'https://www.youtube.com' && window.ytcfg?.get('LOGGED_IN') === true) ? [window.ytcfg.get('DELEGATED_SESSION_ID') || '', String(window.ytcfg.get('SESSION_INDEX') ?? 0)].join('|') : null",
             "returnByValue": true,
         }), Some(target_session));
         let _ = self.request("Target.detachFromTarget", json!({ "sessionId": target_session }), None);
         let evaluated = evaluated?;
-        let id = evaluated.pointer("/result/result/value").and_then(Value::as_str)
+        let said = evaluated.pointer("/result/result/value").and_then(Value::as_str)
             .ok_or_else(|| anyhow!("Waiting for the signed-in YouTube page"))?;
+        let (id, slot) = said.split_once('|').unwrap_or((said, "0"));
         anyhow::ensure!(id.is_empty() || valid_page_id(id), "Invalid YouTube page ID");
-        Ok((!id.is_empty()).then(|| id.to_string()))
+        Ok(((!id.is_empty()).then(|| id.to_string()), slot.parse().unwrap_or(0)))
     }
 
     fn close_browser(&mut self) {
@@ -628,31 +864,191 @@ fn youtube_cookies(list: &[Value]) -> BTreeMap<String, String> {
 /// temporary profile: the user signs in in a plain browser window, and once that
 /// window is closed a hidden (headless) copy of the browser reads the cookies and
 /// the selected channel over the private DevTools pipes.
-pub fn browser_sign_in(cancel: Arc<AtomicBool>, ready: Arc<AtomicBool>, confirmed: Arc<AtomicBool>) -> Result<String> {
-    let (_, exe) = find_browser().ok_or_else(|| {
-        anyhow!("No supported browser found. Install Google Chrome, Microsoft Edge, Brave, Vivaldi or Chromium, or import a cookies.txt file instead.")
+pub fn browser_sign_in(cancel: Arc<AtomicBool>) -> Result<String> {
+    let browser = find_sign_in_browser().ok_or_else(|| {
+        anyhow!("No supported browser found. Install Google Chrome, Microsoft Edge, Brave, Vivaldi, Chromium or Firefox, or import a cookies.txt file instead.")
     })?;
-    // the profile folder older versions used
-    let _ = std::fs::remove_dir_all(crate::store::data_dir().join("signin-browser"));
-    let profile = crate::store::data_dir().join(format!("signin-browser-{:016x}", rand::random::<u64>()));
-    let mut dir = std::fs::DirBuilder::new();
-    dir.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        dir.mode(0o700);
-    }
-    dir.create(&profile)?;
-    let result = sign_in_window(&exe, &profile, &cancel, &ready, &confirmed).and_then(|()| read_signed_in_profile(&exe, &profile, &cancel));
-    for _ in 0..8 {
-        if std::fs::remove_dir_all(&profile).is_ok() || !profile.exists() {
-            break;
+    let result = match &browser {
+        SignInBrowser::Chromium(_, exe) => {
+            // the profile folder older versions used
+            let _ = std::fs::remove_dir_all(crate::store::data_dir().join("signin-browser"));
+            let profile = crate::store::data_dir().join(format!("signin-browser-{:016x}", rand::random::<u64>()));
+            let mut dir = std::fs::DirBuilder::new();
+            dir.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                dir.mode(0o700);
+            }
+            dir.create(&profile)?;
+            let result = sign_in_window(exe, &profile, &cancel)
+                .and_then(|()| read_signed_in_profile(exe, &profile, &cancel));
+            for _ in 0..8 {
+                if std::fs::remove_dir_all(&profile).is_ok() || !profile.exists() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            result
         }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-    let (cookies, page_id) = result?;
+        // Firefox's own profile is copied, never created: the sign-in happens in the
+        // browser the user already has, or not at all when they are already signed in.
+        SignInBrowser::Firefox(exe) => firefox_sign_in(exe, &cancel),
+    };
+    let (cookies, page_id, session_index) = result?;
     anyhow::ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
-    connect(cookies, page_id)
+    connect(cookies, page_id, session_index)
+}
+
+/// Firefox is read from the user's own profile, never a throwaway one: fresh cookie
+/// rows sit in a write-ahead log beside the database, so the pair can be copied while
+/// it runs. An account already signed in connects with no window at all; otherwise the
+/// sign-in happens in a tab of the browser they already use — nothing private is
+/// started, and cancelling closes nothing of theirs.
+///
+/// It reports no channel: the cookies name the Google account, and the channel list
+/// comes from `account/accounts_list`.
+fn firefox_sign_in(exe: &std::path::Path, cancel: &AtomicBool) -> Result<(BTreeMap<String, String>, Option<String>, u32)> {
+    let profile = user_firefox_profile().ok_or_else(|| {
+        anyhow!("Firefox has no profile yet. Open it once and sign in to YouTube there, then connect again.")
+    })?;
+    match firefox_login(&profile)? {
+        Some(cookies) => return Ok((cookies, None, 0)),
+        None => {}
+    }
+    // the running browser takes this as a new tab; a stopped one starts as usual
+    let _ = std::process::Command::new(exe).arg(SIGN_IN_URL).spawn().context("couldn't start Firefox")?;
+    let started = Instant::now();
+    let mut last = anyhow!("Firefox didn't reach a signed-in YouTube");
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            // their own browser: cancelling stops the wait, never the window
+            break Err(anyhow!("cancelled"));
+        }
+        match firefox_login(&profile) {
+            Ok(Some(cookies)) => break Ok((cookies, None, 0)),
+            Ok(None) => {}
+            Err(e) => last = e,
+        }
+        if started.elapsed() > Duration::from_secs(600) {
+            break Err(last);
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+}
+
+/// `profiles.ini`, which lists the profiles Firefox has kept.
+fn firefox_profiles_ini() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let base = PathBuf::from(std::env::var_os("APPDATA")?);
+        Some(base.join("Mozilla").join("Firefox").join("profiles.ini"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        Some(home.join("Library").join("Application Support").join("Firefox").join("profiles.ini"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        Some(home.join(".mozilla").join("firefox").join("profiles.ini"))
+    }
+}
+
+/// The profile Firefox itself starts with: the one `[Install*]` names, since the
+/// `Default=1` flag often still sits on a profile the user retired years ago.
+fn user_firefox_profile() -> Option<PathBuf> {
+    profile_from_ini(&firefox_profiles_ini()?)
+}
+
+/// The profile a `profiles.ini` names as the one Firefox starts with.
+fn profile_from_ini(ini: &std::path::Path) -> Option<PathBuf> {
+    let root = ini.parent()?.to_path_buf();
+    let sections = ini_sections(&std::fs::read_to_string(&ini).ok()?);
+    let value = |section: &(String, Vec<(String, String)>), key: &str| {
+        section.1.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    };
+    let resolve = |path: &str| {
+        let path = PathBuf::from(path);
+        Some(if path.is_absolute() { path } else { root.join(path) })
+    };
+    let usable = |path: &PathBuf| path.join("cookies.sqlite").is_file();
+    for section in sections.iter().filter(|s| s.0.starts_with("Install")) {
+        if let Some(path) = value(section, "Default").and_then(|p| resolve(&p)).filter(usable) {
+            return Some(path);
+        }
+    }
+    let mut first = None;
+    for section in sections.iter().filter(|s| s.0.starts_with("Profile")) {
+        let Some(path) = value(section, "Path").and_then(|p| resolve(&p)).filter(usable) else {
+            continue;
+        };
+        if value(section, "Default").as_deref() == Some("1") {
+            return Some(path);
+        }
+        first.get_or_insert(path);
+    }
+    first
+}
+
+/// `[Section]` headers and their `key=value` lines, in file order.
+fn ini_sections(text: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let mut sections: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            sections.push((name.to_string(), Vec::new()));
+        } else if let Some((key, value)) = line.split_once('=')
+            && let Some((_, entries)) = sections.last_mut()
+        {
+            entries.push((key.trim().to_string(), value.trim().to_string()));
+        }
+    }
+    sections
+}
+
+/// The youtube.com cookies of a Firefox profile, or `None` when that profile has no
+/// YouTube sign-in yet — which is the ordinary case before the user signs in, not a
+/// failure worth an error.
+fn firefox_login(profile: &std::path::Path) -> Result<Option<BTreeMap<String, String>>> {
+    let (dir, db) = copy_cookie_db(profile)?;
+    let read = (|| -> Result<BTreeMap<String, String>> {
+        let conn = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .context("couldn't read Firefox's cookies")?;
+        let mut statement =
+            conn.prepare("SELECT name, value FROM moz_cookies WHERE host = 'youtube.com' OR host LIKE '%.youtube.com'")?;
+        let cookies: BTreeMap<String, String> = statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(cookies)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let cookies = read?;
+    Ok(has_login(&cookies).then_some(cookies))
+}
+
+/// A private copy of a Firefox profile's cookie database, and the folder to delete
+/// it with. Firefox holds the database open for as long as it runs, so it is copied
+/// rather than opened in place; the rows written since its last checkpoint are in
+/// the `-wal` file beside it and are copied too.
+fn copy_cookie_db(profile: &std::path::Path) -> Result<(PathBuf, PathBuf)> {
+    let source = profile.join("cookies.sqlite");
+    anyhow::ensure!(source.is_file(), "Firefox has no cookie database yet.");
+    let dir = crate::store::data_dir().join(format!("signin-cookies-{:016x}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir)?;
+    let db = dir.join("cookies.sqlite");
+    if let Err(e) = std::fs::copy(&source, &db) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return Err(e).context("couldn't read Firefox's cookies");
+    }
+    for suffix in ["-wal", "-shm"] {
+        let from = profile.join(format!("cookies.sqlite{suffix}"));
+        if from.is_file() {
+            let _ = std::fs::copy(&from, dir.join(format!("cookies.sqlite{suffix}")));
+        }
+    }
+    Ok((dir, db))
 }
 
 fn sign_in_command(exe: &std::path::Path, profile: &std::path::Path) -> std::process::Command {
@@ -692,9 +1088,9 @@ fn profile_in_use(profile: &std::path::Path) -> bool {
 }
 
 /// Step one: a plain browser window, with nothing attached to it, for the user to
-/// sign in. Returns once they have signed in and chose the channel (or closed the
-/// window after signing in); the window is closed so the browser saves its cookies.
-fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &AtomicBool, ready: &AtomicBool, confirmed: &AtomicBool) -> Result<()> {
+/// sign in. Returns once that window is closed, so the browser saves its cookies and
+/// the channel it was on; nothing has to be confirmed in the app.
+fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &AtomicBool) -> Result<()> {
     let mut child = sign_in_command(exe, profile).args(["--new-window", SIGN_IN_URL]).spawn().context("couldn't start the browser")?;
     let started = Instant::now();
     let mut detached = false;
@@ -704,14 +1100,6 @@ fn sign_in_window(exe: &std::path::Path, profile: &std::path::Path, cancel: &Ato
             break Err(anyhow!("cancelled"));
         }
         let signed_in = profile_has_login(profile);
-        // On Windows, Chromium locks Default/Network/Cookies exclusively while running (#348),
-        // so fall back to detecting that the empty sign-in profile has reached youtube.com.
-        if signed_in || profile_reached_youtube(profile) {
-            ready.store(true, Ordering::Relaxed);
-            if confirmed.load(Ordering::Relaxed) {
-                break Ok(());
-            }
-        }
         if !detached {
             if let Ok(Some(_)) = child.try_wait() {
                 // Some browsers (e.g. Edge with Startup Boost or wrapper launchers)
@@ -817,35 +1205,6 @@ fn wait_for_profile_login(profile: &std::path::Path) -> bool {
     false
 }
 
-/// Whether the temporary sign-in profile has landed on `https://www.youtube.com/`.
-///
-/// The browser starts on `accounts.google.com/ServiceLogin` in an empty profile and only
-/// navigates to `www.youtube.com` once sign-in redirects there. Unlike `Cookies`, these
-/// storage markers remain readable on Windows while the browser is open (#348).
-fn profile_reached_youtube(profile: &std::path::Path) -> bool {
-    if profile.join("Default/IndexedDB/https_www.youtube.com_0.indexeddb.leveldb").is_dir() {
-        return true;
-    }
-    let sw_dir = profile.join("Default/Service Worker/Database");
-    let Ok(entries) = std::fs::read_dir(sw_dir) else { return false };
-    const NEEDLE: &[u8] = b"https://www.youtube.com/";
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name == "LOCK" {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
-            continue;
-        }
-        if let Ok(bytes) = std::fs::read(entry.path())
-            && bytes.windows(NEEDLE.len()).any(|w| w == NEEDLE)
-        {
-            return true;
-        }
-    }
-    false
-}
 
 /// Whether the profile's cookie store holds a signed-in YouTube session. Only the
 /// cookie names are read; the values stay encrypted on disk.
@@ -874,7 +1233,7 @@ fn cookie_names_signed_in(names: &[String]) -> bool {
 
 /// Step two: the same profile in a headless browser, which DevTools may control,
 /// reads the cookies and the channel the user picked on youtube.com.
-fn read_signed_in_profile(exe: &std::path::Path, profile: &std::path::Path, cancel: &AtomicBool) -> Result<(BTreeMap<String, String>, Option<String>)> {
+fn read_signed_in_profile(exe: &std::path::Path, profile: &std::path::Path, cancel: &AtomicBool) -> Result<(BTreeMap<String, String>, Option<String>, u32)> {
     let mut cmd = sign_in_command(exe, profile);
     cmd.args(["--headless=new", ORIGIN]);
     let (mut cdp, browser_ends) = Cdp::attach(&mut cmd)?;
@@ -899,10 +1258,10 @@ fn read_signed_in_profile(exe: &std::path::Path, profile: &std::path::Path, canc
             }
         }
         if let Some(cookies) = &found {
-            // the channel picked in the window; the account's default if the page won't say
-            match cdp.selected_page_id() {
-                Ok(page_id) => break Ok((cookies.clone(), page_id)),
-                Err(_) if started.elapsed() > Duration::from_secs(25) => break Ok((cookies.clone(), None)),
+            // the channel picked in the window and the email's slot; the defaults if the page won't say
+            match cdp.selected_channel() {
+                Ok((page_id, slot)) => break Ok((cookies.clone(), page_id, slot)),
+                Err(_) if started.elapsed() > Duration::from_secs(25) => break Ok((cookies.clone(), None, 0)),
                 Err(_) => {}
             }
         }
@@ -928,28 +1287,6 @@ mod sign_in_cookie_tests {
         assert!(!super::cookie_names_signed_in(&names(&["LOGIN_INFO", "PREF", "VISITOR_INFO1_LIVE"])));
     }
 
-    #[test]
-    fn detects_youtube_navigation_in_profile_markers() {
-        let base = std::env::temp_dir().join(format!("st-yt-marker-{}-{:016x}", std::process::id(), rand::random::<u64>()));
-        std::fs::create_dir_all(&base).unwrap();
-        assert!(!super::profile_reached_youtube(&base));
-
-        // Service Worker database referencing YouTube
-        let sw = base.join("Default/Service Worker/Database");
-        std::fs::create_dir_all(&sw).unwrap();
-        std::fs::write(sw.join("000003.log"), b"origin: https://accounts.google.com/").unwrap();
-        assert!(!super::profile_reached_youtube(&base));
-        std::fs::write(sw.join("000004.log"), b"scope: https://www.youtube.com/sw.js").unwrap();
-        assert!(super::profile_reached_youtube(&base));
-        let _ = std::fs::remove_dir_all(&sw);
-        assert!(!super::profile_reached_youtube(&base));
-
-        // IndexedDB directory for www.youtube.com
-        std::fs::create_dir_all(base.join("Default/IndexedDB/https_www.youtube.com_0.indexeddb.leveldb")).unwrap();
-        assert!(super::profile_reached_youtube(&base));
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
 
     #[test]
     fn reads_signed_in_cookie_names_from_temp_profile() {
@@ -1003,7 +1340,7 @@ pub fn import_cookies_txt(path: &std::path::Path) -> Result<String> {
     if cookies.is_empty() {
         return Err(anyhow!("No youtube.com cookies in that file."));
     }
-    connect(cookies, None)
+    connect(cookies, None, 0)
 }
 
 #[cfg(test)]
@@ -1039,7 +1376,8 @@ mod page_id_tests {
                         assert_eq!(request["sessionId"], "tube-tab");
                         let expression = request["params"]["expression"].as_str().unwrap();
                         assert!(expression.contains("DELEGATED_SESSION_ID"));
-                        json!({"result": { "value": "12345678901234567890" }})
+                        assert!(expression.contains("SESSION_INDEX"));
+                        json!({ "result": { "value": "12345678901234567890|1" } })
                     }
                     _ => {
                         assert_eq!(request["method"], "Target.detachFromTarget");
@@ -1049,12 +1387,21 @@ mod page_id_tests {
                 send.send(json!({"id": request["id"], "result": result})).unwrap();
             }
         });
-        let page_id = cdp.selected_page_id().unwrap();
-        let connected = Session { page_id, ..Default::default() };
+        let (page_id, slot) = cdp.selected_channel().unwrap();
+        let connected = Session { page_id, session_index: slot, ..Default::default() };
         let mut headers = Vec::new();
         add_page_id(&mut headers, &connected);
         assert_eq!(headers, vec![("X-Goog-PageId", "12345678901234567890")]);
+        assert_eq!(connected.session_index, 1, "the second email in a browser is slot 1");
         browser.join().unwrap();
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_page_that_names_only_the_channel_is_slot_zero() {
+        // older pages, and the fallback when the page won't say: the first email
+        let said = "12345678901234567890";
+        let (id, slot) = said.split_once('|').unwrap_or((said, "0"));
+        assert_eq!((id, slot), ("12345678901234567890", "0"));
     }
 
     #[::core::prelude::v1::test]
@@ -1064,9 +1411,76 @@ mod page_id_tests {
         add_page_id(&mut headers, &old);
         assert!(headers.is_empty());
     }
+
+#[test]
+    fn a_switched_session_can_only_use_digit_page_ids() {
+        assert!(valid_page_id("11111111111111111111"));
+        assert!(!valid_page_id(""));
+        assert!(!valid_page_id("../etc"));
+        assert!(!valid_page_id("111111111111111111111111111111111111"));
+    }
 }
-pub(in crate::api) mod reporting;
-pub use reporting::{PlaybackReport, pending_reports};
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    fn item(name: &str, handle: &str, datasync: &str, page_id: Option<&str>, selected: bool) -> Value {
+        let mut tokens = vec![json!({"accountStateToken": {"hasChannel": true}}), json!({"datasyncIdToken": {"datasyncIdToken": datasync}})];
+        if let Some(id) = page_id {
+            tokens.push(json!({"pageIdToken": {"pageId": id}}));
+        }
+        json!({
+            "accountItem": {
+                "accountName": {"simpleText": name },
+                "channelHandle": {"simpleText": handle },
+                "accountPhoto": {"thumbnails": [{"url": "https://yt3.example/photo.jpg", "width": 88, "height": 88}]},
+                "isSelected": selected,
+                "serviceEndpoint": {"selectActiveIdentityEndpoint": {"supportedTokens": tokens}}
+            }
+        })
+    }
+
+    fn list(items: Vec<Value>) -> Value {
+        json!({"contents": items})
+    }
+
+    #[test]
+    fn lists_the_own_channel_and_its_brand_accounts() {
+        // the account's own channel ("1000||"), a brand account it manages
+        // ("2000||1000"), and another Google account signed in in the same browser
+        // ("3000||"), which a page id can't act as
+        let v = list(vec![
+            item("Noah", "@noah", "1000||", None, true),
+            item("Aistina", "@aistina_ber", "2000||1000", Some("11111111111111111111"), false),
+            item("Work", "@work", "3000||", None, false),
+        ]);
+        let channels = parse_channels(&v);
+        let names: Vec<&str> = channels.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["Noah", "Aistina"]);
+        assert_eq!(channels[0].page_id, None);
+        assert_eq!(channels[1].page_id.as_deref(), Some("11111111111111111111"));
+        assert_eq!(channels[1].handle.as_deref(), Some("@aistina_ber"));
+        assert_eq!(channels[1].avatar.as_deref(), Some("https://yt3.example/photo.jpg"));
+        assert_eq!(channels[1].label(), "Aistina  ·  @aistina_ber");
+    }
+
+    #[test]
+    fn a_brand_account_of_another_login_is_left_out() {
+        let v = list(vec![
+            item("Noah", "@noah", "1000||", None, true),
+            item("Someone else's", "@other", "4000||9000", Some("22222222222222222222"), false),
+        ]);
+        assert_eq!(parse_channels(&v).len(), 1);
+    }
+
+    #[test]
+    fn without_the_selected_own_channel_nothing_is_listed() {
+        // nothing is guessed: a list that can't say which channel it was asked as is no list
+        let v = list(vec![item("Aistina", "@aistina_ber", "2000||1000", Some("11111111111111111111"), false)]);
+        assert!(parse_channels(&v).is_empty());
+        assert!(parse_channels(&json!({"contents": []})).is_empty());
+    }
+}
 
 #[cfg(test)]
 mod devtools_pipe_tests {
@@ -1097,3 +1511,35 @@ mod devtools_pipe_tests {
         assert!(ok.is_some(), "no reply over the DevTools pipe");
     }
 }
+
+#[cfg(test)]
+mod firefox_profile_tests {
+    /// Firefox starts the profile its `[Install]` section names, even when an older
+    /// profile still carries `Default=1`; a profile with no cookie database is never
+    /// the one read.
+    #[test]
+    fn the_profile_firefox_starts_with_is_the_one_read() {
+        let root = std::env::temp_dir().join(format!("st-profiles-{:016x}", rand::random::<u64>()));
+        let profiles = root.join("Profiles");
+        for name in ["old.default", "live.default-release"] {
+            std::fs::create_dir_all(profiles.join(name)).unwrap();
+        }
+        std::fs::write(profiles.join("live.default-release").join("cookies.sqlite"), b"").unwrap();
+        let ini = root.join("profiles.ini");
+        std::fs::write(
+            &ini,
+            "[Install4F96D1932A9F858E]\nDefault=Profiles/live.default-release\nLocked=1\n\n\
+             [Profile1]\nName=default\nIsRelative=1\nPath=Profiles/old.default\nDefault=1\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::profile_from_ini(&ini),
+            Some(profiles.join("live.default-release")),
+            "the installed profile wins, and the one without cookies is skipped"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+pub(in crate::api) mod reporting;
+pub use reporting::{PlaybackReport, pending_reports};

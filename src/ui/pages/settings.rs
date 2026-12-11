@@ -136,8 +136,22 @@ impl SettingsPage {
         };
         page.load_sb_stats(cx);
         page.check_tools(cx);
+        page.load_channels(cx);
         page.section = Section::General;
         page
+    }
+
+    /// Lists the browser sign-in's channels, so the Channel row can name the one
+    /// in use and offer the others.
+    fn load_channels(&mut self, cx: &mut Context<Self>) {
+        if !crate::api::web::connected() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            blocking(crate::api::web::refresh_channels).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Looks for yt-dlp and FFmpeg (again after either was downloaded).
@@ -205,6 +219,31 @@ fn after_change(id: &str, window: &mut Window, cx: &mut App) {
 fn card(cx: &App) -> Div {
     let p = pal(cx);
     div().flex().flex_col().rounded_xl().bg(p.surface).px_5().py_2()
+}
+
+/// The browser sign-in's channel, with its picture, opening youtube.com's channel
+/// picker — the same one the avatar menu has.
+fn channel_chip(id: &'static str, channel: &crate::api::web::Channel, cx: &App) -> impl IntoElement {
+    let p = pal(cx);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .h_9()
+        .pl_1()
+        .pr_3()
+        .rounded_full()
+        .border_1()
+        .border_color(p.border)
+        .bg(p.bg)
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.hover))
+        .child(avatar(channel.avatar.as_deref(), px(24.), &channel.name, cx))
+        .child(div().max_w(px(220.)).truncate().text_sm().text_color(p.text).child(channel.label()))
+        .child(icon("chevron-down").size_4().text_color(p.text2))
+        .on_click(|ev, window, cx| crate::ui::app::open_channel_menu(ev.position(), window, cx))
 }
 
 thread_local! {
@@ -639,9 +678,33 @@ impl SettingsPage {
         let s = store::settings_snapshot();
         let incognito = crate::incognito::active();
         let account = crate::api::auth::stored_account().filter(|_| crate::api::auth::has_stored_account());
+        // The browser sign-in is the same account as the TV one, only connected a different
+        // way, so the row shows whichever is live rather than one row per method.
+        let web_name = crate::api::web::account_name().filter(|_| crate::api::web::connected());
         let account_ctl = if incognito {
             pill("acct-incognito-off", Some("incognito"), "Turn off Incognito", cx)
                 .on_click(|_, _, cx| crate::ui::app::set_incognito(false, cx))
+                .into_any_element()
+        } else if web_name.is_some() {
+            let current = crate::api::web::current_channel().flatten();
+            // the list names the channel with its handle; the sign-in remembers its name
+            // and picture, so the chip is there before the list arrives
+            let shown = crate::api::web::channels_cached()
+                .into_iter()
+                .find(|c| c.page_id == current)
+                .or_else(|| {
+                    crate::api::web::stored_channel().map(|(name, avatar)| crate::api::web::Channel {
+                        name,
+                        handle: None,
+                        avatar,
+                        page_id: current,
+                    })
+                });
+            let mut ctl = div().flex().gap_2().items_center();
+            if let Some(channel) = shown {
+                ctl = ctl.child(channel_chip("web-channel", &channel, cx));
+            }
+            ctl.child(pill("acct-out", Some("unlink"), "Disconnect", cx).on_click(|_, _, cx| crate::ui::app::disconnect_web(cx)))
                 .into_any_element()
         } else if account.is_some() {
             div()
@@ -654,12 +717,16 @@ impl SettingsPage {
             pill("acct-in", Some("circle-user"), "Sign in", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx)).into_any_element()
         };
         let account_desc = if incognito {
-            match account {
-                Some(a) => tf!("{0} · Paused while Incognito is on", a.name),
+            match account.map(|a| a.name).or(web_name) {
+                Some(name) => tf!("{0} · Paused while Incognito is on", name),
                 None => t("Paused while Incognito is on").into(),
             }
+        } else if let Some(name) = web_name {
+            tf!("Connected as {0}. Every channel this account owns is one click away, and videos play in that channel's YouTube history", name)
+        } else if let Some(a) = account {
+            tf!("Signed in as {0}. Subscriptions, playlists and likes follow this account; sign in in a browser to switch between every channel it owns", a.name)
         } else {
-            account.map(|a| a.name).unwrap_or_else(|| t("Personal recommendations, subscriptions, likes and history").into())
+            t("Sign in in your browser for every channel of your Google account, your subscriptions, playlists and watch history · or use a TV code to sign in on this device alone").into()
         };
         // 50–150% in 5% steps (21 values), shared with Ctrl + + / - / 0
         let scale_options: Vec<(f32, String)> = (0..=20)
@@ -671,35 +738,6 @@ impl SettingsPage {
         let scale_refs: Vec<(f32, &str)> = scale_options.iter().map(|(v, l)| (*v, l.as_str())).collect();
         card(cx)
             .child(row_text(t("YouTube account"), &account_desc, account_ctl, cx))
-            .child({
-                let (desc, ctl) = if incognito {
-                    let desc = match crate::api::web::stored_account_name().filter(|_| crate::api::web::has_stored_session()) {
-                        Some(name) => tf!("{0} · Paused while Incognito is on", name),
-                        None => t("Paused while Incognito is on").into(),
-                    };
-                    (
-                        desc,
-                        pill("web-incognito-off", Some("incognito"), "Turn off Incognito", cx)
-                            .on_click(|_, _, cx| crate::ui::app::set_incognito(false, cx)),
-                    )
-                } else {
-                    match crate::api::web::account_name().filter(|_| crate::api::web::connected()) {
-                        Some(name) => (
-                            tf!("Connected as {0}. Videos you watch here show in your YouTube history and resume where you stopped on your other devices", name),
-                            pill("web-out", Some("unlink"), "Disconnect", cx).on_click(|_, _, cx| crate::ui::app::disconnect_web(cx)),
-                        ),
-                        None if crate::api::auth::signed_in() => (
-                            "Your YouTube sign-in already does this: videos you watch here show in your YouTube history and resume on your phone. A browser session is a fallback for when that stops working".to_string(),
-                            pill("web-in", Some("history"), "Connect", cx).on_click(|_, _, cx| crate::ui::app::open_web_sign_in(cx)),
-                        ),
-                        None => (
-                            "Sign in through your browser so videos you watch here show in your YouTube history and resume on your phone. It also plays age-restricted videos and ones YouTube shows a bot check for".to_string(),
-                            pill("web-in", Some("history"), "Connect", cx).on_click(|_, _, cx| crate::ui::app::open_web_sign_in(cx)),
-                        ),
-                    }
-                };
-                row("YouTube watch history", &desc, ctl, cx)
-            })
             .child(row(
                 "App language",
                 "",

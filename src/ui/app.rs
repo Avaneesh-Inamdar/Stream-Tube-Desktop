@@ -464,11 +464,18 @@ pub struct MenuItem {
     pub divider: bool,
     /// opens another menu: drawn with a chevron at the end
     pub submenu: bool,
+    /// drawn instead of the icon: a channel's picture, so channels can be told apart
+    pub avatar: Option<String>,
 }
 
 impl MenuItem {
     pub fn new(icon: &'static str, label: impl Into<SharedString>, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false, submenu: false }
+        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false, submenu: false, avatar: None }
+    }
+
+    pub fn avatar(mut self, url: Option<String>) -> Self {
+        self.avatar = url;
+        self
     }
 
     pub fn submenu(mut self) -> Self {
@@ -544,6 +551,8 @@ pub struct LoginFlow {
     code: Option<crate::api::auth::DeviceCode>,
     error: Option<String>,
     attempt: u64,
+    /// the dialog is showing the two ways to sign in, before either is started
+    choosing: bool,
 }
 
 /// State of the browser sign-in dialog.
@@ -552,8 +561,6 @@ pub struct WebLoginFlow {
     error: Option<String>,
     browser: Option<String>,
     cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
-    channel_ready: Arc<std::sync::atomic::AtomicBool>,
-    channel_confirmed: Arc<std::sync::atomic::AtomicBool>,
     attempt: u64,
 }
 
@@ -604,7 +611,7 @@ pub fn disconnect_web(cx: &mut App) {
 
 pub fn open_sign_in(_window: &mut Window, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-        app.update(cx, |a, cx| a.start_sign_in(cx));
+        app.update(cx, |a, cx| a.choose_sign_in_method(cx));
     }
 }
 
@@ -629,13 +636,24 @@ pub fn set_incognito(on: bool, cx: &mut App) {
 /// The avatar menu, like youtube.com's.
 fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let acc = crate::api::auth::account().unwrap_or_default();
-    let label = match &acc.handle {
-        Some(h) => format!("{}  ·  {}", acc.name, h),
-        None => acc.name.clone(),
+    // The header names the channel the app acts as: the browser sign-in's when one is
+    // connected, because that is the one switching changes, else the TV sign-in's.
+    let acting = crate::api::web::connected().then(|| {
+        let current = crate::api::web::current_channel().flatten();
+        crate::api::web::channels_cached().into_iter().find(|c| c.page_id == current)
+    });
+    let acting = acting.flatten();
+    let label = match &acting {
+        Some(channel) => channel.label(),
+        None => match &acc.handle {
+            Some(h) => format!("{}  ·  {h}", acc.name),
+            None => acc.name.clone(),
+        },
     };
-    let handle = acc.handle.clone();
+    let handle = acting.as_ref().and_then(|c| c.handle.clone()).or_else(|| acc.handle.clone());
     let items = vec![
-        MenuItem::new("circle-user", label, |_, _| {}),
+        MenuItem::new("circle-user", label, |_, _| {})
+            .avatar(acting.as_ref().and_then(|c| c.avatar.clone()).or_else(|| crate::api::web::stored_channel().and_then(|(_, a)| a)).or_else(|| acc.avatar.clone())),
         MenuItem::new("users", t("Switch account"), move |window, cx| open_account_switcher(pos, window, cx)).submenu(),
         MenuItem::new("square-user", t("Your channel"), move |_, cx| {
             let Some(h) = handle.clone() else {
@@ -691,23 +709,105 @@ fn open_account_switcher(pos: Point<Pixels>, window: &mut Window, cx: &mut App) 
     let mut items = vec![MenuItem::new("arrow-left", t("Accounts"), move |window, cx| open_account_menu(pos, window, cx))];
     let mut first = true;
     if let Some(current) = crate::api::auth::account() {
-        items.push(MenuItem::new("check", label(&current), |_, _| {}).divider(true));
+        items.push(MenuItem::new("circle-user", label(&current), |_, _| {}).avatar(current.avatar.clone()).checked(true).divider(true));
         first = false;
     }
     for (i, other) in crate::api::auth::other_accounts().iter().enumerate() {
-        let item = MenuItem::new("circle-user", label(other), move |_, cx| switch_account(i, cx));
+        let item = MenuItem::new("circle-user", label(other), move |_, cx| switch_account(i, cx)).avatar(other.avatar.clone());
         items.push(if first { item.divider(true) } else { item });
         first = false;
+    }
+    // Brand accounts of the browser sign-in's Google login, switched the way
+    // youtube.com does it: a page id on the session, no signing in again.
+    if crate::api::web::connected() {
+        let current = crate::api::web::current_channel().flatten();
+        for (i, channel) in crate::api::web::channels_cached().into_iter().enumerate() {
+            let active = channel.page_id == current;
+            let (label, avatar, for_action) = (channel.label(), channel.avatar.clone(), channel.clone());
+            let item = MenuItem::new("circle-user", label, move |_, cx| switch_channel(for_action.clone(), cx)).avatar(avatar).checked(active);
+            items.push(if i == 0 { item.divider(true) } else { item });
+        }
     }
     items.push(MenuItem::new("user-plus", t("Add account"), |window, cx| open_sign_in(window, cx)).divider(true));
     items.push(MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)));
     open_menu(pos, items, window, cx);
+    // the list is cheap but the network is not: the page shows the cached one
+    if crate::api::web::connected() {
+        cx.spawn(async move |cx| {
+            let _ = blocking(crate::api::web::refresh_channels).await;
+            let _ = cx.update(|cx| cx.refresh_windows());
+        })
+        .detach();
+    }
+}
+
+/// youtube.com's channel picker: the account's own channel and its brand
+/// accounts, each with its picture, the active one ticked.
+pub fn open_channel_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let current = crate::api::web::current_channel().flatten();
+    let mut channels = crate::api::web::channels_cached();
+    // the channel in use, even before the list arrives: its name and picture are
+    // remembered with the sign-in
+    if let Some((name, avatar)) = crate::api::web::stored_channel() {
+        if !channels.iter().any(|c| c.page_id == current) {
+            channels.insert(0, crate::api::web::Channel { name, handle: None, avatar, page_id: current.clone() });
+        }
+    }
+    let items: Vec<MenuItem> = if channels.is_empty() {
+        vec![MenuItem::new("users", t("No channels listed yet"), |_, _| {})]
+    } else {
+        channels
+            .into_iter()
+            .map(|channel| {
+                let active = channel.page_id == current;
+                let (label, avatar, for_action) = (channel.label(), channel.avatar.clone(), channel.clone());
+                MenuItem::new("circle-user", label, move |_, cx| switch_channel(for_action.clone(), cx)).avatar(avatar).checked(active)
+            })
+            .collect()
+    };
+    open_menu(pos, items, window, cx);
+    cx.spawn(async move |cx| {
+        let _ = blocking(crate::api::web::refresh_channels).await;
+        let _ = cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+/// Switches the browser sign-in to another channel of the same Google account.
+fn switch_channel(channel: crate::api::web::Channel, cx: &mut App) {
+    if crate::api::web::current_channel().flatten() == channel.page_id && crate::api::web::stored_channel().is_some() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let name = channel.label();
+        let res = blocking(move || crate::api::web::switch_channel(channel)).await;
+        let _ = cx.update(|cx| match res {
+            Ok(name) => {
+                toast(cx, tf!("Switched to {0}", name));
+                after_channel_change(cx);
+            }
+            Err(_) => toast(cx, tf!("Couldn't switch to {0}", name)),
+        });
+    })
+    .detach();
 }
 
 fn switch_account(index: usize, cx: &mut App) {
     let Some(acc) = crate::api::auth::switch_to(index) else { return };
     toast(cx, tf!("Switched to {0}", acc.name));
     after_account_change(cx);
+}
+
+/// After a channel switch: the page and history are the new channel's. The TV
+/// sign-in's subscriptions and search history aren't — that's a different grant.
+fn after_channel_change(cx: &mut App) {
+    super::history::refresh_current(cx, false);
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| {
+            a.reload_page = true;
+            cx.notify();
+        });
+    }
 }
 
 /// What signing in does, minus the sign-in: the page, history and the local
@@ -1505,6 +1605,18 @@ impl AppView {
         .detach();
     }
 
+    /// The sign-in dialog opens on the two ways to sign in: through a browser, which
+    /// brings every channel of the account, or a TV code, which needs no browser.
+    fn choose_sign_in_method(&mut self, cx: &mut Context<Self>) {
+        self.login.attempt += 1;
+        self.login.code = None;
+        self.login.error = None;
+        self.login.choosing = true;
+        self.web_login.error = None;
+        self.dialog = Some(Dialog::SignIn);
+        cx.notify();
+    }
+
     fn start_sign_in(&mut self, cx: &mut Context<Self>) {
         use crate::api::auth::{self, PollResult};
         use std::time::{Duration, Instant};
@@ -1512,6 +1624,7 @@ impl AppView {
         let attempt = self.login.attempt;
         self.login.code = None;
         self.login.error = None;
+        self.login.choosing = false;
         self.dialog = Some(Dialog::SignIn);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1619,39 +1732,29 @@ impl AppView {
         let attempt = self.web_login.attempt;
         let cancel = Arc::new(AtomicBool::new(false));
         self.web_login.cancel = Some(cancel.clone());
-        let ready = Arc::new(AtomicBool::new(false));
-        self.web_login.channel_ready = ready.clone();
-        let confirmed = Arc::new(AtomicBool::new(false));
-        self.web_login.channel_confirmed = confirmed.clone();
         self.web_login.error = None;
         self.web_login.browser = crate::api::web::browser_name();
         self.dialog = Some(Dialog::WebSignIn);
         cx.notify();
         // closing the dialog any way at all stops the sign-in and closes the browser
         let watch = cancel.clone();
-        let channel_ready = ready.clone();
         cx.spawn(async move |this, cx| {
-            let mut showed_channel = false;
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
                 if watch.load(Ordering::Relaxed) { return; }
-                let changed = !showed_channel && channel_ready.load(Ordering::Relaxed);
-                let open = this.update(cx, |t, cx| {
-                    let open = t.web_login.attempt == attempt && matches!(t.dialog, Some(Dialog::WebSignIn));
-                    if open && changed { cx.notify(); }
-                    open
+                let open = this.update(cx, |t, _| {
+                    t.web_login.attempt == attempt && matches!(t.dialog, Some(Dialog::WebSignIn))
                 }).unwrap_or(false);
                 if !open {
                     watch.store(true, Ordering::Relaxed);
                     return;
                 }
-                showed_channel |= changed;
             }
         })
         .detach();
         cx.spawn(async move |this, cx| {
             let c2 = cancel.clone();
-            let res = blocking(move || crate::api::web::browser_sign_in(c2, ready, confirmed)).await;
+            let res = blocking(move || crate::api::web::browser_sign_in(c2)).await;
             let _ = this.update(cx, |t, cx| {
                 if t.web_login.attempt != attempt {
                     return;
@@ -1679,7 +1782,6 @@ impl AppView {
     }
 
     fn render_web_sign_in(&self, cx: &mut Context<Self>) -> AnyElement {
-        use std::sync::atomic::Ordering;
         let p = pal(cx);
         let browser = self.web_login.browser.clone().unwrap_or_else(|| "browser".into());
         let mut col = div().flex().flex_col().gap_4().child(
@@ -1687,17 +1789,34 @@ impl AppView {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(icon("history").size_6().text_color(p.text))
-                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Connect your YouTube history"))),
+                .child(icon("circle-user").size_6().text_color(p.text))
+                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Sign in to YouTube"))),
         );
         let cookies_link = div()
             .id("wsi-cookies")
-            .text_xs()
-            .text_color(p.link)
-            .cursor_pointer()
-            .hover(|s| s.underline())
-            .child(t("Use a cookies.txt file instead"))
-            .on_click(|_, _, cx| import_web_cookies(cx));
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .id("wsi-tv")
+                    .text_xs()
+                    .text_color(p.link)
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child(t("Use a TV code instead"))
+                    .on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx))),
+            )
+            .child(
+                div()
+                    .id("wsi-cookies-file")
+                    .text_xs()
+                    .text_color(p.link)
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child(t("Use a cookies.txt file instead"))
+                    .on_click(|_, _, cx| import_web_cookies(cx)),
+            );
         let cancel = pill("wsi-cancel", None, "Cancel", cx).on_click(cx.listener(|this, _, _, cx| {
             if let Some(c) = this.web_login.cancel.take() {
                 c.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1705,6 +1824,9 @@ impl AppView {
             this.dialog = None;
             cx.notify();
         }));
+        // Firefox signs in in the browser the user already has; a Chromium window is a
+        // throwaway profile that has to be closed for its cookies to be read
+        let own_browser = browser.eq_ignore_ascii_case("Firefox");
         if let Some(err) = &self.web_login.error {
             col = col.child(div().text_sm().text_color(p.text2).child(err.clone())).child(
                 div()
@@ -1720,19 +1842,6 @@ impl AppView {
                             .child(pill("wsi-retry", Some("refresh-cw"), "Try again", cx).on_click(cx.listener(|this, _, _, cx| this.start_web_sign_in(cx)))),
                     ),
             );
-        } else if self.web_login.channel_ready.load(Ordering::Relaxed) {
-            let confirmed = self.web_login.channel_confirmed.load(Ordering::Relaxed);
-            col = col
-                .child(div().text_sm().text_color(p.text2).child(t(
-                    "In the browser, open your YouTube profile menu and choose the channel for your watch history.",
-                )))
-                .child(div().flex().flex_wrap().justify_end().gap_2().child(cancel).child(
-                    pill("wsi-use-channel", None, if confirmed { "Waiting for sign-in…" } else { "Use current YouTube channel" }, cx)
-                        .when(!confirmed, |button| button.on_click(cx.listener(|this, _, _, cx| {
-                            this.web_login.channel_confirmed.store(true, Ordering::Relaxed);
-                            cx.notify();
-                        }))),
-                ));
         } else {
             col = col
                 .child(
@@ -1742,12 +1851,20 @@ impl AppView {
                         .gap_2()
                         .text_sm()
                         .text_color(p.text2)
-                        .child(tf!("Sign in to YouTube in the {0} window that opened.", browser))
+                        .child(if own_browser {
+                            t("Sign in to YouTube in Firefox. If you are already signed in there, this connects on its own — no password, no new window.").to_string()
+                        } else {
+                            tf!("Sign in to YouTube in the {0} window that opened. When you're done, close that window.", browser)
+                        })
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(p.text3)
-                                .child(t("Videos you watch in Stream Tube then show in your YouTube history, and your phone and TV resume them where you stopped. The window uses its own empty profile, which is deleted afterwards.")),
+                                .child(if own_browser {
+                                    t("Videos you watch in Stream Tube then show in your YouTube history, and your phone and TV resume them where you stopped. Stream Tube only reads the YouTube cookies of your own Firefox profile; your tabs and sign-ins are left alone.")
+                                } else {
+                                    t("Videos you watch in Stream Tube then show in your YouTube history, and your phone and TV resume them where you stopped. The window uses its own empty profile, which is deleted afterwards.")
+                                }.to_string()),
                         )
                         .child(
                             div()
@@ -1783,6 +1900,41 @@ impl AppView {
                 .child(icon("circle-user").size_6().text_color(p.text))
                 .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t("Sign in to YouTube"))),
         );
+        if self.login.choosing {
+            let method = |p: Pal, id: &'static str, glyph: &'static str, title: &'static str, desc: &'static str| {
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(p.border)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .child(icon(glyph).size_5().text_color(p.text2))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(t(title)))
+                            .child(div().text_xs().text_color(p.text3).child(t(desc))),
+                    )
+            };
+            return col
+                .child(
+                    method(p, "si-method-web", "monitor", "In your browser", "One sign-in, then every channel this Google account owns is listed")
+                        .on_click(cx.listener(|this, _, _, cx| this.start_web_sign_in(cx))),
+                )
+                .child(
+                    method(p, "si-method-tv", "tv", "With a TV code", "No browser needed; signs in as a single channel")
+                        .on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx))),
+                )
+                .child(div().flex().justify_end().child(cancel))
+                .into_any_element();
+        }
         if let Some(err) = &self.login.error {
             col = col.child(div().text_sm().text_color(p.text2).child(err.clone())).child(
                 div()
@@ -1847,6 +1999,16 @@ impl AppView {
                     .child(cancel),
             );
         }
+        col = col.child(
+            div()
+                .id("si-web-instead")
+                .text_xs()
+                .text_color(p.link)
+                .cursor_pointer()
+                .hover(|s| s.underline())
+                .child(t("Sign in in your browser instead"))
+                .on_click(cx.listener(|this, _, _, cx| this.start_web_sign_in(cx))),
+        );
         col.into_any_element()
     }
 
@@ -1938,7 +2100,9 @@ impl AppView {
                 })
                 .into_any_element();
         }
-        if !crate::api::auth::signed_in() {
+        // either way of signing in puts a face here: the browser one names its channel,
+        // the TV one names its account
+        if !crate::api::auth::signed_in() && !crate::api::web::connected() {
             return div()
                 .id("sign-in")
                 .flex()
@@ -1961,10 +2125,16 @@ impl AppView {
                 .child(icon("circle-user").size_5().text_color(p.link))
                 .when(!compact, |d| d.child(t("Sign in")))
                 .when(compact, |d| d.tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("Sign in")).build(window, cx)))
-                .on_click(cx.listener(|this, _, _, cx| this.start_sign_in(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.choose_sign_in_method(cx)))
                 .into_any_element();
         }
-        let acc = crate::api::auth::account().unwrap_or_default();
+        let (avatar, name) = match crate::api::auth::account() {
+            Some(acc) => (acc.avatar, acc.name),
+            None => {
+                let (name, avatar) = crate::api::web::stored_channel().unwrap_or_default();
+                (avatar, name)
+            }
+        };
         div()
             .id("account")
             .flex()
@@ -1976,7 +2146,7 @@ impl AppView {
             .rounded_full()
             .cursor_pointer()
             .hover(move |s| s.bg(p.hover))
-            .child(crate::ui::avatar(acc.avatar.as_deref(), px(30.), &acc.name, cx))
+            .child(crate::ui::avatar(avatar.as_deref(), px(30.), &name, cx))
             .on_click(move |ev, window, cx| open_account_menu(ev.position(), window, cx))
             .into_any_element()
     }
@@ -5011,8 +5181,12 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                         .text_sm()
                         .text_color(p.text)
                         .hover(move |s| s.bg(p.hover))
-                        .child(icon(it.icon).size_5().text_color(p.text))
+                        .child(match it.avatar.as_deref() {
+                            Some(url) => crate::ui::avatar(Some(url), px(24.), &it.label, cx),
+                            None => icon(it.icon).size_5().text_color(p.text).into_any_element(),
+                        })
                         .child(div().flex_1().child(it.label.clone()))
+                        .when(it.checked == Some(true), |d| d.child(icon("check").size_4().text_color(p.text2)))
                         .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)))
                         .on_click(move |_, window, cx| {
                             cx.set_global(OpenMenu(None));
