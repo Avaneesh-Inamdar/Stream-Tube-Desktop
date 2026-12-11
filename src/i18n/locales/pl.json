@@ -894,6 +894,8 @@
   "{0} minutes": "{0} min",
   "Imported {0} subscriptions, {1} history entries, {2} playlists ({3} videos)": "Zaimportowano subskrypcje: {0}, wpisy historii: {1}, playlisty: {2} (filmy: {3})",
   "Picture-in-picture above other apps": "Obraz w obrazie nad innymi aplikacjami",
+  "Automatic picture-in-picture": "Automatyczny obraz w obrazie",
+  "Open picture-in-picture when you switch to another app while a video plays, and close it when you come back": "Otwieraj obraz w obrazie po przejściu do innej aplikacji podczas odtwarzania filmu i zamykaj go po powrocie",
   "Copied to clipboard": "Skopiowano do schowka",
   "Copy title": "Kopiuj tytuł",
   "Copy channel name": "Kopiuj nazwę kanału",

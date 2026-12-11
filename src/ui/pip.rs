@@ -8,6 +8,17 @@ use crate::ui::*;
 pub struct PipWindow(Option<(AnyWindowHandle, Entity<Player>)>);
 impl Global for PipWindow {}
 
+/// The PiP window was opened because the main window lost focus (Settings >
+/// Player > Automatic picture-in-picture), so the main window getting the focus
+/// back closes it again, as in Chrome. One opened by hand stays.
+#[derive(Default)]
+struct AutoOpened(bool);
+impl Global for AutoOpened {}
+
+fn auto_opened(cx: &App) -> bool {
+    cx.try_global::<AutoOpened>().is_some_and(|a| a.0)
+}
+
 pub struct PipView {
     view: Entity<PlayerView>,
     player: Entity<Player>,
@@ -31,10 +42,41 @@ pub(crate) fn owner(cx: &App) -> Option<Entity<Player>> {
 }
 
 pub fn open(cx: &mut App) {
+    open_pip(cx, true);
+}
+
+/// Automatic picture-in-picture: the main window lost (`active` false) or got
+/// back the focus. Losing it opens PiP when a video with a picture plays, without
+/// taking the focus from the app the user went to; getting it back closes a PiP
+/// window opened this way.
+pub(crate) fn main_window_activation(active: bool, cx: &mut App) {
+    if active {
+        if auto_opened(cx) {
+            if let Some(h) = handle(cx) {
+                let _ = h.update(cx, |_, window, cx| close(window, cx));
+            }
+        }
+        return;
+    }
+    if !crate::store::settings_snapshot().auto_pip || handle(cx).is_some() {
+        return;
+    }
+    let p = player(cx).read(cx);
+    if p.video.is_none() || p.paused || p.audio_only {
+        return;
+    }
+    open_pip(cx, false);
+    if handle(cx).is_some() {
+        cx.set_global(AutoOpened(true));
+    }
+}
+
+fn open_pip(cx: &mut App, take_focus: bool) {
+    cx.set_global(AutoOpened(false));
     let active = player(cx);
     if let Some(h) = handle(cx) {
         if owner(cx).as_ref() == Some(&active) {
-            if h.update(cx, |_, window, _| window.activate_window()).is_ok() { return; }
+            if !take_focus || h.update(cx, |_, window, _| window.activate_window()).is_ok() { return; }
         } else {
             let _ = h.update(cx, |_, window, cx| close(window, cx));
         }
@@ -56,6 +98,8 @@ pub fn open(cx: &mut App) {
         kind: WindowKind::PopUp,
         is_resizable: true,
         is_minimizable: false,
+        // opened automatically, the app the user switched to keeps the focus
+        focus: take_focus,
         window_min_size: Some(gpui_kit::size(px(256.), px(144.))),
         // never the active window on macOS (see focus), which GPUI otherwise limits to ~30 fps
         inactive_frame_interval: None,
@@ -96,6 +140,7 @@ pub fn close(window: &mut Window, cx: &mut App) {
 fn clear(cx: &mut App) {
     let previous = owner(cx);
     cx.set_global(PipWindow(None));
+    cx.set_global(AutoOpened(false));
     crate::idle_inhibit::set_pip_window(cx, None);
     if let Some(previous) = previous {
         previous.update(cx, |p, cx| p.set_in_pip(false, cx));
