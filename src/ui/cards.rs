@@ -289,6 +289,12 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     }));
     let hid = v.clone();
     items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)));
+    // only when the account can actually carry the signal, so the item never
+    // pretends to do what a local hide already does
+    if let Some(token) = v.feedback_token.clone().filter(|_| crate::api::history::Account::current().is_some()) {
+        let v = v.clone();
+        items.push(MenuItem::new("thumbs-down", t("Not interested"), move |_, cx| not_interested(&v, &token, cx)));
+    }
     if let Some(cid) = v.channel_id.clone() {
         let name = v.channel_name.clone();
         items.push(MenuItem::new("ban", t("Don't recommend channel"), move |_, cx| {
@@ -339,6 +345,30 @@ fn hide_video(v: &VideoItem, cx: &mut App) {
 fn unhide_video(id: &str, cx: &mut App) {
     store::update_settings(|s| s.hidden_videos.retain(|(v, _)| v != id));
     cx.refresh_windows();
+}
+
+/// youtube.com's "Not interested": sends the item's feedback token to the
+/// account, then hides the video. No Undo: the local card can come back, but
+/// the recommendation signal itself cannot be taken back.
+fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
+    let Some(account) = crate::api::history::Account::current() else { return };
+    let (token, id, title) = (token.to_string(), v.id.clone(), v.title.clone());
+    cx.spawn(async move |cx| {
+        let result = blocking(move || account.feedback(&token)).await;
+        let _ = cx.update(|cx| match result {
+            Ok(()) => {
+                store::update_settings(|s| {
+                    if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
+                        s.hidden_videos.push((id.clone(), title));
+                    }
+                });
+                toast(cx, t("Marked as not interested"));
+                cx.refresh_windows();
+            }
+            Err(_) => toast(cx, t("Couldn't send the feedback to YouTube")),
+        });
+    })
+    .detach();
 }
 
 /// Top-right × on a video card; same as "Not interested". Hidden once the video is hidden.
