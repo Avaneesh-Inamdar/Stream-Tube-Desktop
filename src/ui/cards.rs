@@ -9,6 +9,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 // ───────────────────────── watched progress cache ─────────────────────────
 
@@ -287,7 +288,7 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
     }));
     let hid = v.clone();
-    items.push(MenuItem::new("eye-off", t("Not interested"), move |_, cx| hide_video(&hid, cx)));
+    items.push(MenuItem::new("eye-off", t("Hide video"), move |_, cx| hide_video(&hid, cx)));
     if let Some(cid) = v.channel_id.clone() {
         let name = v.channel_name.clone();
         items.push(MenuItem::new("ban", t("Don't recommend channel"), move |_, cx| {
@@ -313,15 +314,30 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     items
 }
 
-/// Hides a video from feeds ("Not interested"): adds it to `hidden_videos`.
+/// How long a hide's Undo stays in the toast: youtube.com keeps it about five seconds.
+const UNDO_TOAST: Duration = Duration::from_secs(5);
+
+/// Hides a video from feeds; the toast's Undo brings it back.
 fn hide_video(v: &VideoItem, cx: &mut App) {
     let (id, title) = (v.id.clone(), v.title.clone());
+    if store::settings_snapshot().hidden_videos.iter().any(|(i, _)| *i == id) {
+        return;
+    }
+    crate::player::preview::stop(cx);
     store::update_settings(|s| {
         if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
-            s.hidden_videos.push((id, title));
+            s.hidden_videos.push((id.clone(), title));
         }
     });
-    toast(cx, t("Video hidden. Manage in Settings → Content filters"));
+    let undo_id = id.clone();
+    let undo: Arc<dyn Fn(&mut Window, &mut App)> = Arc::new(move |_window, cx| unhide_video(&undo_id, cx));
+    toast_with_actions_for(cx, t("Video hidden"), vec![(t("Undo").into(), undo)], UNDO_TOAST);
+    cx.refresh_windows();
+}
+
+/// Takes a video back out of `hidden_videos` (the toast's Undo).
+fn unhide_video(id: &str, cx: &mut App) {
+    store::update_settings(|s| s.hidden_videos.retain(|(v, _)| v != id));
     cx.refresh_windows();
 }
 
