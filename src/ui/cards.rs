@@ -362,10 +362,9 @@ fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
                         s.hidden_videos.push((id.clone(), title));
                     }
                 });
-                toast(cx, t("Marked as not interested"));
                 cx.refresh_windows();
             }
-            Err(_) => toast(cx, t("Couldn't send the feedback to YouTube")),
+            Err(_) => toast(cx, t("Something went wrong")),
         });
     })
     .detach();
