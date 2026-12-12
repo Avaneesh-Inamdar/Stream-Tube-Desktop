@@ -12,6 +12,60 @@ pub struct PipView {
     view: Entity<PlayerView>,
     player: Entity<Player>,
     focus: FocusHandle,
+    _bounds: Subscription,
+    save_bounds: Option<Task<()>>,
+}
+
+/// Where the window was last: its bounds as GPUI gives them and its display, kept
+/// across openings and restarts.
+const BOUNDS_KEY: &str = "pip_window";
+const DEFAULT_SIZE: Size<Pixels> = Size { width: px(480.), height: px(270.) };
+const MIN_SIZE: Size<Pixels> = Size { width: px(256.), height: px(144.) };
+
+fn save_bounds(window: &Window, cx: &App) {
+    let b = window.bounds();
+    if b.size.width < MIN_SIZE.width || b.size.height < MIN_SIZE.height {
+        return;
+    }
+    let display = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
+    let v = serde_json::json!({
+        "x": f32::from(b.origin.x), "y": f32::from(b.origin.y),
+        "w": f32::from(b.size.width), "h": f32::from(b.size.height),
+        "display": display,
+    });
+    crate::store::kv_set(BOUNDS_KEY, &v.to_string());
+}
+
+/// The saved place, if its display is still connected and the window's middle
+/// is on it.
+fn saved_bounds(cx: &App) -> Option<(Bounds<Pixels>, DisplayId)> {
+    let v: serde_json::Value = serde_json::from_str(&crate::store::kv_get(BOUNDS_KEY)?).ok()?;
+    let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| px(x as f32));
+    let b = Bounds::new(point(f("x")?, f("y")?), size(f("w")?, f("h")?));
+    if b.size.width < MIN_SIZE.width || b.size.height < MIN_SIZE.height {
+        return None;
+    }
+    let display = match v.get("display").and_then(|d| d.as_str()) {
+        Some(id) => cx.displays().into_iter().find(|d| d.uuid().is_ok_and(|u| u.to_string() == id))?,
+        None => cx.primary_display()?,
+    };
+    display.bounds().contains(&b.center()).then(|| (b, display.id()))
+}
+
+/// The bottom right corner of the primary display.
+fn default_bounds(cx: &App) -> Bounds<Pixels> {
+    let size = DEFAULT_SIZE;
+    let origin = cx
+        .primary_display()
+        .map(|d| {
+            let b = d.bounds();
+            point(
+                b.origin.x + b.size.width - size.width - px(24.),
+                b.origin.y + b.size.height - size.height - px(72.),
+            )
+        })
+        .unwrap_or(point(px(80.), px(80.)));
+    Bounds::new(origin, size)
 }
 
 pub fn handle(cx: &App) -> Option<AnyWindowHandle> {
@@ -39,24 +93,18 @@ pub fn open(cx: &mut App) {
             let _ = h.update(cx, |_, window, cx| close(window, cx));
         }
     }
-    let size = size(px(480.), px(270.));
-    let origin = cx
-        .primary_display()
-        .map(|d| {
-            let b = d.bounds();
-            point(
-                b.origin.x + b.size.width - size.width - px(24.),
-                b.origin.y + b.size.height - size.height - px(72.),
-            )
-        })
-        .unwrap_or(point(px(80.), px(80.)));
+    let (bounds, display_id) = match saved_bounds(cx) {
+        Some((b, display)) => (b, Some(display)),
+        None => (default_bounds(cx), None),
+    };
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         titlebar: None,
         kind: WindowKind::PopUp,
         is_resizable: true,
         is_minimizable: false,
-        window_min_size: Some(gpui_kit::size(px(256.), px(144.))),
+        window_min_size: Some(MIN_SIZE),
         // never the active window on macOS (see focus), which GPUI otherwise limits to ~30 fps
         inactive_frame_interval: None,
         // no 30 fps cap in the "power-saver" profile either (see main.rs)
@@ -72,7 +120,17 @@ pub fn open(cx: &mut App) {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.new(|_| PipView { view, player: pl, focus })
+        cx.new(|cx| {
+            // saved a moment after the user stops moving or resizing it (not on every
+            // step of a drag), and on close
+            let _bounds = cx.observe_window_bounds(window, |this: &mut PipView, window, cx| {
+                this.save_bounds = Some(cx.spawn_in(window, async move |_, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                    let _ = cx.update(|window, cx| save_bounds(window, cx));
+                }));
+            });
+            PipView { view, player: pl, focus, _bounds, save_bounds: None }
+        })
     });
     match res {
         Ok((h, _)) => {
@@ -88,6 +146,7 @@ pub fn open(cx: &mut App) {
 }
 
 pub fn close(window: &mut Window, cx: &mut App) {
+    save_bounds(window, cx);
     clear(cx);
     window.remove_window();
     cx.refresh_windows();
