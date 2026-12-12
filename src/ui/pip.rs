@@ -257,7 +257,7 @@ impl Render for PipView {
             .size_full()
             .bg(black())
             .child(self.view.clone())
-            // top strip: drag to move, close button
+            // top strip: the mini player's expand button, drag to move, close button
             .child(
                 div()
                     .absolute()
@@ -275,6 +275,7 @@ impl Render for PipView {
                         linear_color_stop(hsla(0., 0., 0., 0.6), 0.),
                         linear_color_stop(hsla(0., 0., 0., 0.), 1.),
                     ))
+                    .child(div().pl_1().child(crate::player::view::expand_button(self.player.clone())))
                     .child(
                         div()
                             .id("pip-drag")

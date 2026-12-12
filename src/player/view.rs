@@ -817,7 +817,7 @@ impl Render for PlayerView {
                         return;
                     }
                     if this.mini {
-                        navigate_to_current(this, window, cx);
+                        return_to_player(&this.player, window, cx);
                         return;
                     }
                     let now = Instant::now();
@@ -1491,15 +1491,47 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     items
 }
 
-fn navigate_to_current(this: &mut PlayerView, window: &mut Window, cx: &mut Context<PlayerView>) {
-    if let Some(v) = this.player.read(cx).video.clone() {
-        let route = if v.is_short && !store::settings_snapshot().shorts_in_player {
-            Route::Shorts(Some(v.id))
-        } else {
-            Route::Watch { id: v.id, playlist: None, start: None }
-        };
+/// The full player for the video `player` plays: its watch page (or the Shorts
+/// page). From the picture-in-picture window, that window closes and the main
+/// window comes forward with the page.
+fn return_to_player(player: &Entity<Player>, window: &mut Window, cx: &mut App) {
+    let Some(v) = player.read(cx).video.clone() else { return };
+    let route = if v.is_short && !store::settings_snapshot().shorts_in_player {
+        Route::Shorts(Some(v.id))
+    } else {
+        Route::Watch { id: v.id, playlist: None, start: None }
+    };
+    let pip = crate::ui::pip::handle(cx);
+    if pip.is_none_or(|h| h.window_id() != window.window_handle().window_id()) {
         navigate(route, window, cx);
+        return;
     }
+    let main = crate::ui::pip::main_window(cx);
+    crate::ui::pip::close(window, cx);
+    if let Some(main) = main {
+        let _ = main.update(cx, |_, window, cx| {
+            crate::ui::app::restore_window(window);
+            window.activate_window();
+            crate::ui::app::navigate_in_current_tab(route, window, cx);
+        });
+    }
+}
+
+/// The mini player's expand button at its top left, also in the
+/// picture-in-picture window: back to the full player.
+pub(crate) fn expand_button(player: Entity<Player>) -> impl IntoElement {
+    div()
+        .id("mini-expand")
+        .p_1()
+        .rounded_full()
+        .cursor_pointer()
+        .hover(|s| s.bg(hsla(0., 0., 1., 0.2)))
+        // turned a quarter: the arrows point top left and bottom right
+        .child(icon("maximize-2").size_5().text_color(white()).with_transformation(Transformation::rotate(percentage(0.25))))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            return_to_player(&player, window, cx);
+        })
 }
 
 /// youtube.com's tooltip on a player button: what it does and its key.
@@ -1730,19 +1762,7 @@ impl PlayerView {
                             .absolute()
                             .top_1()
                             .left_1()
-                            .child(
-                                div()
-                                    .id("mini-expand")
-                                    .p_1()
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(hsla(0., 0., 1., 0.2)))
-                                    .child(icon("maximize-2").size_5().text_color(white()))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        navigate_to_current(this, window, cx);
-                                    })),
-                            ),
+                            .child(expand_button(self.player.clone())),
                     )
                     .child(
                         div().absolute().top_1().right_1().child(
