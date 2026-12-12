@@ -370,7 +370,8 @@ fn not_interested(v: &VideoItem, token: &str, cx: &mut App) {
     .detach();
 }
 
-/// Top-right × on a video card; same as "Not interested". Hidden once the video is hidden.
+/// Top-right × on a video card; same as the menu's Hide video. Shown while the
+/// pointer is over the card, like its hover backdrop.
 fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let v = v.clone();
@@ -387,6 +388,8 @@ fn hide_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {
         .cursor_pointer()
         .bg(hsla(0., 0., 0., 0.55))
         .hover(move |s| s.bg(p.hover))
+        .invisible()
+        .group_hover("card", |s| s.visible())
         .child(icon("x").size_3p5().text_color(white()))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
