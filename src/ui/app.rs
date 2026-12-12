@@ -1321,6 +1321,13 @@ impl AppView {
         subs.push(window.observe_window_visibility({
             let paused_by_us = std::rc::Rc::new(std::cell::RefCell::new(Vec::<WeakEntity<Player>>::new()));
             move |vis, window, cx| {
+                // automatic picture-in-picture on minimize (deferred: it opens or closes
+                // another window); its player keeps playing below
+                let minimized = !vis.is_visible() && window_minimized(window);
+                let auto_pip = minimized.then(|| crate::ui::pip::auto_pip_player(cx)).flatten();
+                if minimized || vis.is_visible() {
+                    cx.defer(move |cx| crate::ui::pip::main_window_minimized(minimized, cx));
+                }
                 // minimized or in the tray, nobody sees the video: stop decoding it (audio
                 // and a picture-in-picture window go on). Only when Windows says minimized:
                 // elsewhere "not visible" can also mean covered by another window.
@@ -1332,7 +1339,7 @@ impl AppView {
                     if store::settings_snapshot().background_play || !window_minimized(window) {
                         return;
                     }
-                    let pip = crate::ui::pip::owner(cx);
+                    let pip = crate::ui::pip::owner(cx).or(auto_pip);
                     for player in tab_players(cx) {
                         let playback = player.read(cx);
                         if pip.as_ref() == Some(&player) || playback.paused || playback.video.is_none() { continue; }

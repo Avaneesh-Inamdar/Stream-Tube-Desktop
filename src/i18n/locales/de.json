@@ -894,6 +894,8 @@
   "{0} minutes": "{0} Min.",
   "Imported {0} subscriptions, {1} history entries, {2} playlists ({3} videos)": "Importierte {0} Abonnements, {1} Historieeinträge, {2} Wiedergabelisten ({3} Videos)",
   "Picture-in-picture above other apps": "Bild-in-Bild über anderen Apps",
+  "Automatic picture-in-picture": "Automatisches Bild-in-Bild",
+  "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back": "Bild-in-Bild öffnen, wenn du das Fenster während der Wiedergabe minimierst, und schließen, wenn du es zurückholst",
   "Copied to clipboard": "In die Zwischenablage kopiert",
   "Copy title": "Titel kopieren",
   "Copy channel name": "Kanalnamen kopieren",

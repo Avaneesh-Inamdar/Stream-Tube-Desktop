@@ -885,6 +885,8 @@
   "{0} minutes": "{0} phút",
   "Imported {0} subscriptions, {1} history entries, {2} playlists ({3} videos)": "Đã nhập {0} kênh đăng ký, {1} mục nhật ký xem, {2} danh sách phát ({3} video)",
   "Picture-in-picture above other apps": "Hình trong hình nổi trên các ứng dụng khác",
+  "Automatic picture-in-picture": "Hình trong hình tự động",
+  "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back": "Mở hình trong hình khi bạn thu nhỏ cửa sổ trong lúc phát video và đóng lại khi bạn mở lại cửa sổ",
   "Copied to clipboard": "Đã sao chép vào bộ nhớ tạm",
   "Copy title": "Sao chép tiêu đề",
   "Copy channel name": "Sao chép tên kênh",
