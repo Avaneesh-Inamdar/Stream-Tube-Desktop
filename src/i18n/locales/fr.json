@@ -895,7 +895,7 @@
   "Imported {0} subscriptions, {1} history entries, {2} playlists ({3} videos)": "Importé {0} abonnements, {1} entrées d'historique, {2} playlists ({3} vidéos)",
   "Picture-in-picture above other apps": "Image dans l’image au-dessus des autres applications",
   "Automatic picture-in-picture": "Image dans l’image automatique",
-  "Open picture-in-picture when you switch to another app while a video plays, and close it when you come back": "Ouvrir l’image dans l’image quand vous passez à une autre application pendant la lecture d’une vidéo, et la fermer à votre retour",
+  "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back": "Ouvrir l’image dans l’image quand vous réduisez la fenêtre pendant la lecture d’une vidéo, et la fermer quand vous la rouvrez",
   "Copied to clipboard": "Copié dans le presse-papiers",
   "Copy title": "Copier le titre",
   "Copy channel name": "Copier le nom de la chaîne",

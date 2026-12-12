@@ -802,7 +802,7 @@ impl SettingsPage {
             ))
             .child(row(
                 "Automatic picture-in-picture",
-                "Open picture-in-picture when you switch to another app while a video plays, and close it when you come back",
+                "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back",
                 switch("auto-pip", s.auto_pip, |s, v| s.auto_pip = v, cx),
                 cx,
             ))

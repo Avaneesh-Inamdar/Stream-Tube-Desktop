@@ -8,9 +8,9 @@ use crate::ui::*;
 pub struct PipWindow(Option<(AnyWindowHandle, Entity<Player>)>);
 impl Global for PipWindow {}
 
-/// The PiP window was opened because the main window lost focus (Settings >
-/// Player > Automatic picture-in-picture), so the main window getting the focus
-/// back closes it again, as in Chrome. One opened by hand stays.
+/// The PiP window was opened because the main window was minimized (Settings >
+/// Player > Automatic picture-in-picture), so the main window coming back closes
+/// it again, as in Chrome. One opened by hand stays.
 #[derive(Default)]
 struct AutoOpened(bool);
 impl Global for AutoOpened {}
@@ -45,12 +45,24 @@ pub fn open(cx: &mut App) {
     open_pip(cx, true);
 }
 
-/// Automatic picture-in-picture: the main window lost (`active` false) or got
-/// back the focus. Losing it opens PiP when a video with a picture plays, without
-/// taking the focus from the app the user went to; getting it back closes a PiP
-/// window opened this way.
-pub(crate) fn main_window_activation(active: bool, cx: &mut App) {
-    if active {
+/// Automatic picture-in-picture: the player that moves to a PiP window when the
+/// main window is minimized now (a video with a picture plays, no PiP window yet),
+/// which the caller must leave playing.
+pub(crate) fn auto_pip_player(cx: &App) -> Option<Entity<Player>> {
+    if !crate::store::settings_snapshot().auto_pip || handle(cx).is_some() {
+        return None;
+    }
+    let active = player(cx);
+    let p = active.read(cx);
+    (p.video.is_some() && !p.paused && !p.audio_only).then(|| active.clone())
+}
+
+/// The main window was minimized (`minimized`) or shown again. Minimizing opens
+/// PiP when [`auto_pip_player`] has one, without taking the focus; showing the
+/// window again closes a PiP window opened this way. Only minimizing counts, not
+/// switching to another app, as in Chrome.
+pub(crate) fn main_window_minimized(minimized: bool, cx: &mut App) {
+    if !minimized {
         if auto_opened(cx) {
             if let Some(h) = handle(cx) {
                 let _ = h.update(cx, |_, window, cx| close(window, cx));
@@ -58,11 +70,7 @@ pub(crate) fn main_window_activation(active: bool, cx: &mut App) {
         }
         return;
     }
-    if !crate::store::settings_snapshot().auto_pip || handle(cx).is_some() {
-        return;
-    }
-    let p = player(cx).read(cx);
-    if p.video.is_none() || p.paused || p.audio_only {
+    if auto_pip_player(cx).is_none() {
         return;
     }
     open_pip(cx, false);

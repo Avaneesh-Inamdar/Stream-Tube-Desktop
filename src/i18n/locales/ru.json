@@ -895,7 +895,7 @@
   "Imported {0} subscriptions, {1} history entries, {2} playlists ({3} videos)": "Импортировано подписок {0}, записей истории {1}, плейлистов {2} (видео {3})",
   "Picture-in-picture above other apps": "Картинка в картинке поверх других приложений",
   "Automatic picture-in-picture": "Автоматическая картинка в картинке",
-  "Open picture-in-picture when you switch to another app while a video plays, and close it when you come back": "Открывать картинку в картинке при переходе в другое приложение во время воспроизведения видео и закрывать при возвращении",
+  "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back": "Открывать картинку в картинке при сворачивании окна во время воспроизведения видео и закрывать при его разворачивании",
   "Copied to clipboard": "Скопировано в буфер обмена",
   "Copy title": "Копировать название",
   "Copy channel name": "Копировать название канала",

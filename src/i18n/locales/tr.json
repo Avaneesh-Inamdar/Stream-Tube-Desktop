@@ -895,7 +895,7 @@
   "Imported {0} subscriptions, {1} history entries, {2} playlists ({3} videos)": "{0} abonelik, {1} geçmiş kaydı ve {2} oynatma listesi ({3} video) içe aktarıldı",
   "Picture-in-picture above other apps": "Diğer uygulamaların üzerinde resim içinde resim",
   "Automatic picture-in-picture": "Otomatik resim içinde resim",
-  "Open picture-in-picture when you switch to another app while a video plays, and close it when you come back": "Video oynatılırken başka bir uygulamaya geçtiğinizde resim içinde resmi aç, geri döndüğünüzde kapat",
+  "Open picture-in-picture when you minimize the window while a video plays, and close it when you bring the window back": "Video oynatılırken pencereyi simge durumuna küçülttüğünüzde resim içinde resmi aç, pencereyi geri getirdiğinizde kapat",
   "Copied to clipboard": "Panoya kopyalandı",
   "Copy title": "Başlığı kopyala",
   "Copy channel name": "Kanal adını kopyala",
