@@ -85,6 +85,8 @@ import com.streamtube.app.ui.screens.library.LocalPlaylistScreen
 import com.streamtube.app.ui.screens.playlist.PlaylistScreen
 import com.streamtube.app.ui.screens.search.SearchResultGrid
 import com.streamtube.app.ui.screens.search.SearchScreen
+import com.streamtube.app.data.update.UpdateState
+import com.streamtube.app.ui.screens.settings.UpdateStatusRow
 import com.streamtube.app.ui.screens.settings.SettingsScreen
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.emptyFlow
@@ -170,6 +172,25 @@ class ScreensTest {
         }
     }
 
+    @Test fun checkingForUpdatesDoesNotMoveTheNextSetting() {
+        val status = mutableStateOf<UpdateState>(UpdateState.UpToDate)
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.width(320.dp)) {
+                    UpdateStatusRow(status.value, onCheck = { status.value = UpdateState.Checking }, onUpdate = {})
+                    androidx.compose.material3.Text("Next setting")
+                }
+            }
+        }
+        fun nextTop() = compose.onNode(hasText("Next setting")).fetchSemanticsNode().boundsInRoot.top
+        val before = nextTop()
+        compose.onNode(hasText("Check")).performClick()
+        compose.onNode(hasText("Checking…")).assertExists()
+        org.junit.Assert.assertEquals(before, nextTop(), 0.5f)
+        compose.runOnIdle { status.value = UpdateState.UpToDate }
+        org.junit.Assert.assertEquals(before, nextTop(), 0.5f)
+    }
+
     private fun shot(name: String) {
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("screenshots/$name.png")
@@ -220,6 +241,26 @@ class ScreensTest {
         ids.reversed().forEach { (id, title) -> c.library.addToPlaylist(mix, VideoItem(id, title, "Various", durationSec = 240)) }
         listOf("UCBJycsmduvYEL83R_U4JriQ" to "Marques Brownlee", "UCXuqSBlHAE6Xw-yeJA0Tunw" to "Linus Tech Tips", "UCsBjURrPoezykLs9EqgamOA" to "Fireship")
             .forEach { (id, name) -> c.library.subscribe("https://www.youtube.com/channel/$id", name, null) }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun russianNavigation() {
+        compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
+        compose.onAllNodes(hasContentDescription("Подписки")).onFirst().assertExists()
+        compose.onNode(hasText("Все")).assertExists()
+        compose.onNode(hasText("Недавние загрузки")).assertExists()
+        compose.onNode(hasContentDescription("Настройки")).performClick()
+        compose.onNode(hasText("Общие")).assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("устройства")
+        compose.onNode(hasText("Язык контента YouTube")).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w411dp-h891dp-port")
+    fun englishNavigation() {
+        compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
+        compose.onAllNodes(hasContentDescription("Subscriptions")).onFirst().assertExists()
     }
 
     @Test fun settingsPages() {
@@ -293,6 +334,24 @@ class ScreensTest {
         host { DownloadsScreen() }
         settle()
         shot("downloads")
+    }
+
+    @Test fun searchFromKeyboardShowsResults() {
+        host { SearchScreen(null) }
+        val input = compose.onNode(hasSetTextAction())
+        input.performTextInput("jojolion")
+        input.performImeAction()
+        compose.onNode(hasContentDescription("Search filters")).assertExists()
+    }
+
+    @Test fun searchFromSuggestionKeepsSelectedQuery() {
+        runBlocking { c.library.addSearch("jojolion ending") }
+        host { SearchScreen(null) }
+        val input = compose.onNode(hasSetTextAction())
+        input.performTextInput("jojo")
+        compose.onNode(hasText("jojolion ending")).performClick()
+        compose.onNode(hasContentDescription("Search filters")).assertExists()
+        compose.onNode(hasSetTextAction() and hasText("jojolion ending")).assertExists()
     }
 
     @Test fun searchLive() {
