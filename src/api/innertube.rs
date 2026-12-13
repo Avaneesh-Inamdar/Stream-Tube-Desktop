@@ -311,6 +311,7 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         is_upcoming,
         playlist_id: None,
         is_members_only: crate::api::json::is_members_only(r),
+        feedback_token,
     })
 }
 
