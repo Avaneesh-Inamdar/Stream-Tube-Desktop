@@ -63,12 +63,22 @@ impl Slot {
         };
         let state = Rc::new(RefCell::new(Own::Loading(HashSet::default())));
         let weak = Rc::downgrade(&state);
+        let cache_key = key(resource);
         let task = cx.spawn(async move |cx| {
             let result = fetch_in_background(url).await.map_err(|e| ImageCacheError::Other(Arc::new(e)));
             let Some(state) = weak.upgrade() else { return };
+            let bytes = result.as_ref().map(size_of).unwrap_or(0);
             let prev = std::mem::replace(&mut *state.borrow_mut(), Own::Done(result));
             if let Own::Loading(views) = prev {
                 cx.update(|cx| {
+                    if let Some(images) = cx.try_global::<Images>().map(|i| i.0.clone()) {
+                        images.update(cx, |cache, cx| {
+                            if let Some(entry) = cache.items.get_mut(&cache_key) {
+                                record_bytes(&mut entry.bytes, &mut cache.total, bytes);
+                            }
+                            cache.schedule_trim(cx);
+                        });
+                    }
                     for v in views {
                         cx.notify(v);
                     }
@@ -265,10 +275,24 @@ impl ImageCache for LruImageCache {
         let r = e.item.use_image(window);
         if e.bytes == 0 {
             if let Some(Ok(img)) = &r {
-                e.bytes = size_of(img);
-                self.total += e.bytes;
+                record_bytes(&mut e.bytes, &mut self.total, size_of(img));
             }
         }
+        self.schedule_trim(cx);
+        r
+    }
+}
+
+// Completion and drawing may both observe the same decoded image.
+fn record_bytes(entry: &mut usize, total: &mut usize, bytes: usize) {
+    if *entry == 0 {
+        *entry = bytes;
+        *total += bytes;
+    }
+}
+
+impl LruImageCache {
+    fn schedule_trim(&mut self, cx: &mut App) {
         // Scrolling a long page draws new images without navigating, so nothing
         // else would bring the cache back within budget: free what went off screen
         // shortly after (once the scroll has settled into a frame).
@@ -291,11 +315,8 @@ impl ImageCache for LruImageCache {
                 .detach();
             }
         }
-        r
     }
-}
 
-impl LruImageCache {
     /// Frees images not drawn on the current page until the cache is within budget.
     fn trim(&mut self, cx: &mut App) -> bool {
         let gen_ = self.gen_;
@@ -351,4 +372,19 @@ pub fn on_navigate(cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod accounting_tests {
+    use super::{record_bytes, BUDGET_BYTES};
+
+    #[test]
+    fn completed_image_counts_before_redraw_and_only_once() {
+        let mut total = BUDGET_BYTES - 1;
+        let mut entry = 0;
+        record_bytes(&mut entry, &mut total, 4);
+        assert_eq!(total, BUDGET_BYTES + 3);
+        record_bytes(&mut entry, &mut total, 4);
+        assert_eq!(total, BUDGET_BYTES + 3);
+    }
 }
