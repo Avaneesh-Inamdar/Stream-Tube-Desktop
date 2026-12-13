@@ -133,11 +133,7 @@ pub fn dearrow_branding(video_id: &str) -> Option<Branding> {
             })
             .and_then(|x| x.get("title").and_then(Value::as_str))
             .map(|t| t.replace('>', "").trim().to_string());
-        let thumbnail_time = e
-            .get("thumbnails")
-            .and_then(Value::as_array)
-            .and_then(|t| t.iter().find(|x| !x.get("original").and_then(Value::as_bool).unwrap_or(false)))
-            .and_then(|x| x.get("timestamp").and_then(Value::as_f64));
+        let thumbnail_time = dearrow_thumbnail_time(e);
         Some(Branding { title, thumbnail_time })
     });
     {
@@ -150,6 +146,29 @@ pub fn dearrow_branding(video_id: &str) -> Option<Branding> {
         c.insert(video_id.to_string(), res.clone());
     }
     res
+}
+
+/// The entry DeArrow's own extension would use: locked first, then the highest
+/// vote count. An entry with no timestamp cannot be requested at all, so it is
+/// skipped instead of ending the lookup.
+fn dearrow_thumbnail_time(e: &Value) -> Option<f64> {
+    fn rank(x: &Value) -> (bool, i64) {
+        (
+            x.get("locked").and_then(Value::as_bool).unwrap_or(false),
+            x.get("votes").and_then(Value::as_i64).unwrap_or(0),
+        )
+    }
+    let best = e
+        .get("thumbnails")?
+        .as_array()?
+        .iter()
+        .filter(|x| !x.get("original").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|x| x.get("timestamp").and_then(Value::as_f64).is_some())
+        .fold(None::<&Value>, |best, x| match best {
+            Some(b) if rank(b) >= rank(x) => Some(b),
+            _ => Some(x),
+        })?;
+    best.get("timestamp")?.as_f64()
 }
 
 pub fn dearrow_thumbnail_url(video_id: &str, time: f64) -> String {
@@ -251,6 +270,42 @@ pub fn parse_iso8601(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dearrow_thumbnail_time_prefers_locked_then_votes() {
+        // 1685-style payload: the locked entry wins over a higher-voted one, and
+        // two entries with the same rank keep the first (DeArrow lists locked
+        // entries first, so position is the remaining tie-break).
+        let e = serde_json::json!({"thumbnails": [
+            {"timestamp": 12.0, "locked": false, "votes": 4},
+            {"timestamp": 30.0, "locked": true, "votes": 0},
+            {"timestamp": 42.0, "locked": false, "votes": 9},
+            {"timestamp": 50.0, "locked": false, "votes": 9},
+        ]});
+        assert_eq!(dearrow_thumbnail_time(&e), Some(30.0));
+    }
+
+    #[test]
+    fn dearrow_thumbnail_time_skips_an_entry_without_a_timestamp() {
+        // The first submission has no timestamp: picking it used to end the
+        // lookup, so no DeArrow thumbnail was requested even though a usable
+        // entry followed.
+        let e = serde_json::json!({"thumbnails": [
+            {"timestamp": null, "locked": false, "votes": 3},
+            {"timestamp": 10.780416, "locked": false, "votes": 0},
+        ]});
+        assert_eq!(dearrow_thumbnail_time(&e), Some(10.780416));
+    }
+
+    #[test]
+    fn dearrow_thumbnail_time_reports_nothing_without_a_usable_submission() {
+        let original_only = serde_json::json!({"thumbnails": [{"timestamp": 5.0, "original": true}]});
+        assert_eq!(dearrow_thumbnail_time(&original_only), None);
+        assert_eq!(dearrow_thumbnail_time(&serde_json::json!({"thumbnails": []})), None);
+        // randomTime is not a substitute: the thumbnail service answers 204 for it
+        assert_eq!(dearrow_thumbnail_time(&serde_json::json!({"randomTime": 0.03})), None);
+    }
+
     #[test]
     #[ignore]
     fn live_services() {
