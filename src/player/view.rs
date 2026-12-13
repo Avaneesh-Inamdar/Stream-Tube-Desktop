@@ -338,6 +338,8 @@ enum Menu {
     CaptionOptions,
     CaptionPick(CapField),
     CaptionSize,
+    /// Subtitles/CC > Auto-translate: the language YouTube translates captions into
+    CaptionTranslate,
 }
 
 /// One caption look setting, picked from Subtitles/CC > Options (saved with the settings).
@@ -2917,6 +2919,14 @@ impl PlayerView {
                         t.menu = Some(Menu::CaptionOptions);
                         cx.notify();
                     })))
+                    .when(!tracks.is_empty(), |panel| {
+                        let tl = store::settings_snapshot().caption_translate.clone();
+                        let value = if tl.is_empty() { translate("Off").to_string() } else { crate::player::controller::translate_lang_name(&tl).to_string() };
+                        panel.child(row("cap-tl".into(), Some("languages"), translate("Auto-translate").into(), Some(value), false).on_click(cx.listener(|t, _, _, cx| {
+                            t.menu = Some(Menu::CaptionTranslate);
+                            cx.notify();
+                        })))
+                    })
                     .child(
                     row("cap-off".into(), None, translate("Off").into(), None, cur.is_none()).on_click(cx.listener(|t, _, _, cx| {
                         t.menu = None;
@@ -2925,12 +2935,38 @@ impl PlayerView {
                 );
                 for (i, c) in tracks.iter().enumerate() {
                     panel = panel.child(
-                        row(SharedString::from(format!("cap-{i}")), None, format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" }), None, cur == Some(i))
+                        row(SharedString::from(format!("cap-{i}")), None, format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" }), None, cur == Some(i) && store::settings_snapshot().caption_translate.is_empty())
                             .on_click(cx.listener(move |t, _, _, cx| {
                                 t.menu = None;
+                                // picking a track shows it as it is: auto-translate goes off
+                                store::update_settings(|s| s.caption_translate.clear());
                                 t.player.update(cx, |p, cx| p.set_caption(Some(i), cx));
                             })),
                     );
+                }
+            }
+            Menu::CaptionTranslate => {
+                let cur = store::settings_snapshot().caption_translate.clone();
+                panel = panel.child(header("Auto-translate", Menu::Captions, cx));
+                // the interface language first, right under Off
+                let ui = crate::player::controller::interface_translate_lang();
+                let langs = crate::player::controller::TRANSLATE_LANGS;
+                let choices = std::iter::once(("", translate("Off").to_string()))
+                    .chain(langs.iter().filter(|(c, _)| *c == ui).map(|(c, n)| (*c, n.to_string())))
+                    .chain(langs.iter().filter(|(c, _)| *c != ui).map(|(c, n)| (*c, n.to_string())));
+                for (code, name) in choices {
+                    panel = panel.child(row(SharedString::from(format!("tl-{code}")), None, name, None, cur == code).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = None;
+                        store::update_settings(|s| s.caption_translate = code.to_string());
+                        t.player.update(cx, |p, cx| {
+                            // translating needs a track: turn captions on if they're off
+                            let pick = p.caption.or_else(|| {
+                                let lang = store::settings_snapshot().captions_lang.clone();
+                                p.streams.as_ref().filter(|_| !code.is_empty()).and_then(|i| crate::player::controller::pick_caption(i, &lang).or_else(|| (!i.captions.is_empty()).then_some(0)))
+                            });
+                            p.set_caption(pick, cx);
+                        });
+                    })));
                 }
             }
             Menu::Audio => {
