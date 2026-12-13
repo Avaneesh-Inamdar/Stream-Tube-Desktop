@@ -1,4 +1,5 @@
 {
+  "Auto-translate": "自動翻訳",
   "File name": "ファイル名",
   "Use {title}, {channel} and {id}. Leave empty for the default": "{title}、{channel}、{id} が使えます。空欄にすると既定の名前になります",
   "If Google says the browser or app may not be secure, use a cookies.txt file exported from a browser where you're signed in.": "Google に「ブラウザまたはアプリが安全でない可能性があります」と表示された場合は、ログイン済みのブラウザからエクスポートした cookies.txt ファイルを使ってください。",
