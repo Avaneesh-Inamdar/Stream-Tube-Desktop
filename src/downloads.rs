@@ -57,16 +57,18 @@ pub const FORMATS: &[(&str, &str, bool)] = &[
     ("audio", "Audio only", true),
 ];
 
-/// Where a video stands in the download list: `Some(true)` once a finished
-/// download's file is still on disk, `Some(false)` while one is queued or running.
+/// Where a video stands in the download list: `Some(false)` while a download of
+/// it is queued or running (even if an earlier one finished), else `Some(true)`
+/// once a finished download's file is still on disk. Transcripts and audio-only
+/// downloads don't count: the video itself isn't on disk.
 pub fn video_state(id: &str, cx: &App) -> Option<bool> {
     let d = cx.try_global::<Downloads>()?;
     let jobs = d.jobs.lock();
     let mut state = None;
-    for j in jobs.iter().filter(|j| j.video.id == id && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format)) {
+    for j in jobs.iter().filter(|j| j.video.id == id && j.format != "audio" && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format)) {
         match &j.status {
-            JobStatus::Done(path) if std::path::Path::new(path).is_file() => return Some(true),
-            JobStatus::Queued | JobStatus::Running => state = Some(false),
+            JobStatus::Queued | JobStatus::Running => return Some(false),
+            JobStatus::Done(path) if std::path::Path::new(path).is_file() => state = Some(true),
             _ => {}
         }
     }
