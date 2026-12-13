@@ -95,13 +95,14 @@ pub fn prune_missing(cx: &mut App) {
     }
 }
 
-/// The newest finished download of a video whose file is still on disk.
+/// The newest finished download of a video whose file is still on disk. Audio-only
+/// downloads and transcripts are skipped: they would replace the picture.
 pub fn local_file(id: &str, cx: &App) -> Option<String> {
     let d = cx.try_global::<Downloads>()?;
     let jobs = d.jobs.lock();
     jobs.iter()
         .rev()
-        .filter(|j| j.video.id == id && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format))
+        .filter(|j| j.video.id == id && j.format != "audio" && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format))
         .find_map(|j| match &j.status {
             JobStatus::Done(p) if std::path::Path::new(p).is_file() => Some(p.clone()),
             _ => None,
