@@ -78,6 +78,8 @@ pub struct Player {
     pub error: Option<String>,
     pub quality: u32,
     pub audio_only: bool,
+    /// the downloaded file the current video plays from (offline), if any
+    pub local_file: Option<String>,
     pub time: f64,
     pub duration: f64,
     pub paused: bool,
@@ -302,6 +304,7 @@ impl Player {
             error: None,
             quality: s.default_quality,
             audio_only: s.audio_only,
+            local_file: None,
             time: 0.0,
             duration: 0.0,
             paused: true,
@@ -1329,6 +1332,32 @@ impl Player {
                 });
             })
             .detach();
+        }
+        // A downloaded copy plays from disk: no stream lookup, works offline.
+        self.local_file = crate::downloads::local_file(&id, cx);
+        if let Some(path) = self.local_file.clone() {
+            let s = store::settings_snapshot();
+            let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&id)).flatten());
+            self.speed = self
+                .channel_id
+                .as_deref()
+                .filter(|_| s.remember_speed_per_channel)
+                .and_then(store::channel_speed)
+                .or_else(|| s.last_speed.filter(|_| s.remember_speed))
+                .unwrap_or(s.default_speed);
+            let mut opts = vec![format!("speed={}", self.speed), "pause=no".to_string(), mpv_media_title_option(&video.title)];
+            if let Some(t) = resume.filter(|t| *t > 0.0) {
+                opts.push(format!("start={t}"));
+            }
+            mpv.set("vid", if self.audio_only || !self.video_visible() { "no" } else { "auto" });
+            let joined = opts.join(",");
+            let res = mpv.command(&["loadfile", &path, "replace", "-1", &joined]).or_else(|_| mpv.command(&["loadfile", &path, "replace", &joined]));
+            if let Err(e) = res {
+                self.loading = false;
+                self.error = Some(e.to_string());
+            }
+            cx.notify();
+            return;
         }
         cx.spawn(async move |this, cx| {
             let streams_id = id.clone();

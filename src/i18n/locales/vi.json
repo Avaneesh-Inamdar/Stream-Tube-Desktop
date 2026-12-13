@@ -835,6 +835,8 @@
   "Copy link {0}": "Sao chép đường liên kết {0}",
   "{0}x speed": "Tốc độ {0}x",
   "Saved to {0}": "Đã lưu vào {0}",
+  "Playing offline": "Đang phát ngoại tuyến",
+  "Playing the downloaded file from your computer": "Đang phát tệp đã tải xuống từ máy tính của bạn",
   "{0}, format {1}": "{0}, định dạng {1}",
   "Saving to {0}. Engine {1}": "Lưu vào {0}. Công cụ {1}",
   "No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.": "Bảng tin chưa có video nào trong {0} ngày qua. Hãy đăng nhập hoặc đăng ký vài kênh để có nội dung.",

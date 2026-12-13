@@ -840,6 +840,8 @@
   "Copy link {0}": "Копировать ссылку {0}",
   "{0}x speed": "Скорость {0}×",
   "Saved to {0}": "Сохранено в {0}",
+  "Playing offline": "Воспроизведение офлайн",
+  "Playing the downloaded file from your computer": "Воспроизводится скачанный файл с вашего компьютера",
   "{0}, format {1}": "{0}, формат {1}",
   "Saving to {0}. Engine {1}": "Папка загрузок {0}. Движок {1}",
   "No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.": "В ленте пока нет видео за последние {0} дней. Войдите в аккаунт или подпишитесь на каналы.",

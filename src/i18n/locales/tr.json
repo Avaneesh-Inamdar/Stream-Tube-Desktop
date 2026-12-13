@@ -840,6 +840,8 @@
   "Copy link {0}": "Bağlantıyı kopyala {0}",
   "{0}x speed": "{0}x hız",
   "Saved to {0}": "Kaydedildi ({0})",
+  "Playing offline": "Çevrimdışı oynatılıyor",
+  "Playing the downloaded file from your computer": "İndirilen dosya bilgisayarınızdan oynatılıyor",
   "{0}, format {1}": "{0}, biçim {1}",
   "Saving to {0}. Engine {1}": "{0} konumuna kaydediliyor. İndirme motoru {1}",
   "No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.": "Akışınızda son {0} günden video yok. Video görmek için oturum açın veya kanallara abone olun.",

@@ -57,6 +57,58 @@ pub const FORMATS: &[(&str, &str, bool)] = &[
     ("audio", "Audio only", true),
 ];
 
+/// Whether two saved paths name the same file (Windows paths ignore case).
+fn same_file(a: &str, b: &str) -> bool {
+    let norm = |p: &str| {
+        let p = std::fs::canonicalize(p).map(|c| c.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
+        if cfg!(windows) { p.replace('/', "\\").to_lowercase() } else { p }
+    };
+    norm(a) == norm(b)
+}
+
+/// Drops finished downloads whose file was deleted or moved, and keeps one entry
+/// per file (the newest), so the list matches what's on disk.
+pub fn prune_missing(cx: &mut App) {
+    let Some(d) = cx.try_global::<Downloads>() else { return };
+    let changed = {
+        let mut jobs = d.jobs.lock();
+        let before = jobs.len();
+        let mut seen: Vec<String> = Vec::new();
+        // newest first, so a later download of the same file wins
+        let mut keep: Vec<Job> = Vec::with_capacity(before);
+        for j in jobs.iter().rev() {
+            if let JobStatus::Done(p) = &j.status {
+                if !std::path::Path::new(p).is_file() || seen.iter().any(|s| same_file(s, p)) {
+                    continue;
+                }
+                seen.push(p.clone());
+            }
+            keep.push(j.clone());
+        }
+        keep.reverse();
+        let changed = keep.len() != before;
+        *jobs = keep;
+        changed
+    };
+    if changed {
+        save_history(cx);
+    }
+}
+
+/// The newest finished download of a video whose file is still on disk. Audio-only
+/// downloads and transcripts are skipped: they would replace the picture.
+pub fn local_file(id: &str, cx: &App) -> Option<String> {
+    let d = cx.try_global::<Downloads>()?;
+    let jobs = d.jobs.lock();
+    jobs.iter()
+        .rev()
+        .filter(|j| j.video.id == id && j.format != "audio" && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format))
+        .find_map(|j| match &j.status {
+            JobStatus::Done(p) if std::path::Path::new(p).is_file() => Some(p.clone()),
+            _ => None,
+        })
+}
+
 /// Where a video stands in the download list: `Some(true)` once a finished
 /// download's file is still on disk, `Some(false)` while one is queued or running.
 pub fn video_state(id: &str, cx: &App) -> Option<bool> {
@@ -238,6 +290,8 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
         .map(|path| resolve_output(&path, &job.video.id).unwrap_or(path));
         match res {
             Ok(path) => {
+                // a download saved over an earlier one's file replaces its entry
+                jobs2.lock().retain(|j| j.id == jid || !matches!(&j.status, JobStatus::Done(p) if same_file(p, &path)));
                 update(&|j| {
                     j.status = JobStatus::Done(path.clone());
                     j.progress = 1.0;
@@ -817,6 +871,8 @@ pub fn load_history(cx: &mut App) {
             cancel: Arc::new(AtomicBool::new(false)),
         });
     }
+    drop(jobs);
+    prune_missing(cx);
 }
 
 // ── FFmpeg (joins separate video and audio streams) ──
