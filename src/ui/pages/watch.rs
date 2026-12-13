@@ -807,6 +807,7 @@ impl WatchPage {
             w.title.clone()
         };
         let v_dl = video_item.clone();
+        let download_state = crate::downloads::video_state(&v_dl.id, cx);
         let v_save = video_item.clone();
         let v_more = video_item.clone();
         let share_id = w.id.clone();
@@ -947,8 +948,8 @@ impl WatchPage {
                             }))
                             .child(pill(
                                 "w-dl",
-                                Some(if crate::downloads::video_state(&v_dl.id, cx) == Some(true) { "check" } else { "download" }),
-                                match crate::downloads::video_state(&v_dl.id, cx) {
+                                Some(if download_state == Some(true) { "check" } else { "download" }),
+                                match download_state {
                                     Some(true) => "Downloaded",
                                     Some(false) => "Downloading…",
                                     None => "Download",
