@@ -76,6 +76,8 @@ pub struct Settings {
     pub last_speed: Option<f64>,
     pub autoplay_next: bool,
     pub resume_playback: bool,
+    /// a "Continue watching" card on Home and a button in the compact menu
+    pub continue_watching: bool,
     pub volume: f64,
     pub hwdec: bool,
     /// render video at its native size instead of downscaling it to the player
@@ -251,6 +253,7 @@ impl Default for Settings {
             last_speed: None,
             autoplay_next: true,
             resume_playback: true,
+            continue_watching: true,
             volume: 80.0,
             hwdec: true,
             full_resolution: false,
@@ -1062,6 +1065,46 @@ pub fn playback_position(video_id: &str) -> Option<(f64, f64)> {
         [video_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     ).ok()
+}
+
+/// When this run of the app started (history time), so "Continue watching" only
+/// offers what was left part way before it. Called once at startup.
+pub fn session_start() -> i64 {
+    static START: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *START.get_or_init(crate::api::json::now)
+}
+
+/// The video to offer "Continue watching" for: the most recently watched video,
+/// if it was watched before the app was last opened (the app was closed during
+/// it), was left part way (see [`resume_position`]) and wasn't dismissed. A video
+/// watched in this run, or an older one in its place, is never offered. None in
+/// incognito or with the setting off.
+pub fn continue_watching() -> Option<HistoryEntry> {
+    if crate::incognito::active() || !settings_snapshot().continue_watching {
+        return None;
+    }
+    let dismissed = kv_get("continue_dismissed").unwrap_or_default();
+    let conn = db().lock();
+    let mut st = conn
+        .prepare("SELECT video_id, json, watched_at, progress, duration FROM history ORDER BY watched_at DESC LIMIT 1")
+        .ok()?;
+    let rows: Vec<(String, String, i64, f64, f64)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .ok()?
+        .filter_map(Result::ok)
+        .collect();
+    rows.into_iter().find_map(|(id, json, watched_at, progress, duration)| {
+        if watched_at >= session_start() || id == dismissed || progress <= 10.0 || (duration > 0.0 && progress >= duration - 15.0) {
+            return None;
+        }
+        let mut video: VideoItem = serde_json::from_str(&json).ok()?;
+        if video.is_short || video.title.is_empty() {
+            return None;
+        }
+        crate::api::json::one_line(&mut video.title);
+        crate::api::json::one_line(&mut video.channel_name);
+        Some(HistoryEntry { video, watched_at, progress, duration })
+    })
 }
 
 pub fn resume_position(video_id: &str) -> Option<f64> {
