@@ -831,6 +831,8 @@
   "Copy link {0}": "Kopiuj link {0}",
   "{0}x speed": "Prędkość {0}×",
   "Saved to {0}": "Zapisano w {0}",
+  "Playing offline": "Odtwarzanie offline",
+  "Playing the downloaded file from your computer": "Odtwarzanie pobranego pliku z komputera",
   "{0}, format {1}": "{0}, format {1}",
   "Saving to {0}. Engine {1}": "Zapisywanie w {0}. Silnik {1}",
   "No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.": "W kanale nie ma jeszcze filmów z ostatnich {0} dni. Zaloguj się lub zasubskrybuj kanały, aby to wypełnić.",

@@ -776,6 +776,7 @@ impl WatchPage {
             w.title.clone()
         };
         let v_dl = video_item.clone();
+        let offline_id = video_item.id.clone();
         let v_save = video_item.clone();
         let v_more = video_item.clone();
         let share_id = w.id.clone();
@@ -920,6 +921,20 @@ impl WatchPage {
                             .child(pill("w-save", Some("bookmark"), "Save", cx).on_click(move |_, window, cx| {
                                 crate::ui::app::open_save_dialog(v_save.clone(), window, cx)
                             }))
+                            // the player is using the downloaded file, not the internet
+                            .when(
+                                {
+                                    let pl = player(cx).read(cx);
+                                    pl.local_file.is_some() && pl.video.as_ref().is_some_and(|v| v.id == offline_id)
+                                },
+                                |d| {
+                                    d.child(
+                                        pill("w-offline", Some("hard-drive"), "Playing offline", cx)
+                                            .text_color(rgb(0x2ba640))
+                                            .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(translate("Playing the downloaded file from your computer")).build(window, cx)),
+                                    )
+                                },
+                            )
                             .child(
                                 pill("w-more", Some("ellipsis"), "", cx).w_9().px_0().justify_center().on_click(move |ev, window, cx| {
                                     open_menu(ev.position(), video_menu_items(&v_more), window, cx);

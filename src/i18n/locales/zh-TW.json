@@ -831,6 +831,8 @@
   "Copy link {0}": "複製連結 {0}",
   "{0}x speed": "速度是 {0}倍",
   "Saved to {0}": "已儲存至 {0}",
+  "Playing offline": "離線播放中",
+  "Playing the downloaded file from your computer": "正在播放電腦上已下載的檔案",
   "{0}, format {1}": "{0}，格式 {1}",
   "Saving to {0}. Engine {1}": "保存到{0}引擎{1}",
   "No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.": "您的收藏中尚無過去 {0} 天的影片。 登錄或訂閱一些頻道以填補此空白。",
