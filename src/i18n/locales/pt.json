@@ -1,4 +1,8 @@
 {
+  "Continue watching": "Continuar assistindo",
+  "Continue": "Continuar",
+  "Show “Continue watching”": "Mostrar “Continuar assistindo”",
+  "A card at the top of Home and a button in the compact menu for the video you left part way": "Um cartão no topo do Início e um botão no menu compacto para o vídeo que você deixou pela metade",
   "File name": "Nome do arquivo",
   "Use {title}, {channel} and {id}. Leave empty for the default": "Use {title}, {channel} e {id}. Deixe vazio para o valor padrão",
   "If Google says the browser or app may not be secure, use a cookies.txt file exported from a browser where you're signed in.": "Se o Google disser que o navegador ou aplicativo pode não ser seguro, use um arquivo cookies.txt exportado de um navegador onde você esteja conectado.",
