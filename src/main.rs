@@ -123,6 +123,8 @@ fn main() {
         return;
     }
     store::init();
+    // "Continue watching" offers only what was left part way before this run
+    store::session_start();
     api::web::sweep_cookie_files();
     perf::mark("store");
     display::choose();

@@ -819,6 +819,12 @@ impl SettingsPage {
             .child(row("Remember speed per channel", "", switch("rsp", s.remember_speed_per_channel, |s, v| s.remember_speed_per_channel = v, cx), cx))
             .child(row("Autoplay next video", "", switch("autoplay", s.autoplay_next, |s, v| s.autoplay_next = v, cx), cx))
             .child(row("Resume where you left off", "", switch("resume", s.resume_playback, |s, v| s.resume_playback = v, cx), cx))
+            .child(row(
+                "Show “Continue watching”",
+                "A card at the top of Home and a button in the compact menu for the video you left part way",
+                switch("contw", s.continue_watching, |s, v| s.continue_watching = v, cx),
+                cx,
+            ))
             .child(row("Loop videos by default", "", switch("loop", s.loop_video, |s, v| s.loop_video = v, cx), cx))
             .child(row("Audio only mode", "", switch("ao", s.audio_only, |s, v| s.audio_only = v, cx), cx))
             .child(row(
