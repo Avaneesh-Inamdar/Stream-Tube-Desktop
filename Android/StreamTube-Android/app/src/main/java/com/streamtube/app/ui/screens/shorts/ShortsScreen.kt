@@ -276,7 +276,7 @@ fun ShortsScreen(session: ShortsSession?) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
-            loading && items.isEmpty() -> ShortSkeleton()
+            loading && items.isEmpty() -> ShortSkeleton(showComments = !settings.hideComments)
             error != null && items.isEmpty() -> Box(Modifier.align(Alignment.Center)) { ErrorState(error!!, onRetry = { vm.loadInitial() }) }
             items.isEmpty() -> StateMessage(Icons.Outlined.VideocamOff, "No Shorts", modifier = Modifier.align(Alignment.Center))
             else -> {
@@ -450,7 +450,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         Box(Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
 
         // Right action rail.
-        Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ShortRailGap)) {
             val liked = rating == com.streamtube.app.data.Rating.Liked
             val disliked = rating == com.streamtube.app.data.Rating.Disliked
             RailButton(Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(it + if (liked) 1 else 0) } ?: "Like", active = liked) {
@@ -496,13 +496,16 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
     }
 }
 
+private val ShortRailGap = 6.dp
+
 /** The shape of a Short while the feed loads: rail buttons, channel and title placeholders. */
 @Composable
-private fun ShortSkeleton() {
+private fun ShortSkeleton(showComments: Boolean) {
     val shimmer = Color.White.copy(alpha = 0.12f)
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            repeat(5) { Box(Modifier.size(44.dp).clip(CircleShape).background(shimmer)) }
+        // The placeholders have no labels; reserve space for them between circles.
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(ShortRailGap + 10.dp)) {
+            repeat(if (showComments) 5 else 4) { Box(Modifier.size(44.dp).clip(CircleShape).background(shimmer)) }
         }
         Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
