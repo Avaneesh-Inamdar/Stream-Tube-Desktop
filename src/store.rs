@@ -202,6 +202,8 @@ pub struct Settings {
     pub feed_group_by_day: bool,
     /// audio equalizer preset ("flat", "bass", "voice", "treble", "warm")
     pub eq_preset: String,
+    /// buffer about 20 minutes ahead instead of 40 seconds
+    pub read_ahead: bool,
     /// turn loud videos down to YouTube's static loudness reference
     pub normalize_volume: bool,
     /// keep the tab bar visible even when only one tab is open
@@ -300,6 +302,7 @@ impl Default for Settings {
             feed_group_by_day: true,
             show_player_title: false,
             eq_preset: "flat".into(),
+            read_ahead: false,
             normalize_volume: false,
             always_show_tab_bar: false,
             only_youtube_playlists_in_save: false,
