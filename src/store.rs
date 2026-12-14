@@ -202,6 +202,16 @@ pub struct Settings {
     pub feed_group_by_day: bool,
     /// audio equalizer preset ("flat", "bass", "voice", "treble", "warm")
     pub eq_preset: String,
+    /// picture look from the player's Picture panel ("normal", a preset, or "custom")
+    pub picture_preset: String,
+    /// brightness, contrast, saturation, gamma (-100..100), used when custom
+    pub picture_adjust: [i32; 4],
+    /// hue and sharpness at 0 and 2 (-100..100); 1 is unused
+    pub picture_extra: [i32; 3],
+    /// the speed button on the player bar
+    pub speed_button: bool,
+    /// the Picture button on the player bar
+    pub picture_button: bool,
     /// turn loud videos down to YouTube's static loudness reference
     pub normalize_volume: bool,
     /// keep the tab bar visible even when only one tab is open
@@ -300,6 +310,11 @@ impl Default for Settings {
             feed_group_by_day: true,
             show_player_title: false,
             eq_preset: "flat".into(),
+            picture_preset: "normal".into(),
+            picture_adjust: [0; 4],
+            picture_extra: [0; 3],
+            speed_button: false,
+            picture_button: false,
             normalize_volume: false,
             always_show_tab_bar: false,
             only_youtube_playlists_in_save: false,
