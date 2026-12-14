@@ -224,6 +224,30 @@ class ScreensTest {
         shot("settings_search")
     }
 
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun generalThemePickerStoresTheStableValueInRussian() {
+        runBlocking { c.settings.set(K.theme, "system") }
+        host { SettingsScreen("general") }
+        compose.onNode(hasText("Оформление")).assertExists()
+        compose.onNode(hasText("Как в системе")).assertExists()
+        compose.onNode(hasText("Тема")).performClick()
+        compose.onNode(hasText("Тёмная") and hasClickAction()).performClick()
+        compose.waitUntil(10_000) { c.settings.settings.value.theme == "dark" }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun settingsSearchMatchesTranslatedGroupAndColumnOption() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("компоновка 3 столбца")
+        compose.onNode(hasText("Общие")).assertExists()
+        compose.onNode(hasText("Количество столбцов")).performClick()
+        compose.onNode(hasText("1 столбец") and hasClickAction()).assertExists()
+        compose.onNode(hasText("3 столбца") and hasClickAction()).performClick()
+        compose.waitUntil(10_000) { c.settings.settings.value.gridColumns == 3 }
+    }
+
     @Test fun settingsSponsorBlock() { host { SettingsScreen("sponsorblock") }; settle(3000); shot("settings_sponsorblock") }
     @Test fun settingsPlayer() { host { SettingsScreen("player") }; shot("settings_player") }
     @Test fun settingsGeneral() { host { SettingsScreen("general") }; shot("settings_general") }

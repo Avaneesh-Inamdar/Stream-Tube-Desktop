@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalResources
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material.icons.automirrored.outlined.Reply
@@ -170,8 +173,8 @@ fun WatchDetails(
                     fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(6.dp))
-                val views = if (settings.hideViewCounts) null else if (v.isLive) Format.watching(d?.viewCount ?: v.viewCount) else Format.views(d?.viewCount ?: v.viewCount)
-                val time = (d?.uploadedAt ?: v.uploadedAt)?.let { Format.relative(it) } ?: d?.uploadedText
+                val views = if (settings.hideViewCounts) null else if (v.isLive) Format.watching(LocalResources.current, d?.viewCount ?: v.viewCount) else Format.views(LocalResources.current, d?.viewCount ?: v.viewCount)
+                val time = Format.uploadTime(LocalResources.current, d?.uploadedAt ?: v.uploadedAt, d?.uploadedText ?: v.uploadedText)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Format.meta(views, time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!settings.hideDescription && d != null) {
@@ -446,10 +449,10 @@ fun DescriptionPanel(d: VideoDetails, votesLikes: Long, onLink: (String) -> Unit
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Stat(if (d.likeCount >= 0) Format.compact(d.likeCount) else if (votesLikes >= 0) Format.compact(votesLikes) else "—", "Likes")
-                    if (!settings.hideViewCounts) Stat(if (d.viewCount >= 0) Format.compact(d.viewCount) else "—", if (d.isLive) "Watching" else "Views")
-                    val date = d.uploadedAt?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(it)) }
-                    Stat(date?.substringBeforeLast(',') ?: d.uploadedText ?: "—", date?.substringAfterLast(", ", "")?.takeIf { it.length == 4 } ?: "Uploaded")
+                    Stat(if (d.likeCount >= 0) Format.compact(d.likeCount) else if (votesLikes >= 0) Format.compact(votesLikes) else "—", stringResource(R.string.meta_likes_label))
+                    if (!settings.hideViewCounts) Stat(if (d.viewCount >= 0) Format.compact(d.viewCount) else "—", stringResource(if (d.isLive) R.string.meta_watching_label else R.string.meta_views_label))
+                    val date = d.uploadedAt?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, LocalResources.current.configuration.locales[0]).format(java.util.Date(it)) }
+                    Stat(date ?: d.uploadedText ?: "—", stringResource(R.string.meta_uploaded_label))
                 }
                 Spacer(Modifier.height(16.dp))
                 if (!settings.hideDescription && d.description.isNotBlank()) {
