@@ -450,7 +450,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         Box(Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
 
         // Right action rail.
-        Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val liked = rating == com.streamtube.app.data.Rating.Liked
             val disliked = rating == com.streamtube.app.data.Rating.Disliked
             RailButton(Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(it + if (liked) 1 else 0) } ?: "Like", active = liked) {
