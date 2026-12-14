@@ -40,6 +40,33 @@ To add a language, copy one of the files, translate it, and add the language to
 Translators are credited next to their language in the picker (`app_language` in
 `src/ui/pages/settings.rs`). Check the result in *Settings → General → App language*.
 
+### Android app language
+
+Android uses native string resources, not the desktop JSON or YouTube's content
+language setting. To add a locale (for example `de`), from the repository root:
+
+1. Run `python3 tools/android_i18n/locales.py template de`. Edit the printed
+   `values-de/strings.xml`, replacing the English text with your translation.
+   The template collects `<string>` and `<plurals>` entries from every default `values/*.xml`
+   except `translatable="false"` (e.g. the app name). It won't overwrite an
+   existing locale directory. Keep names, XML markup, escapes and format
+   arguments intact; indexed arguments like `%1$s` and `%2$d` may be reordered. Adapt plural quantities for your language and keep
+   the `other` form.
+2. In `Android/StreamTube-Android/app/src/main/res/xml/locales_config.xml`, add
+   `<locale android:name="de" />` so Android's app language picker offers it.
+   Use the same language tag you passed to `template` (e.g. `pt-BR` generates
+   `values-pt-rBR`). English comes from `values/`. The app's `build.gradle.kts`
+   currently has no locale resource filter; if one is introduced, include the
+   new locale there too or it won't ship in the APK.
+3. Run `python3 tools/android_i18n/locales.py check --base origin/main` with
+   Python 3.9+ (stage new Kotlin files first). This compares the declared
+   locales' string keys and format arguments, not translation quality. It also
+   flags added lines with obvious direct literals in `Text(...)`,
+   `PrefItem.Group(...)` and `contentDescription = ...`. Use `stringResource`
+   in composables or `context.getString` elsewhere. This is a same-line guard,
+   not a Kotlin parser; it doesn't require migrating untouched UI.
+4. Try the locale in **Settings → General → App language** on Android 13+.
+
 ## Things that won't be merged
 
 - Telemetry, analytics, crash reporting or anything else that sends data

@@ -1,0 +1,23 @@
+name: Android localization
+
+on:
+  pull_request:
+    paths:
+      - 'Android/StreamTube-Android/app/src/main/**'
+      - 'tools/android_i18n/**'
+      - '.github/workflows/android-i18n.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Compare the PR merge result with its first parent (the actual base).
+          fetch-depth: 2
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tools/android_i18n -v
+      - run: python3 tools/android_i18n/locales.py check --base HEAD^1
