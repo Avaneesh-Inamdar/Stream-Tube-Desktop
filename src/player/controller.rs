@@ -1804,6 +1804,9 @@ impl Player {
     }
 
     pub fn set_audio_track(&mut self, lang: Option<String>, cx: &mut Context<Self>) {
+        if self.audio_track == lang {
+            return;
+        }
         self.audio_track = lang;
         let t = self.time;
         self.load_current(Some(t), true, cx);
