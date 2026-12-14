@@ -121,6 +121,7 @@ import com.streamtube.app.ui.components.AppLogo
 import com.streamtube.app.ui.components.BackTopBar
 import com.streamtube.app.ui.components.StateMessage
 import com.streamtube.app.ui.theme.StreamTubeTheme
+import androidx.compose.ui.platform.LocalResources
 import com.streamtube.app.util.Format
 import com.streamtube.app.util.speed
 import java.util.Locale
@@ -710,7 +711,7 @@ private fun SponsorBlockStats(s: AppSettings, e: SettingsEnv) {
                 if (u.segmentCount == 0) Text("No submissions yet for this ID. Segments you submit will count here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatTile("Segments", u.segmentCount.toString(), Modifier.weight(1f))
-                    StatTile("Skips by others", Format.compact(u.viewCount), Modifier.weight(1f))
+                    StatTile("Skips by others", Format.compact(LocalResources.current, u.viewCount), Modifier.weight(1f))
                     StatTile("Time saved", "${(u.minutesSaved / 60).let { if (it >= 1) "%.1f h".format(it) else "${u.minutesSaved.toInt()} min" }}", Modifier.weight(1f))
                 }
             }

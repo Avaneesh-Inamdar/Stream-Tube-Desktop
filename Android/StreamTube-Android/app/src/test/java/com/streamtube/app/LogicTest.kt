@@ -28,8 +28,6 @@ class LogicTest {
     private val id2 = "UC-lHJZR3Gqxm24_Vd_AJ5Yw"
 
     @Test fun formatting() {
-        assertEquals("1.2M", Format.compact(1_234_567))
-        assertEquals("999", Format.compact(999))
         assertEquals("3:05", Format.duration(185))
         assertEquals("1:01:01", Format.duration(3661))
         assertEquals("0:00", Format.position(0))

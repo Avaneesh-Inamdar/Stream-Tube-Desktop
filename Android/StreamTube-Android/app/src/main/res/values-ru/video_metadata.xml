@@ -1,3 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="meta_views_compact">%1$s просмотров</string>
     <string name="meta_subscribers_compact">%1$s подписчиков</string>
@@ -18,6 +19,12 @@
         <item quantity="few">%1$s видео</item>
         <item quantity="many">%1$s видео</item>
         <item quantity="other">%1$s видео</item>
+    </plurals>
+    <plurals name="meta_second">
+        <item quantity="one">%1$s секунду назад</item>
+        <item quantity="few">%1$s секунды назад</item>
+        <item quantity="many">%1$s секунд назад</item>
+        <item quantity="other">%1$s секунды назад</item>
     </plurals>
     <plurals name="meta_minute">
         <item quantity="one">%1$s минуту назад</item>

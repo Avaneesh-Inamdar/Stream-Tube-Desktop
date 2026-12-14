@@ -157,7 +157,7 @@ class ScreensTest {
         compose.onRoot().captureRoboImage("screenshots/$name.png")
     }
 
-    /** Waits for live content, polling the semantics tree. */
+    /** Poll while allowing queued main-thread coroutines (including preference writes) to run. */
     private fun waitFor(timeoutMs: Long = 90_000, what: SemanticsNodeInteractionsProvider.() -> Boolean) {
         compose.waitUntil(timeoutMs) {
             // Coroutines on the main dispatcher run when the paused main looper is idled.
@@ -233,7 +233,7 @@ class ScreensTest {
         compose.onNode(hasText("Как в системе")).assertExists()
         compose.onNode(hasText("Тема")).performClick()
         compose.onNode(hasText("Тёмная") and hasClickAction()).performClick()
-        compose.waitUntil(10_000) { c.settings.settings.value.theme == "dark" }
+        waitFor(10_000) { c.settings.settings.value.theme == "dark" }
     }
 
     @Test
@@ -245,7 +245,7 @@ class ScreensTest {
         compose.onNode(hasText("Количество столбцов")).performClick()
         compose.onNode(hasText("1 столбец") and hasClickAction()).assertExists()
         compose.onNode(hasText("3 столбца") and hasClickAction()).performClick()
-        compose.waitUntil(10_000) { c.settings.settings.value.gridColumns == 3 }
+        waitFor(10_000) { c.settings.settings.value.gridColumns == 3 }
     }
 
     @Test fun settingsSponsorBlock() { host { SettingsScreen("sponsorblock") }; settle(3000); shot("settings_sponsorblock") }
@@ -399,15 +399,26 @@ class ScreensTest {
 
     @Test fun searchFiltersSheet() {
         host { SearchScreen("lofi hip hop") }
-        waitFor { exists(" views") }
-        compose.onNode(hasContentDescription("Search filters")).performClick()
+        val filters = hasContentDescription("Search filters")
+        compose.onNode(filters).performClick()
         settle(1000)
         shot("search_filters")
         compose.onNode(hasText("This week")).performClick()
         compose.onNode(hasText("Apply")).performClick()
-        waitFor { exists(" views") && !exists("This week") }
+        // The button exposes the number of applied filters even if YouTube returns no videos.
+        compose.onNode(filters and hasText("1")).assertExists()
+        compose.onNode(hasText("This week")).assertDoesNotExist()
         settle(4000)
         shot("search_filtered")
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun feedCardFormatsEnglishMetadataInRussian() {
+        val video = VideoItem("fixture", "Original title", thumbnail = "", viewCount = 22, uploadedText = "5 days ago")
+        host { com.streamtube.app.ui.components.VideoCard(video) }
+        compose.onNode(hasText("Original title")).assertExists()
+        compose.onNode(hasText("22 просмотра • 5 дней назад")).assertExists()
     }
 
     @Test fun shortsLive() {

@@ -3,6 +3,7 @@ package com.streamtube.app
 import android.content.Context
 import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
+import com.streamtube.app.data.innertube.J
 import com.streamtube.app.util.Format
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -16,6 +17,17 @@ class VideoMetadataLocaleTest {
         ctx.createConfigurationContext(Configuration(ctx.resources.configuration).apply { setLocale(Locale.forLanguageTag(language)) }).resources
     }
 
+    @Test fun compactCountersFollowLocaleChanges() {
+        val en = resources("en")
+        val ru = resources("ru")
+        assertEquals("1.2M", Format.compact(en, 1_200_000))
+        org.junit.Assert.assertTrue(Format.compact(ru, 1200).let { "1,2" in it && "тыс" in it })
+        assertEquals("1.2K", Format.compact(en, 1200))
+        assertEquals("999", Format.compact(ru, 999))
+        assertEquals("", Format.compact(ru, -1))
+        assertEquals("2147483651 видео", Format.videos(ru, 2_147_483_651L))
+    }
+
     @Test fun countersUseTheAppLocale() {
         val ru = resources("ru")
         val en = resources("en")
@@ -27,6 +39,20 @@ class VideoMetadataLocaleTest {
         assertEquals("2 subscribers", Format.subscribers(en, 2))
         assertEquals("Смотрят: 2", Format.watching(ru, 2))
         assertEquals("", Format.views(ru, -1))
+    }
+
+    @Test fun fallbackKeepsTheServerUnitAndLeavesCalendarDatesAlone() {
+        val ru = resources("ru")
+        val now = 40L * 86_400_000
+        for (text in listOf("12 jun 2025", "12 juin 2025", "12 de junio de 2025", "12 dic 2025", "12 Dezember 2025")) {
+            org.junit.Assert.assertNull(J.parseRelativeTime(text, now))
+            assertEquals(text, Format.uploadTime(ru, null, text, now))
+        }
+        val text = "12 days ago"
+        assertEquals("12 дней назад", Format.uploadTime(ru, null, text, now))
+        val derivedTimestamp = requireNotNull(J.parseRelativeTime(text, now))
+        assertEquals("12 дней назад", Format.uploadTime(ru, derivedTimestamp, text, now))
+        assertEquals("2 недели назад", Format.uploadTime(ru, derivedTimestamp, text, now + 4 * 86_400_000L))
     }
 
     @Test fun relativeTimeLocalizesTimestampsAndRecognizedServerFallbacks() {

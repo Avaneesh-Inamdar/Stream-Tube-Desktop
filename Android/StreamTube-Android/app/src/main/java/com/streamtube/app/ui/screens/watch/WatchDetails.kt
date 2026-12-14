@@ -195,7 +195,7 @@ fun WatchDetails(
                     if (d?.channelVerified == true) VerifiedBadge()
                     if (!settings.hideSubscriberCounts && (d?.channelSubscribers ?: -1) >= 0) {
                         Spacer(Modifier.width(8.dp))
-                        Text(Format.compact(d!!.channelSubscribers), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(Format.compact(LocalResources.current, d!!.channelSubscribers), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                 }
                 Spacer(Modifier.width(8.dp))
@@ -243,7 +243,7 @@ fun WatchDetails(
             else commentsCtrl?.let { ctrl ->
                 val cs by ctrl.state.collectAsState()
                 CommentsTeaser(
-                    count = cs.countText?.let { t -> t.filter(Char::isDigit).toLongOrNull()?.takeIf { t.none(Char::isLetter) }?.let(Format::compact) ?: t } ?: cs.items.size.takeIf { it > 0 }?.let { if (cs.endReached) "$it" else "$it+" },
+                    count = cs.countText?.let { t -> t.filter(Char::isDigit).toLongOrNull()?.takeIf { t.none(Char::isLetter) }?.let { Format.compact(LocalResources.current, it) } ?: t } ?: cs.items.size.takeIf { it > 0 }?.let { if (cs.endReached) "$it" else "$it+" },
                     first = cs.items.firstOrNull(), loading = cs.loading,
                     disabled = cs.disabled, onClick = { onPanel(WatchPanel.Comments) },
                 )
@@ -308,7 +308,7 @@ private fun LikePill(likes: Long, dislikes: Long, percentage: Boolean, rating: R
     Row(Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2)).background(extra.chip), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onLike).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, if (liked) "Remove like" else "Like", Modifier.size(20.dp).scale(likeScale.value))
-            if (shownLikes >= 0) { Spacer(Modifier.width(6.dp)); Text(Format.compact(shownLikes), style = MaterialTheme.typography.labelLarge) }
+            if (shownLikes >= 0) { Spacer(Modifier.width(6.dp)); Text(Format.compact(LocalResources.current, shownLikes), style = MaterialTheme.typography.labelLarge) }
         }
         Box(Modifier.width(1.dp).height(20.dp).background(extra.divider))
         Row(Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onDislike).padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -316,7 +316,7 @@ private fun LikePill(likes: Long, dislikes: Long, percentage: Boolean, rating: R
             if (dislikes >= 0) {
                 Spacer(Modifier.width(6.dp))
                 val d = dislikes + (if (disliked) 1 else 0)
-                val text = if (percentage && shownLikes + d > 0) String.format(java.util.Locale.US, "%.1f%%", d * 100.0 / (shownLikes.coerceAtLeast(0) + d)) else Format.compact(d)
+                val text = if (percentage && shownLikes + d > 0) String.format(java.util.Locale.US, "%.1f%%", d * 100.0 / (shownLikes.coerceAtLeast(0) + d)) else Format.compact(LocalResources.current, d)
                 Text(text, style = MaterialTheme.typography.labelLarge)
             }
         }
@@ -449,10 +449,10 @@ fun DescriptionPanel(d: VideoDetails, votesLikes: Long, onLink: (String) -> Unit
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Stat(if (d.likeCount >= 0) Format.compact(d.likeCount) else if (votesLikes >= 0) Format.compact(votesLikes) else "—", stringResource(R.string.meta_likes_label))
-                    if (!settings.hideViewCounts) Stat(if (d.viewCount >= 0) Format.compact(d.viewCount) else "—", stringResource(if (d.isLive) R.string.meta_watching_label else R.string.meta_views_label))
+                    Stat(if (d.likeCount >= 0) Format.compact(LocalResources.current, d.likeCount) else if (votesLikes >= 0) Format.compact(LocalResources.current, votesLikes) else "—", stringResource(R.string.meta_likes_label))
+                    if (!settings.hideViewCounts) Stat(if (d.viewCount >= 0) Format.compact(LocalResources.current, d.viewCount) else "—", stringResource(if (d.isLive) R.string.meta_watching_label else R.string.meta_views_label))
                     val date = d.uploadedAt?.let { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM, LocalResources.current.configuration.locales[0]).format(java.util.Date(it)) }
-                    Stat(date ?: d.uploadedText ?: "—", stringResource(R.string.meta_uploaded_label))
+                    Stat(date ?: Format.uploadTime(LocalResources.current, null, d.uploadedText) ?: "—", stringResource(R.string.meta_uploaded_label))
                 }
                 Spacer(Modifier.height(16.dp))
                 if (!settings.hideDescription && d.description.isNotBlank()) {

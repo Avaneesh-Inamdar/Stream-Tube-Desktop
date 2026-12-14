@@ -6,26 +6,12 @@ import com.streamtube.app.R
 import com.streamtube.app.data.innertube.J
 import java.text.DecimalFormat
 import java.util.Locale
-import kotlin.math.abs
 
 object Format {
-    private val oneDecimal = DecimalFormat("0.#")
-
-    fun compact(n: Long): String {
-        if (n < 0) return ""
-        val a = abs(n.toDouble())
-        return when {
-            a >= 1_000_000_000 -> oneDecimal.format(n / 1_000_000_000.0) + "B"
-            a >= 1_000_000 -> oneDecimal.format(n / 1_000_000.0) + "M"
-            a >= 10_000 -> (n / 1_000).toString() + "K"
-            a >= 1_000 -> oneDecimal.format(n / 1_000.0) + "K"
-            else -> n.toString()
-        }
-    }
-
     private val compactFormats = ThreadLocal<Pair<Locale, CompactDecimalFormat>>()
 
-    private fun count(res: Resources, n: Long): String {
+    fun compact(res: Resources, n: Long): String {
+        if (n < 0) return ""
         val locale = res.configuration.locales[0]
         if (n < 1000) return n.toString()
         val formatter = compactFormats.get()?.takeIf { it.first == locale }?.second
@@ -39,17 +25,17 @@ object Format {
         n < 0 -> ""
         n < 1000 -> quantity(res, plural, n, n.toString())
         // A rounded magnitude has its own grammar; 1001 isn't displayed as «1001 просмотр».
-        else -> res.getString(abbreviated, count(res, n))
+        else -> res.getString(abbreviated, compact(res, n))
     }
 
     private fun quantity(res: Resources, id: Int, n: Long, text: String): String {
-        // Android takes an Int. Preserve the final digits for plural rules on large counts.
+        // Android takes an Int. For larger Long counts this preserves EN/RU endings, not every CLDR rule.
         val q = if (n <= Int.MAX_VALUE) n.toInt() else (100 + n % 100).toInt()
         return res.getQuantityString(id, q, text)
     }
 
     fun views(res: Resources, n: Long) = compactQuantity(res, R.plurals.meta_views, R.string.meta_views_compact, n)
-    fun watching(res: Resources, n: Long) = if (n < 0) "" else res.getString(R.string.meta_watching, count(res, n))
+    fun watching(res: Resources, n: Long) = if (n < 0) "" else res.getString(R.string.meta_watching, compact(res, n))
     fun subscribers(res: Resources, n: Long) = compactQuantity(res, R.plurals.meta_subscribers, R.string.meta_subscribers_compact, n)
     fun videos(res: Resources, n: Long) = if (n < 0) "" else quantity(res, R.plurals.meta_videos, n, n.toString())
 
@@ -65,7 +51,23 @@ object Format {
     fun position(ms: Long): String = duration((ms / 1000).coerceAtLeast(0)).ifEmpty { "0:00" }
 
     fun uploadTime(res: Resources, epochMs: Long?, fallback: String?, now: Long = System.currentTimeMillis()): String? {
-        val timestamp = epochMs?.takeIf { it > 0 } ?: J.parseRelativeTime(fallback, now) ?: return fallback
+        val timestamp = epochMs?.takeIf { it > 0 }
+        val age = J.relativeAge(fallback)
+        // Items may derive the timestamp from the same label. Keep its precision while current,
+        // but do not freeze a cached "12 days ago" label when that video is now months old.
+        if (age != null && (timestamp == null || (timestamp <= now && (now - timestamp) / age.unit.millis == age.count))) {
+            val id = when (age.unit) {
+                J.AgeUnit.SECOND -> R.plurals.meta_second
+                J.AgeUnit.MINUTE -> R.plurals.meta_minute
+                J.AgeUnit.HOUR -> R.plurals.meta_hour
+                J.AgeUnit.DAY -> R.plurals.meta_day
+                J.AgeUnit.WEEK -> R.plurals.meta_week
+                J.AgeUnit.MONTH -> R.plurals.meta_month
+                J.AgeUnit.YEAR -> R.plurals.meta_year
+            }
+            return quantity(res, id, age.count, age.count.toString())
+        }
+        if (timestamp == null) return fallback
         if (timestamp > now) return res.getString(R.string.meta_upcoming)
         val diff = (now - timestamp) / 1000
         val (n, id) = when {
