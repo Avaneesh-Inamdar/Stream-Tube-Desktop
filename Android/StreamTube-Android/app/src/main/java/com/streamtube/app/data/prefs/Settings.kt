@@ -47,16 +47,6 @@ enum class SbCategory(val key: String, val label: String, val description: Strin
     }
 }
 
-val ACCENTS = listOf(
-    0xFFFF0033 to "Red",
-    0xFF3EA6FF to "Blue",
-    0xFF2BA640 to "Green",
-    0xFFFFA000 to "Amber",
-    0xFFAB47BC to "Purple",
-    0xFF00BFA5 to "Teal",
-    0xFFF0307E to "Pink",
-)
-
 @Immutable
 data class AppSettings(
     // Appearance
