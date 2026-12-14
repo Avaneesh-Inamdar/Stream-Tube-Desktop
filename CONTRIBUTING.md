@@ -43,7 +43,12 @@ Translators are credited next to their language in the picker (`app_language` in
 ### Android app language
 
 Android uses native string resources, not the desktop JSON or YouTube's content
-language setting. To add a locale (for example `de`), from the repository root:
+language setting. Put the default English strings directly in `res/values/` and
+translations in sibling directories such as `res/values-ru/`, not `res/values/ru/`.
+Files may be grouped by feature (for example, `settings_strings.xml`): Android
+matches translations by resource name, not by XML filename.
+
+To add a locale (for example `de`), from the repository root:
 
 1. Run `python3 tools/android_i18n/locales.py template de`. Edit the printed
    `values-de/strings.xml`, replacing the English text with your translation.
@@ -59,10 +64,13 @@ language setting. To add a locale (for example `de`), from the repository root:
    currently has no locale resource filter; if one is introduced, include the
    new locale there too or it won't ship in the APK.
 3. Run `python3 tools/android_i18n/locales.py check --base origin/main` with
-   Python 3.9+ (stage new Kotlin files first). This compares the declared
-   locales' string keys and format arguments, not translation quality. It also
-   flags added lines with obvious direct literals in `Text(...)`,
-   `PrefItem.Group(...)` and `contentDescription = ...`. Use `stringResource`
+   Python 3.9+ (stage new Kotlin files first). The check rejects unregistered
+   locale directories and `values-en` overrides, and compares each locale's
+   catalog keys and format arguments. It requires `other` for plurals but does
+   not check whether every CLDR category for the language is present. Verify
+   translation quality and Gradle packaging separately.
+   Added Kotlin lines are checked for direct literals in `Text` labels,
+   `PrefItem` titles, named `contentDescription` and positional `Icon` descriptions. Use `stringResource`
    in composables or `context.getString` elsewhere. This is a same-line guard,
    not a Kotlin parser; it doesn't require migrating untouched UI.
 4. Try the locale in **Settings → General → App language** on Android 13+.

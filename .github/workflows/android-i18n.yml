@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'Android/StreamTube-Android/app/src/main/**'
+      - 'Android/StreamTube-Android/app/build.gradle.kts'
       - 'tools/android_i18n/**'
       - '.github/workflows/android-i18n.yml'
 

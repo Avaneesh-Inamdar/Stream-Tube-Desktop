@@ -29,12 +29,36 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual([(n.get('name'), n.text) for n in nodes], [('title', '%1$s: %2$d%%')])
         self.assertEqual(locales.check(self.res), [])
         path.write_text('work in progress')
-        with self.assertRaises(FileExistsError):
+        with self.assertRaisesRegex(FileExistsError, 'values-de already exists; refusing to overwrite'):
             locales.template(self.res, 'de')
         self.assertEqual(path.read_text(), 'work in progress')
 
+    def test_nested_locale_files_are_not_silently_ignored(self):
+        locales.template(self.res, 'de')
+        for path in ('values/en', 'values/ru'):
+            self.write_values(path, self.source)
+        errors = locales.check(self.res)
+        for path in ('values/en/labels.xml', 'values/ru/labels.xml'):
+            self.assertTrue(any(path in e for e in errors), errors)
+
     def test_missing_declared_locale(self):
         self.assertIn('values-de: missing title', locales.check(self.res))
+
+    def test_locale_directories_must_be_registered(self):
+        locales.template(self.res, 'de')
+        for name in ('values-fr', 'values-pt-rBR', 'values-b+zh+Hant-night'):
+            self.write_values(name, self.source)
+        for name in ('values-night', 'values-v31', 'values-car', 'values-mcc310', 'values-ru-land'):
+            self.write_values(name, self.source)
+        self.assertEqual(locales.check(self.res), [
+            f'{name}: register {tag} in locales_config.xml' for name, tag in
+            [('values-b+zh+Hant-night', 'zh-Hant'), ('values-fr', 'fr'), ('values-pt-rBR', 'pt-BR')]
+        ])
+
+    def test_english_override(self):
+        locales.template(self.res, 'de')
+        self.write_values('values-en', self.source)
+        self.assertEqual(locales.check(self.res), ['values-en: keep default English resources in values/'])
 
     def test_bad_catalog(self):
         for value in ('%1$s', '%1$d: %2$s', '%1$s %1$s %2$d', ''):
@@ -66,6 +90,7 @@ class CatalogTest(unittest.TestCase):
 
     def test_locale_folder(self):
         self.assertEqual(locales.folder('pt-BR'), 'values-pt-rBR')
+        self.assertEqual(locales.folder('car'), 'values-b+car')
         self.assertEqual(locales.folder('zh-Hant'), 'values-b+zh+Hant')
         with self.assertRaises(ValueError):
             locales.template(self.res, '../elsewhere')
@@ -74,3 +99,25 @@ class CatalogTest(unittest.TestCase):
         diff = '\n'.join(['+++ b/App.kt', '@@ -4,1 +4,5 @@', '-Text("old")', '+Text(stringResource(R.string.label))', '+// Text("example")', '+Text(text = "New")', '+PrefItem.Group("Settings")', '+    contentDescription = "Play"'])
         errors = locales.ui_errors(diff)
         self.assertEqual([e.split(': ')[0] for e in errors], ['App.kt:6', 'App.kt:7', 'App.kt:8'])
+
+    def test_direct_ui_arguments(self):
+        for line in (
+            'PrefItem.Group("Settings")', 'PrefItem.Toggle("New setting", "On", "Off", false) {}',
+            'PrefItem.Choice("New choice", listOf("A"), 0) {}', 'PrefItem.Action(title = "Open")',
+            'PrefItem.Custom("Custom", search) {}', 'PrefItem.Input("Name", value, summary) {}',
+            'Text(modifier = Modifier.padding(4.dp), text = "Named literal")',
+            'Icon(Icons.Outlined.Search, "Search filters")',
+            'Icon(painterResource(R.drawable.play), "Play")',
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(len(locales.ui_errors('+++ b/App.kt\n@@ -0,0 +1 @@\n+' + line)), 1)
+
+    def test_not_direct_ui_arguments(self):
+        for line in (
+            'Icon(getIcon(id, "fallback"), null)', 'Other(icon, "Search")',
+            'Text(modifier = Modifier.testTag("tag"), text = label)',
+            'Text(label); save(text = "value")', 'PrefItem.Custom(title, "search keywords")',
+            'Icon(icon, stringResource(R.string.search)) // Text("Example")',
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(locales.ui_errors('+++ b/App.kt\n@@ -0,0 +1 @@\n+' + line), [])

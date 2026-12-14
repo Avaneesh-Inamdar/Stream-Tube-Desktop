@@ -18,9 +18,25 @@ def folder(tag):
     if not m:
         raise ValueError(f'unsupported locale {tag!r}: use language[-Script][-REGION]')
     lang, script, region = m.groups()
-    if script or (region and region.isdigit()):
+    if script or lang == 'car' or (region and region.isdigit()):
         return 'values-b+' + tag.replace('-', '+')
     return 'values-' + lang + ('-r' + region if region else '')
+
+
+# Only MCC/MNC may precede the locale. 'car' is a UI mode, not a language
+# qualifier (use b+car for the language). Other qualifiers can follow it.
+LOCALE_DIR = re.compile(
+    r'^values-(?:mcc\d{3}-)?(?:mnc\d{1,3}-)?'
+    r'(?:b\+([A-Za-z0-9+]+)|(?!car(?:-|$))([a-z]{2,3})(?:-r([A-Z]{2}))?)(?:-|$)'
+)
+
+
+def directory_locale(name):
+    match = LOCALE_DIR.match(name)
+    if match:
+        bcp47, language, region = match.groups()
+        return bcp47.replace('+', '-') if bcp47 else '-'.join(filter(None, (language, region)))
+    return None
 
 
 def strings(directory):
@@ -53,7 +69,10 @@ def template(res, tag):
     if len(root):
         root[-1].tail = '\n'
     data = ET.tostring(root, encoding='utf-8', xml_declaration=True) + b'\n'
-    dest.mkdir()  # Never mix a new template with an existing translator's work.
+    try:
+        dest.mkdir()  # Never mix a new template with an existing translator's work.
+    except FileExistsError:
+        raise FileExistsError(f'{dest.name} already exists; refusing to overwrite') from None
     path = dest / 'strings.xml'
     with path.open('xb') as f:
         f.write(data)
@@ -101,6 +120,16 @@ def check(res):
     if 'en' not in tags or len(tags) != len(set(tags)):
         raise ValueError('locales_config.xml: expected en and no repeated locales')
     errors = []
+    for directory in sorted([res / 'values', *res.glob('values-*')]):
+        for path in sorted(directory.glob('*/**/*.xml')):
+            errors.append(f'{path.relative_to(res).as_posix()}: nested XML is not a values resource; '
+                          'place it directly in values/ (default) or values-<locale>/')
+    for directory in sorted(res.glob('values-*')):
+        locale = directory_locale(directory.name) if directory.is_dir() else None
+        if locale == 'en':
+            errors.append(f'{directory.name}: keep default English resources in values/')
+        elif locale and locale not in tags:
+            errors.append(f'{directory.name}: register {locale} in locales_config.xml')
     for tag in tags:
         if tag == 'en':
             continue  # English is supplied by values/, not values-en/.
@@ -129,7 +158,38 @@ def check(res):
     return errors
 
 
-DIRECT_UI = re.compile(r'\b(?:Text\(\s*(?:text\s*=\s*)?|PrefItem\.Group\(\s*|contentDescription\s*=\s*)"')
+# Keep quoted strings and comments opaque so their punctuation cannot look
+# like call arguments. Only inspect arguments that begin on this added line.
+TOKENS = re.compile(r'''//.*|/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"?| '(?:\\.|[^'\\])*'? |\w+|[^\s]''', re.X)
+PREF_ITEMS = {'Group', 'Toggle', 'Choice', 'Action', 'Custom', 'Input'}
+
+
+def direct_ui_literal(line):
+    tokens = [t for t in TOKENS.findall(line) if not t.startswith(('//', '/*'))]
+    stack = []
+    for i, token in enumerate(tokens):
+        if token in ('(', '[', '{'):
+            call = tokens[i - 1] if i and token == '(' else None
+            if call in PREF_ITEMS and i >= 3 and tokens[i - 3:i - 1] == ['PrefItem', '.']:
+                call = 'pref-title'
+            stack.append((call, 0, i + 1))
+        elif token in (')', ']', '}') and stack:
+            stack.pop()
+        elif token == ',' and stack:
+            call, index, _ = stack[-1]
+            stack[-1] = (call, index + 1, i + 1)
+        elif token.startswith('"'):
+            if i >= 2 and tokens[i - 2:i] == ['contentDescription', '=']:
+                return True
+            if stack:
+                call, index, start = stack[-1]
+                if call in ('Text', 'pref-title'):
+                    name = 'text' if call == 'Text' else 'title'
+                    if (index == 0 and i == start) or (i == start + 2 and tokens[start:i] == [name, '=']):
+                        return True
+                if call == 'Icon' and index == 1 and i == start:
+                    return True
+    return False
 
 
 def ui_errors(diff):
@@ -141,7 +201,7 @@ def ui_errors(diff):
             number = int(re.match(r'@@ -[\d,]+ \+(\d+)', line)[1])
         elif line.startswith('+'):
             code = line[1:].lstrip()
-            if not code.startswith(('//', '/*', '*')) and DIRECT_UI.search(code):
+            if not code.startswith(('//', '/*', '*')) and direct_ui_literal(code):
                 errors.append(f'{path}:{number}: use a string resource for this UI literal')
             number += 1
         elif line.startswith(' '):
