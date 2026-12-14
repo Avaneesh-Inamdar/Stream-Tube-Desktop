@@ -72,7 +72,10 @@ To add a locale (for example `de`), from the repository root:
    Added Kotlin lines are checked for direct literals in `Text` labels,
    `PrefItem` titles, named `contentDescription` and positional `Icon` descriptions. Use `stringResource`
    in composables or `context.getString` elsewhere. This is a same-line guard,
-   not a Kotlin parser; it doesn't require migrating untouched UI.
+   not a Kotlin parser: for example, it misses a `Text(` call whose literal is
+   on the next line. Review multiline calls manually; untouched UI need not be migrated.
+   When adding a translatable string or plural to `values/`, add its key to every
+   registered translation in the same PR, or the catalog check will fail.
 4. Try the locale in **Settings → General → App language** on Android 13+.
 
 ## Things that won't be merged

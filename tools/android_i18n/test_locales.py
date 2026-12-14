@@ -108,6 +108,9 @@ class CatalogTest(unittest.TestCase):
             'Text(modifier = Modifier.padding(4.dp), text = "Named literal")',
             'Icon(Icons.Outlined.Search, "Search filters")',
             'Icon(painterResource(R.drawable.play), "Play")',
+            'save(text = "value"); Text("Real")',
+            'foo("a"); Icon(i, "b")',
+            r'foo("a \"quoted\" value"); Text("Real")',
         ):
             with self.subTest(line=line):
                 self.assertEqual(len(locales.ui_errors('+++ b/App.kt\n@@ -0,0 +1 @@\n+' + line)), 1)
