@@ -46,4 +46,6 @@
     <string name="settings_region">Регион</string>
     <string name="settings_region_summary">Влияет на разделы «В тренде» и «Навигатор», а также на результаты поиска.</string>
     <string name="settings_automatic">Автоматически</string>
+    <string name="settings_category_voiceover">Озвучка переводом</string>
+    <string name="settings_category_voiceover_summary">Озвучка видео субтитрами, переведёнными системным TTS</string>
 </resources>

@@ -143,6 +143,7 @@ dependencies {
     implementation(libs.serialization.json)
     implementation(libs.coroutines.android)
     implementation(libs.newpipe.extractor)
+    implementation(libs.cronet.embedded)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
