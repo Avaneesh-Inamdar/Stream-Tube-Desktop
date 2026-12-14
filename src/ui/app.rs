@@ -475,7 +475,7 @@ pub fn play_previous(window: &mut Window, cx: &mut App) {
     match p.update(cx, |p, _| p.take_played_before()) {
         Some(v) => navigate(Route::Watch { id: v.id, playlist: None, start: None }, window, cx),
         None => p.update(cx, |p, cx| {
-            p.seek_to(0.0);
+            p.seek_to_start();
             cx.notify();
         }),
     }
