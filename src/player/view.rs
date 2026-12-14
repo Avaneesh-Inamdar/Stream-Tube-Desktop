@@ -3096,7 +3096,7 @@ impl PlayerView {
                         .gap_3()
                         .px_4()
                         .h_12()
-                        .child(div().flex_none().text_xs().text_color(white()).child("A"))
+                        .child(div().flex_none().w(px(14.)).flex().items_center().justify_center().text_xs().text_color(white()).child("A"))
                         .child(
                             div()
                                 .id("cap-size-slider")
@@ -3126,7 +3126,7 @@ impl PlayerView {
                                     }),
                                 ),
                         )
-                        .child(div().flex_none().text_xl().text_color(white()).child("A"))
+                        .child(div().flex_none().w(px(14.)).flex().items_center().justify_center().text_xl().text_color(white()).child("A"))
                         .child(div().flex_none().w_16().text_right().text_sm().text_color(hsla(0., 0., 1., 0.7)).child(format!("{}%", caption_size_percent(size)))),
                 )
                 .child(align_row);
