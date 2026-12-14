@@ -48,6 +48,8 @@ pub struct Settings {
     pub accent: u32,
     pub start_page: String,
     pub minimize_to_tray: bool,
+    /// start the app when Windows starts (an entry under HKCU\...\Run)
+    pub start_with_windows: bool,
     pub grid_columns: u32,
     pub up_next_thumbnail_width: u32,
     // Region
@@ -230,6 +232,7 @@ impl Default for Settings {
             accent: 0xff0033,
             start_page: "home".into(),
             minimize_to_tray: false,
+            start_with_windows: false,
             grid_columns: 0,
             up_next_thumbnail_width: DEFAULT_UP_NEXT_THUMBNAIL_WIDTH,
             region: "US".into(),
@@ -1935,5 +1938,33 @@ mod progress_queue_tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert_eq!(read(), Some(77.0));
+    }
+}
+
+pub const AUTOSTART_ARG: &str = "--autostart";
+
+/// Whether Windows started this run at sign-in ("Start with Windows").
+pub fn started_by_autostart() -> bool {
+    std::env::args().any(|a| a == AUTOSTART_ARG)
+}
+
+/// Adds or removes the app in Windows' per-user startup list to match the
+/// "Start with Windows" setting, pointing at this exe (so a moved exe is fixed
+/// on the next start). Runs `reg.exe` on a background thread.
+pub fn sync_autostart() {
+    #[cfg(windows)]
+    {
+        let on = settings_snapshot().start_with_windows;
+        let exe = std::env::current_exe().ok();
+        std::thread::spawn(move || {
+            use std::os::windows::process::CommandExt;
+            const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+            let mut cmd = std::process::Command::new("reg");
+            match (on, exe) {
+                (true, Some(exe)) => cmd.args(["add", KEY, "/v", "Stream Tube", "/t", "REG_SZ", "/f", "/d"]).arg(format!("\"{}\" {}", exe.display(), AUTOSTART_ARG)),
+                _ => cmd.args(["delete", KEY, "/v", "Stream Tube", "/f"]),
+            };
+            let _ = cmd.creation_flags(0x0800_0000).output(); // CREATE_NO_WINDOW
+        });
     }
 }

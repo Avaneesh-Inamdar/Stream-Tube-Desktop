@@ -1,4 +1,6 @@
 {
+  "Start with Windows": "Start with Windows",
+  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "File name": "檔案名稱",
   "Use {title}, {channel} and {id}. Leave empty for the default": "可使用 {title}、{channel} 和 {id}。留空則使用預設名稱",
   "If Google says the browser or app may not be secure, use a cookies.txt file exported from a browser where you're signed in.": "如果 Google 顯示此瀏覽器或應用程式可能不安全，請使用從已登入的瀏覽器匯出的 cookies.txt 檔案。",

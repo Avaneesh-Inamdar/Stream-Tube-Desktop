@@ -1,4 +1,6 @@
 {
+  "Start with Windows": "Start with Windows",
+  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "File name": "Nome do arquivo",
   "Use {title}, {channel} and {id}. Leave empty for the default": "Use {title}, {channel} e {id}. Deixe vazio para o valor padrão",
   "If Google says the browser or app may not be secure, use a cookies.txt file exported from a browser where you're signed in.": "Se o Google disser que o navegador ou aplicativo pode não ser seguro, use um arquivo cookies.txt exportado de um navegador onde você esteja conectado.",

@@ -124,6 +124,9 @@ fn main() {
     }
     store::init();
     api::web::sweep_cookie_files();
+    if store::settings_snapshot().start_with_windows {
+        store::sync_autostart();
+    }
     perf::mark("store");
     display::choose();
     perf::mark("display");
