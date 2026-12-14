@@ -2937,6 +2937,13 @@ impl PlayerView {
                 let cur = pl.audio_track.clone();
                 let tracks = pl.audio_tracks();
                 panel = panel.child(header("Audio track", Menu::Main, cx));
+                panel = panel.child(row("at-default".into(), None, translate("Default").into(), None, cur.is_none()).on_click(cx.listener(|t, _, _, cx| {
+                    t.menu = None;
+                    if t.player.read(cx).audio_track.is_some() {
+                        t.player.update(cx, |p, cx| p.set_audio_track(None, cx));
+                    }
+                    cx.notify();
+                })));
                 for (i, t) in tracks.into_iter().enumerate() {
                     let active = cur.as_deref() == Some(t.as_str());
                     let t2 = t.clone();
