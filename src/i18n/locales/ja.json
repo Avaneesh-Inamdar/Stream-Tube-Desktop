@@ -816,6 +816,7 @@
   "{0} ms": "{0}ms",
   "{0} / {1} s": "{0} / {1} s",
   "Screenshot saved to {0}": "スクリーンショットは{0}に保存",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "「{0}」をスキップ",
   "Source: {0}, libmpv": "ソース {0}、libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "{0} として接続しました。視聴した動画は YouTube の履歴に追加されます。",
