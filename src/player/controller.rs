@@ -2414,7 +2414,14 @@ impl Player {
             );
             let path = dir.join(name);
             let _ = m.command(&["screenshot-to-file", &path.to_string_lossy(), "video"]);
-            toast(cx, tf!("Screenshot saved to {0}", path.display()));
+            // also on the clipboard, ready to paste into a chat or a document
+            match std::fs::read(&path) {
+                Ok(png) => {
+                    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+                    toast(cx, tf!("Screenshot saved to {0} and copied", path.display()));
+                }
+                Err(_) => toast(cx, tf!("Screenshot saved to {0}", path.display())),
+            }
         }
     }
 

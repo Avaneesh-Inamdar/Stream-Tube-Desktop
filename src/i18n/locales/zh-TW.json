@@ -816,6 +816,7 @@
   "{0} ms": "{0}毫秒",
   "{0} / {1} s": "{0}/{1}秒",
   "Screenshot saved to {0}": "截圖已保存至 {0}",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "略過「{0}」",
   "Source: {0}, libmpv": "來源 {0}，libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "已連結帳戶 {0}。觀看過的影片現在會加入 YouTube 觀看記錄。",
