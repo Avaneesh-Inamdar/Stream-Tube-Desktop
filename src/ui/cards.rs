@@ -528,7 +528,7 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
     let full_title = title.clone();
     div()
         .id("video-title")
-        .text_ellipsis().line_clamp(2)
+        .text_ellipsis().line_clamp(3)
         .tooltip(move |window, cx| Tooltip::new(full_title.clone()).max_w(px(420.)).build(window, cx))
         .child(gpui_kit::base::SelectableText::new(id, title))
 }
