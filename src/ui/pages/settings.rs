@@ -529,7 +529,7 @@ impl SettingsPage {
     fn select<T: Clone + 'static>(&self, id: &'static str, label: String, width: f32, items: Vec<(String, String, bool, T)>, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let open = self.open_dd == Some(id);
-        let mut el = div().relative().flex_none().w(px(width)).child(
+        let mut el = div().relative().flex_none().w(rems(width / 16.)).child(
             div()
                 .id(id)
                 .flex()
@@ -608,7 +608,7 @@ impl SettingsPage {
             // height, so in either case the list sits just beside the button.
             el = el.child(
                 div().absolute().top_0().left_0().w_full().child(
-                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
+                    deferred(anchored().child(div().w(rems(width / 16.)).pt(rems(2.5)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
                         .with_priority(5),
                 ),
             );
@@ -1223,7 +1223,7 @@ impl SettingsPage {
             )
             .child(
                 card(cx)
-                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(px(280.)).child(Input::new(&self.keyword).appearance(false)), cx))
+                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(rems(17.5)).child(Input::new(&self.keyword).appearance(false)), cx))
                     .child(div().py_3().child(kw)),
             )
             .child(
