@@ -352,12 +352,12 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .id(id)
         .flex_none()
         .relative()
-        .w(px(40.))
-        .h(px(22.))
+        .w(rems(2.5))
+        .h(rems(1.375))
         .rounded_full()
         .cursor_pointer()
         .bg(if on { p.accent } else { p.hover })
-        .child(div().absolute().top(px(3.)).left(if on { px(21.) } else { px(3.) }).size(px(16.)).rounded_full().bg(white()))
+        .child(div().absolute().top(rems(0.1875)).left(if on { rems(1.3125) } else { rems(0.1875) }).size(rems(1.)).rounded_full().bg(white()))
         .on_click(move |_, window, cx| {
             store::update_settings(|s| set(s, !on));
             after_change(id, window, cx);
@@ -1538,7 +1538,7 @@ impl Render for SettingsPage {
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
-        let mut nav = div().flex().flex_col().gap_1().w(px(240.)).flex_none().child(
+        let mut nav = div().flex().flex_col().gap_1().w(rems(15.)).flex_none().child(
             div()
                 .flex()
                 .items_center()
@@ -1611,7 +1611,7 @@ impl Render for SettingsPage {
             QUERY.with(|q| q.borrow_mut().clear());
             return page_scroll("settings-scroll", &self.scroll).child(
                 div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                    div().flex().flex_col().gap_4().flex_1().max_w(px(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
+                    div().flex().flex_col().gap_4().flex_1().max_w(rems(53.75)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
                 ),
             );
         }
@@ -1636,7 +1636,7 @@ impl Render for SettingsPage {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .flex_1().max_w(px(860.))
+                    .flex_1().max_w(rems(53.75))
                     .min_w_0()
                     .child(section_title(title, cx).text_2xl())
                     .child(content),
