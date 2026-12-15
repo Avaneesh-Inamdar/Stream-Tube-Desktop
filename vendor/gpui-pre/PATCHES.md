@@ -1,7 +1,15 @@
 # Patches to `gpui-pre`
 
 Copy of [gpui-pre 0.3.12](https://crates.io/crates/gpui-pre) (Zed's `gpui`
-crate, Apache-2.0) with one fix in `src/gestures.rs`.
+crate, Apache-2.0) with local changes.
+
+Fixed-size images (`src/elements/img.rs`, `src/elements/image_cache.rs`):
+the watch page lays out the whole list. Marking every thumbnail as recently
+used during layout kept offscreen rows in the image cache. With `Img::lazy`,
+layout can inspect a completed result for fallback content, but only a paint
+inside the clip starts a load or updates recency. Other images still load
+during layout so they can determine their intrinsic size.
+Test: `lazy_image_only_loads_on_visible_paint`.
 
 `TouchGestureRecognizer` picked a pan's axis from the first `touch_slop` (8px)
 of movement and kept it for the whole pan. On a touchscreen the finger often
