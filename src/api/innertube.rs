@@ -1141,6 +1141,20 @@ fn description_link_url(command: &Value) -> Option<String> {
         }
         return Some(url);
     }
+    if let Some(raw) = command.pointer("/urlEndpoint/url").and_then(Value::as_str) {
+        let resolved = if raw.contains("youtube.com/redirect") || raw.starts_with("/redirect?") {
+            raw.split(['?', '&'])
+                .find_map(|kv| kv.strip_prefix("q="))
+                .map(crate::api::http::urldecode)
+                .unwrap_or_else(|| raw.to_string())
+        } else {
+            raw.to_string()
+        };
+        if resolved.starts_with("http://") || resolved.starts_with("https://") {
+            return Some(resolved);
+        }
+        return None;
+    }
     let browse = command.pointer("/browseEndpoint/browseId")?.as_str()?;
     if let Some(list) = browse.strip_prefix("VL").filter(|id| is_browse_id(id)) {
         Some(format!("https://www.youtube.com/playlist?list={list}"))
@@ -1840,6 +1854,20 @@ mod tests {
             ("Video", "https://www.youtube.com/watch?v=_0do0jAoJt8&list=PLExample&t=42"),
             ("List", "https://www.youtube.com/playlist?list=PLExample"),
             ("Channel", "https://www.youtube.com/channel/UCExample"),
+        ]);
+    }
+    #[test]
+    fn description_metadata_unwraps_external_urls() {
+        let text = "https://example.com/a… | https://example.org/b…";
+        let runs = json!({ "commandRuns": [
+            description_run(0, 22, json!({ "urlEndpoint": { "url": "https://www.youtube.com/redirect?event=video_description&q=https%3A%2F%2Fexample.com%2Fabc%3Fx%3D1" } })),
+            description_run(25, 22, json!({ "urlEndpoint": { "url": "https://example.org/bcd/efg" } })),
+        ] });
+        let links = description_links(&runs, text);
+        let links: Vec<_> = links.iter().map(|link| (&text[link.range.clone()], link.url.as_str())).collect();
+        assert_eq!(links, [
+            ("https://example.com/a…", "https://example.com/abc?x=1"),
+            ("https://example.org/b…", "https://example.org/bcd/efg"),
         ]);
     }
 
