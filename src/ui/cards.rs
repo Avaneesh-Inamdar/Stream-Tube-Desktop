@@ -523,12 +523,12 @@ fn watch_route(v: &VideoItem) -> Route {
     }
 }
 
-fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
+fn video_title(id: impl Into<ElementId>, title: String, max_lines: usize) -> Stateful<Div> {
     let title = SharedString::from(title);
     let full_title = title.clone();
     div()
         .id("video-title")
-        .text_ellipsis().line_clamp(3)
+        .text_ellipsis().line_clamp(max_lines)
         .tooltip(move |window, cx| Tooltip::new(full_title.clone()).max_w(px(420.)).build(window, cx))
         .child(gpui_kit::base::SelectableText::new(id, title))
 }
@@ -617,7 +617,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                         .min_w_0()
                         .gap_1()
                         .child(
-                            video_title(SharedString::from(format!("vct-{}", v.id)), title)
+                            video_title(SharedString::from(format!("vct-{}", v.id)), title, 3)
                                 .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text),
@@ -690,7 +690,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(video_title(SharedString::from(format!("sct-{}", v.id)), title).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
+                        .child(video_title(SharedString::from(format!("sct-{}", v.id)), title, 2).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
                         .when_some(v.views_text.clone(), |d, vt| d.child(div().text_xs().text_color(p.text2).child(vt))),
                 )
                 .child(more_button(SharedString::from(format!("sm-{}", v.id)), v, cx)),
@@ -736,7 +736,7 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                     div()
                         .flex()
                         .gap_2()
-                        .child(video_title(SharedString::from(format!("vrt-{}", v.id)), title).flex_1().text_lg().text_color(p.text))
+                        .child(video_title(SharedString::from(format!("vrt-{}", v.id)), title, 2).flex_1().text_lg().text_color(p.text))
                         .child(more_button(SharedString::from(format!("vrm-{}", v.id)), v, cx)),
                 )
                 .child(div().text_xs().text_color(p.text2).child(meta))
@@ -826,7 +826,7 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 .flex_1()
                 .min_w_0()
                 .gap_1()
-                .child(video_title(SharedString::from(format!("crt-{}", v.id)), title).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
+                .child(video_title(SharedString::from(format!("crt-{}", v.id)), title, 2).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
                 .child({
                     // the channel name opens the channel, like on youtube.com; the rest of the row opens the video
                     let cid = v.channel_id.clone();
