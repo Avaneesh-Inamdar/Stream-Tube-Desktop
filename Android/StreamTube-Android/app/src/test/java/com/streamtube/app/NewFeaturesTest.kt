@@ -1,6 +1,8 @@
 package com.streamtube.app
 
 import com.streamtube.app.data.CallsToAction
+import com.streamtube.app.data.innertube.InnerTube
+import com.streamtube.app.data.innertube.parseWatchLater
 import com.streamtube.app.ui.screens.comments.CommentsController
 import com.streamtube.app.ui.screens.settings.settingIcon
 import androidx.compose.material.icons.Icons
@@ -8,10 +10,67 @@ import androidx.compose.material.icons.outlined.Tune
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NewFeaturesTest {
+    @Test fun watchLaterReadsOnlyThePlaylistAndFollowsWebCommands() {
+        val first = parseWatchLater(InnerTube.parse("""
+            {"contents":[
+                {"playlistVideoListRenderer":{"contents":[
+                    {"playlistVideoRenderer":{"videoId":"b","title":{"simpleText":"Second"}}},
+                    {"playlistVideoRenderer":{"videoId":"a"}},
+                    {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}
+                ]}},
+                {"videoRenderer":{"videoId":"recommendation"}},
+                {"nextContinuationData":{"continuation":"other"}}
+            ]}
+        """))
+        assertEquals(listOf("b", "a"), first.items.map { it.id })
+        assertEquals("Second", first.items.first().title)
+        assertEquals("next", first.nextPage?.url)
+
+        val more = parseWatchLater(InnerTube.parse("""
+            {"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[
+                {"playlistVideoRenderer":{"videoId":"c"}},
+                {"nextContinuationData":{"continuation":"next"}}
+            ]}}]}
+        """), first.nextPage?.url)
+        assertEquals(listOf("c"), more.items.map { it.id })
+        assertNull(more.nextPage)
+    }
+
+    @Test fun watchLaterReadsTvTilesAndContinuation() {
+        val first = parseWatchLater(InnerTube.parse("""
+            {"contents":{"gridRenderer":{"items":[
+                {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_VIDEO","contentId":"first",
+                    "metadata":{"tileMetadataRenderer":{"title":"First video"}}}}
+            ],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}}
+        """))
+        assertEquals("first", first.items.single().id)
+        assertEquals("more", first.nextPage?.url)
+        val more = parseWatchLater(InnerTube.parse("""
+            {"continuationContents":{"gridContinuation":{"items":[
+                {"tileRenderer":{"contentId":"last","metadata":{"tileMetadataRenderer":{"title":"Last video"}}}}
+            ]}}}
+        """), first.nextPage?.url)
+        assertEquals("last", more.items.single().id)
+        assertNull(more.nextPage)
+    }
+
+    @Test fun watchLaterDistinguishesEmptyFromRejectedOrUnexpectedResponses() {
+        val empty = """{"contents":{"playlistVideoListRenderer":{"contents":[]}}}"""
+        assertTrue(parseWatchLater(InnerTube.parse(empty)).items.isEmpty())
+        for (response in listOf(
+            """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}},"contents":{"playlistVideoListRenderer":{"contents":[]}}}""",
+            """{"alerts":[{"alertRenderer":{"type":"ERROR"}}],"contents":{"playlistVideoListRenderer":{"contents":[]}}}""",
+            """{"contents":{}}""",
+        )) {
+            assertThrows(IllegalStateException::class.java) { parseWatchLater(InnerTube.parse(response)) }
+        }
+    }
+
     private val vtt = """
         WEBVTT
         Kind: captions

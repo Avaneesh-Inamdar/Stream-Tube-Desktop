@@ -98,6 +98,7 @@ import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.ui.LocalActions
+import com.streamtube.app.ui.localWatchLaterTitle
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.components.Avatar
 import com.streamtube.app.ui.components.ErrorState
@@ -223,8 +224,9 @@ fun WatchDetails(
                 if (!v.isLive) item { ActionPill(Icons.Outlined.Download, "Download", onClick = onDownload) }
                 item { ActionPill(Icons.AutoMirrored.Filled.PlaylistAdd, "Save", onClick = onSave) }
                 item {
-                    ActionPill(if (watchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater, if (watchLater) "Saved" else "Watch later") {
-                        actions.toast(if (!watchLater) "Saved to Watch later" else "Removed from Watch later")
+                    val title = localWatchLaterTitle()
+                    ActionPill(if (watchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater, if (watchLater) "Saved" else title) {
+                        actions.toast(if (!watchLater) "Saved to $title" else "Removed from $title")
                         vm.toggleWatchLater(v)
                     }
                 }

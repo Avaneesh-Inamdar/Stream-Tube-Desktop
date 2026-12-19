@@ -63,6 +63,7 @@ import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.db.PlaylistVideo
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
+import com.streamtube.app.ui.localWatchLaterTitle
 import com.streamtube.app.ui.components.BackTopBar
 import com.streamtube.app.ui.components.NameDialog
 import com.streamtube.app.ui.components.PlaylistThumb
@@ -124,7 +125,11 @@ fun LocalPlaylistScreen(id: Long) {
     LaunchedEffect(videos) { if (reorder.draggingKey == null) videos?.let { order.clear(); order.addAll(it) } }
     val haptics = LocalHapticFeedback.current
     val system = playlist?.system != 0
-    val name = playlist?.name ?: when (id) { AppDatabase.WATCH_LATER -> "Watch later"; AppDatabase.LIKED -> "Liked videos"; else -> "" }
+    val name = when (id) {
+        AppDatabase.WATCH_LATER -> localWatchLaterTitle()
+        AppDatabase.LIKED -> "Liked videos"
+        else -> playlist?.name.orEmpty()
+    }
     val items = order.map { it.toVideo() }
 
     Column(Modifier.fillMaxSize()) {

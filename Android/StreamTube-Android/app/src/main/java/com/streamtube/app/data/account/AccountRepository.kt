@@ -6,7 +6,9 @@ import com.streamtube.app.data.innertube.ItemPage
 import com.streamtube.app.data.innertube.Items
 import com.streamtube.app.data.innertube.J
 import com.streamtube.app.data.innertube.J.get
+import com.streamtube.app.data.innertube.parseWatchLater
 import com.streamtube.app.data.model.ChannelItem
+import com.streamtube.app.data.model.PagedResult
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.net.Http
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -27,6 +30,7 @@ import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.Page
 import java.io.IOException
 import java.security.SecureRandom
 
@@ -277,6 +281,20 @@ class AccountRepository(private val store: SecureStore) {
     /** History is read from the browser session when there is one (what youtube.com shows), else the TV sign-in. */
     private suspend fun historyReader(): Pair<InnerTube.Client, InnerTubeAuth>? =
         webAuth()?.let { InnerTube.Client.WEB to it } ?: tvAuth()?.let { InnerTube.Client.TV to it }
+
+    suspend fun watchLater(page: Page? = null): PagedResult<VideoItem> {
+        val (client, auth) = historyReader() ?: error("Sign in to see Watch later.")
+        val token = page?.url
+        val response = try {
+            InnerTube.call("browse", client, auth) {
+                if (token == null) put("browseId", "VLWL") else put("continuation", token)
+            }
+        } catch (e: InnerTube.ApiException) {
+            if (e.status == 401 || e.status == 403) error("Sign in again to see Watch later.")
+            throw e
+        }
+        return withContext(Dispatchers.Default) { parseWatchLater(response, token) }
+    }
 
     /** The channels the account follows (the per-channel tabs of the TV subscriptions page). */
     suspend fun subscribedChannels(): List<ChannelItem> {

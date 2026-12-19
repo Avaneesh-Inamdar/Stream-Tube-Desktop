@@ -48,6 +48,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.streamtube.app.AppContainer
+import com.streamtube.app.data.YouTubeRepository
 import com.streamtube.app.data.model.PagedResult
 import com.streamtube.app.data.model.PlaylistDetails
 import com.streamtube.app.data.model.VideoItem
@@ -62,6 +63,7 @@ import com.streamtube.app.ui.components.PlaylistThumb
 import com.streamtube.app.ui.components.VideoRow
 import com.streamtube.app.ui.components.VideoRowSkeleton
 import com.streamtube.app.ui.components.shimmer
+import com.streamtube.app.ui.screens.library.WatchLaterScreen
 import com.streamtube.app.util.Format
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -101,6 +103,10 @@ class PlaylistViewModel(private val c: AppContainer, private val url: String) : 
 @Composable
 fun PlaylistScreen(url: String) {
     val c = LocalContainer.current
+    if (remember(url) { YouTubeRepository.isWatchLaterUrl(url) }) {
+        WatchLaterScreen(loadPage = c.account::watchLater)
+        return
+    }
     val actions = LocalActions.current
     val vm: PlaylistViewModel = viewModel(key = "playlist:$url") { PlaylistViewModel(c, url) }
     val state by vm.pager.state.collectAsState()

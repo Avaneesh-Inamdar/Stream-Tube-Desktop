@@ -3,12 +3,17 @@ package com.streamtube.app.ui
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.compositionLocalOf
 import com.streamtube.app.AppContainer
+import com.streamtube.app.data.account.AccountInfo
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.prefs.AppSettings
 
 val LocalContainer = staticCompositionLocalOf<AppContainer> { error("No AppContainer") }
+val LocalAccount = compositionLocalOf<AccountInfo?> { null }
 val LocalSettings = compositionLocalOf { AppSettings() }
 val LocalActions = staticCompositionLocalOf<AppActions> { error("No AppActions") }
+
+@androidx.compose.runtime.Composable
+internal fun localWatchLaterTitle() = if (LocalAccount.current == null) "Watch later" else "Watch later on this device"
 
 /** Navigation and app-wide actions any screen can trigger. */
 interface AppActions {

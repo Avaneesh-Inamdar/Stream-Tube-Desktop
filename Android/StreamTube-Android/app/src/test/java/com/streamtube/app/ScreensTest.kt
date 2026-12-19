@@ -16,6 +16,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -29,12 +33,15 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import com.streamtube.app.data.account.AccountInfo
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.db.DownloadEntity
+import com.streamtube.app.data.model.PagedResult
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.prefs.K
 import com.streamtube.app.ui.ActivityHooks
 import com.streamtube.app.ui.AppActions
+import com.streamtube.app.ui.LocalAccount
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalSettings
@@ -45,6 +52,7 @@ import com.streamtube.app.ui.screens.library.ChannelsScreen
 import com.streamtube.app.ui.screens.library.HistoryScreen
 import com.streamtube.app.ui.screens.library.LibraryScreen
 import com.streamtube.app.ui.screens.library.LocalPlaylistScreen
+import com.streamtube.app.ui.screens.library.WatchLaterScreen
 import com.streamtube.app.ui.screens.playlist.PlaylistScreen
 import com.streamtube.app.ui.screens.search.SearchScreen
 import com.streamtube.app.data.update.UpdateState
@@ -59,6 +67,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.schabi.newpipe.extractor.Page
 
 /**
  * Robolectric's native graphics caches its JNI class table on first use; if that first use is
@@ -94,11 +103,15 @@ class ScreensTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val c get() = ApplicationProvider.getApplicationContext<StreamTubeApp>().container
     private val opened = mutableListOf<String>()
+    private var playedQueue: List<VideoItem>? = null
 
     @org.junit.Before fun warmUp() = warmUpNativeGraphics()
 
     private val actions = object : AppActions {
-        override fun playVideo(video: VideoItem, queue: List<VideoItem>?, queueTitle: String?, startMs: Long?) { opened += "play:${video.id}" }
+        override fun playVideo(video: VideoItem, queue: List<VideoItem>?, queueTitle: String?, startMs: Long?) {
+            opened += "play:${video.id}"
+            playedQueue = queue
+        }
         override fun playOffline(video: VideoItem, uri: Uri) { opened += "offline:${video.id}" }
         override fun openShort(video: VideoItem, list: List<VideoItem>) { opened += "short:${video.id}" }
         override fun openChannel(url: String, name: String?) { opened += "channel:$url" }
@@ -254,6 +267,71 @@ class ScreensTest {
         host { LibraryScreen() }
         settle()
         shot("library")
+    }
+
+    @Test fun watchLaterLinks() {
+        val account = mutableStateOf<AccountInfo?>(AccountInfo("Alex", "@alex"))
+        host { CompositionLocalProvider(LocalAccount provides account.value) { LibraryScreen() } }
+        val card = compose.onNode(hasText("Watch later"))
+        val device = compose.onNode(hasText("Watch later on this device"))
+        val video = VideoItem("jNQXAC9IVRw", "Me at the zoo", thumbnail = "")
+        waitFor { exists("Watch later") }
+        val inCarousel = hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+        card.assert(hasText("YouTube")).assert(inCarousel)
+        device.assertDoesNotExist()
+        shot("library_signed_in")
+        card.performClick()
+
+        runBlocking { c.library.addToPlaylist(AppDatabase.WATCH_LATER, video) }
+        waitFor { exists("Watch later on this device") }
+        card.assert(hasText("YouTube"))
+        device.assert(hasText("1 video")).assert(!inCarousel)
+        shot("library_signed_in_local")
+        device.performClick()
+        org.junit.Assert.assertEquals(listOf("playlist:https://www.youtube.com/playlist?list=WL", "local:${AppDatabase.WATCH_LATER}"), opened)
+
+        runBlocking { c.library.removeFromPlaylist(AppDatabase.WATCH_LATER, video.id) }
+        waitFor { !exists("Watch later on this device") }
+        card.assert(hasText("YouTube"))
+
+        runBlocking { c.library.addToPlaylist(AppDatabase.WATCH_LATER, video) }
+        waitFor { exists("Watch later on this device") }
+        compose.runOnIdle { account.value = null }
+        device.assertDoesNotExist()
+        card.assert(hasText("Private • Auto")).assert(inCarousel)
+        shot("library_signed_out")
+        opened.clear()
+        card.performClick()
+        org.junit.Assert.assertEquals(listOf("local:${AppDatabase.WATCH_LATER}"), opened)
+    }
+
+    @Test fun watchLaterQueue() {
+        val account = mutableStateOf<AccountInfo?>(AccountInfo("Alex"))
+        val first = VideoItem("dQw4w9WgXcQ", "Never Gonna Give You Up", "Rick Astley", durationSec = 213)
+        val second = VideoItem("jNQXAC9IVRw", "Me at the zoo", "jawed", durationSec = 19)
+        host {
+            CompositionLocalProvider(LocalAccount provides account.value) {
+                WatchLaterScreen { page ->
+                    when {
+                        account.value?.name != "Alex" -> PagedResult(emptyList(), null)
+                        page == null -> PagedResult(listOf(first), Page("next"))
+                        else -> PagedResult(listOf(second), null)
+                    }
+                }
+            }
+        }
+        waitFor { exists(second.title) }
+        settle()
+        shot("watch_later_youtube")
+        compose.onNode(hasText(second.title)).performClick()
+        org.junit.Assert.assertEquals(listOf("play:${second.id}"), opened)
+        org.junit.Assert.assertEquals(listOf(first, second), playedQueue)
+        compose.runOnIdle { account.value = AccountInfo("Sam") }
+        waitFor { exists("No videos yet") }
+        compose.onNode(hasText(first.title)).assertDoesNotExist()
+        compose.runOnIdle { account.value = null }
+        compose.onNode(hasText("Sign in")).performClick()
+        org.junit.Assert.assertEquals("account", opened.last())
     }
 
     @Test fun history() {

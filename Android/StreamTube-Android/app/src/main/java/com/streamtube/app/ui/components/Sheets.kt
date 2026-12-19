@@ -54,6 +54,7 @@ import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
+import com.streamtube.app.ui.localWatchLaterTitle
 import com.streamtube.app.ui.LocalSettings
 import kotlinx.coroutines.launch
 
@@ -70,6 +71,7 @@ fun VideoMenuSheet(
     val c = LocalContainer.current
     val actions = LocalActions.current
     // Actions run on the app scope (c.scope): each item closes the menu, which would cancel a scope of its own first.
+    val watchLaterTitle = localWatchLaterTitle()
     val playing = c.player.state.collectAsState().value.current != null
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -85,7 +87,7 @@ fun VideoMenuSheet(
             if (playlistId != null) {
                 val liked = playlistId == com.streamtube.app.data.db.AppDatabase.LIKED
                 val watchLater = playlistId == com.streamtube.app.data.db.AppDatabase.WATCH_LATER
-                val label = when { liked -> "Remove from Liked videos"; watchLater -> "Remove from Watch later"; else -> "Remove from playlist" }
+                val label = when { liked -> "Remove from Liked videos"; watchLater -> "Remove from $watchLaterTitle"; else -> "Remove from playlist" }
                 MenuItem(Icons.Outlined.Delete, label) {
                     c.scope.launch {
                         val msg = if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.None)
@@ -109,10 +111,10 @@ fun VideoMenuSheet(
                 c.player.setAudioOnly(true)
                 onDismiss()
             }
-            MenuItem(Icons.Outlined.WatchLater, "Save to Watch later") {
+            MenuItem(Icons.Outlined.WatchLater, "Save to $watchLaterTitle") {
                 c.scope.launch {
                     val added = c.library.toggleWatchLater(video)
-                    actions.toast(if (added) "Saved to Watch later" else "Removed from Watch later")
+                    actions.toast(if (added) "Saved to $watchLaterTitle" else "Removed from $watchLaterTitle")
                 }
                 onDismiss()
             }
@@ -173,19 +175,20 @@ fun SaveToPlaylistSheet(video: VideoItem, onDismiss: () -> Unit) {
         LazyColumn(Modifier.navigationBarsPadding()) {
             items(playlists.filter { it.id != AppDatabase.LIKED }, key = { it.id }) { p ->
                 val on = p.id in member
+                val name = if (p.id == AppDatabase.WATCH_LATER) localWatchLaterTitle() else p.name
                 Row(
                     Modifier.fillMaxWidth().clickable {
                         scope.launch {
                             if (on) c.library.removeFromPlaylist(p.id, video.id) else c.library.addToPlaylist(p.id, video)
                             member = c.library.playlistsContaining(video.id)
-                            actions.toast(if (on) "Removed from ${p.name}" else "Saved to ${p.name}")
+                            actions.toast(if (on) "Removed from $name" else "Saved to $name")
                         }
                     }.padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(if (on) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(20.dp))
-                    Text(p.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text("${p.count}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
