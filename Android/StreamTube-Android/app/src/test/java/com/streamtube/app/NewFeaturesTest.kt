@@ -5,8 +5,11 @@ import com.streamtube.app.data.account.AccountRepository
 import com.streamtube.app.data.account.WatchLaterEdit
 import com.streamtube.app.data.account.WatchLaterSignInRequired
 import com.streamtube.app.data.innertube.InnerTube
+import com.streamtube.app.data.innertube.Items
 import com.streamtube.app.data.innertube.parseWatchLater
 import com.streamtube.app.data.model.PagedResult
+import com.streamtube.app.data.model.VideoItem
+import com.streamtube.app.player.playbackStartMs
 import com.streamtube.app.ui.Pager
 import com.streamtube.app.ui.screens.comments.CommentsController
 import com.streamtube.app.ui.screens.settings.settingIcon
@@ -197,6 +200,59 @@ class NewFeaturesTest {
         """), first.nextPage?.url)
         assertEquals("last", more.items.single().id)
         assertNull(more.nextPage)
+    }
+
+    @Test fun watchLaterPrefersMatchingTvPositionOverRoundedProgressAndResumesOnlyAsFallback() {
+        val response = InnerTube.parse("""
+            {"contents":{"tileRenderer":{
+                "contentId":"first","metadata":{"tileMetadataRenderer":{"title":"First video"}},
+                "header":{"tileHeaderRenderer":{"thumbnail":{"overlays":[
+                    {"thumbnailOverlayTimeStatusRenderer":{"text":{"simpleText":"9:57"}}},
+                    {"thumbnailOverlayResumePlaybackRenderer":{"percentDurationWatched":10}}
+                ]}}},
+                "menu":{"watchEndpoint":{"videoId":"other","startTimeSeconds":99}},
+                "onSelectCommand":{"watchEndpoint":{"videoId":"first","startTimeSeconds":47}}
+            }}}
+        """)
+        val video = parseWatchLater(response).items.single()
+        assertEquals(47f / 597, video.accountProgress, 0.00001f)
+        assertEquals(47_000L, video.playbackStartMs(null, true) { 0L })
+        assertEquals(47_169L, video.playbackStartMs(null, true) { 47_169L })
+        assertEquals(0L, video.playbackStartMs(null, true) { 597_000L })
+        assertEquals(0L, video.playbackStartMs(null, true) { 582_000L })
+        assertEquals(0L, video.playbackStartMs(null, true) { 5_000L })
+        assertEquals(0L, video.playbackStartMs(null, false) { 47_169L })
+        assertEquals(0L, video.copy(durationSec = 0).playbackStartMs(null, true) { 0L })
+        assertEquals(2_000L, video.playbackStartMs(2_000L, true) { 47_169L })
+        val otherFeed = Items.collect(response).items.single() as VideoItem
+        assertEquals(0L, otherFeed.playbackStartMs(null, true) { 0L })
+    }
+
+    @Test fun watchLaterReadsWebProgressOnContinuationAndReplaysFinishedVideos() {
+        val videos = parseWatchLater(InnerTube.parse("""
+            {"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[
+                {"playlistVideoRenderer":{"videoId":"exact","lengthText":{"simpleText":"10:00"},
+                    "navigationEndpoint":{"watchEndpoint":{"videoId":"exact","startTimeSeconds":"83"}}}},
+                {"playlistVideoRenderer":{"videoId":"approx","lengthText":{"simpleText":"10:00"},
+                    "navigationEndpoint":{"watchEndpoint":{"videoId":"approx","startTimeSeconds":601}},
+                    "thumbnailOverlays":[{"thumbnailOverlayResumePlaybackRenderer":{"percentDurationWatched":30}}]}},
+                {"lockupViewModel":{"contentId":"done","contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+                    "metadata":{"lockupMetadataViewModel":{}},
+                    "contentImage":{"thumbnailViewModel":{"overlays":[
+                        {"thumbnailBadgeViewModel":{"text":"10:00"}},
+                        {"thumbnailOverlayProgressBarViewModel":{"startPercent":100}}
+                    ]}}}},
+                {"playlistVideoRenderer":{"videoId":"invalid","lengthText":{"simpleText":"10:00"},
+                    "navigationEndpoint":{"watchEndpoint":{"videoId":"invalid","startTimeSeconds":"NaN"}},
+                    "thumbnailOverlays":[{"thumbnailOverlayResumePlaybackRenderer":{"percentDurationWatched":101}}]}},
+                {"playlistVideoRenderer":{"videoId":"unknownLength",
+                    "navigationEndpoint":{"watchEndpoint":{"videoId":"unknownLength","startTimeSeconds":42}}}}
+            ]}}]}
+        """), "more").items
+        assertEquals(listOf(83_000L, 180_000L, 0L, 0L, 0L), videos.map { it.playbackStartMs(null, true) { 0L } })
+        assertEquals(1f, videos[2].accountProgress, 0f)
+        assertEquals(0f, videos[3].accountProgress, 0f)
+        assertEquals(42_000L, videos[4].copy(durationSec = 600).playbackStartMs(null, true) { 0L })
     }
 
     @Test fun watchLaterDistinguishesEmptyFromRejectedOrUnexpectedResponses() {

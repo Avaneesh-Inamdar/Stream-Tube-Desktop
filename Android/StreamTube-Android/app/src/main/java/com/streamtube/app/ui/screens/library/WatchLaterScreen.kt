@@ -58,7 +58,7 @@ internal fun WatchLaterScreen(repository: AccountRepository = LocalContainer.cur
                     }
                     items(items = state.items, key = { it.id }) { video ->
                         VideoRow(
-                            video = video, progress = progress[video.id] ?: 0f,
+                            video = video, progress = progress[video.id] ?: video.accountProgress,
                             queue = state.items, queueTitle = "Watch later",
                         )
                     }

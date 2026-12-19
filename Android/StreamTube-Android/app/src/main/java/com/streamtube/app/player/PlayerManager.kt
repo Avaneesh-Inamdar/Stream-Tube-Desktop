@@ -90,6 +90,13 @@ data class PlayerState(
 @Immutable
 data class Progress(val positionMs: Long = 0, val durationMs: Long = 0, val bufferedMs: Long = 0)
 
+internal inline fun VideoItem.playbackStartMs(startMs: Long?, resumePlayback: Boolean, localPositionMs: () -> Long): Long {
+    if (startMs != null && startMs > 0) return startMs
+    if (!resumePlayback || isLive) return 0
+    val position = localPositionMs().takeIf { it > 0 } ?: accountPositionMs.takeIf { durationSec > 0 } ?: return 0
+    return if (position > 5_000 && (durationSec == 0L || position < durationSec * 1000 - 15_000)) position else 0
+}
+
 sealed interface PlayerEvent {
     data class Skipped(val segment: Segment, val fromMs: Long) : PlayerEvent
     data class Message(val text: String) : PlayerEvent
@@ -306,7 +313,9 @@ class PlayerManager(
         player.prepare()
         player.playWhenReady = true
         loadJob = scope.launch {
-            val start = library.resumePosition(video.id).takeIf { it > 5_000 }
+            val start = library.resumePosition(video.id).takeIf {
+                it > 5_000 && (video.durationSec == 0L || it < video.durationSec * 1000)
+            }
             if (start != null) player.seekTo(start)
             // Fill in description, chapters and comments when the network allows it.
             runCatching { yt.video(video.id) }.onSuccess { d ->
@@ -343,11 +352,9 @@ class PlayerManager(
             try {
                 val details = yt.video(video.id)
                 val sbJob = if (s.sbEnabled && !details.isLive) scope.launch { loadSegments(details.id) } else null
-                _state.update { it.copy(details = details, current = mergeItem(video, details)) }
-                val start = startMs?.takeIf { it > 0 }
-                    ?: if (s.resumePlayback && !details.isLive) library.resumePosition(details.id).takeIf {
-                        it > 5_000 && (details.durationSec == 0L || it < details.durationSec * 1000 - 15_000)
-                    } ?: 0L else 0L
+                val current = mergeItem(video, details)
+                _state.update { it.copy(details = details, current = current) }
+                val start = current.playbackStartMs(startMs, s.resumePlayback) { library.resumePosition(details.id) }
                 prepare(details, start)
                 applySpeed(details.channelUrl)
                 sbJob?.join()
@@ -361,6 +368,7 @@ class PlayerManager(
     private fun mergeItem(v: VideoItem, d: VideoDetails) = d.toVideoItem().copy(
         thumbnail = v.thumbnail.ifBlank { d.thumbnail },
         channelAvatar = d.channelAvatar ?: v.channelAvatar,
+        accountPositionMs = v.accountPositionMs,
     )
 
     private fun prepare(details: VideoDetails, startMs: Long) {
@@ -764,8 +772,12 @@ class PlayerManager(
     private fun savePosition(finished: Boolean = false) {
         val d = _state.value.details ?: return
         if (d.isLive) return
-        val pos = if (finished) 0L else player.currentPosition
-        if (pos <= 0 && !finished) return
+        val pos = if (finished) {
+            d.durationSec.coerceAtLeast(0) * 1000
+        } else {
+            if (player.playbackState == Player.STATE_ENDED) return
+            player.currentPosition.takeIf { it > 0 } ?: return
+        }
         lastSavedAt = System.currentTimeMillis()
         scope.launch { library.savePosition(d.id, pos) }
     }

@@ -24,9 +24,11 @@ data class VideoItem(
     val isUpcoming: Boolean = false,
     val isShort: Boolean = false,
     val verified: Boolean = false,
+    val accountPositionMs: Long = 0,
 ) : ContentItem {
     override val key: String get() = "v:$id"
     val url: String get() = "https://www.youtube.com/watch?v=$id"
+    val accountProgress: Float get() = if (durationSec > 0) accountPositionMs / 1000f / durationSec else 0f
 
     companion object {
         fun thumbnailFor(id: String) = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
