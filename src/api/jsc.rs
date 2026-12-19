@@ -267,6 +267,22 @@ fn solved_cache() -> &'static SolvedCache {
     C.get_or_init(Default::default)
 }
 
+/// The program handed to a runtime. Current EJS releases resolve `meriyah` and
+/// `astring` through `require` and export `jsc` as `{ default: fn }`; older ones
+/// expose the modules on `globalThis` and export a function directly. The shim
+/// covers both, and the call below accepts either export shape.
+fn solver_program(lib: &str, core: &str, data: &Value) -> Result<String> {
+    let mut program = String::new();
+    program.push_str(lib);
+    program.push_str("\nObject.assign(globalThis, lib);\n");
+    program.push_str("var require = (name) => (globalThis.lib && globalThis.lib[name]) || globalThis[name];\n");
+    program.push_str(core);
+    program.push_str("\nvar __jsc = typeof jsc === 'function' ? jsc : jsc.default;\nconsole.log(JSON.stringify(__jsc(");
+    program.push_str(&serde_json::to_string(data)?);
+    program.push_str(")));\n");
+    Ok(program)
+}
+
 /// Solves `n` and signature challenges against the given player. Results are
 /// cached per player, so a video whose challenges were seen before costs no
 /// process start.
@@ -307,12 +323,7 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
         requests.push(json!({ "type": "sig", "challenges": todo_sig }));
     }
     let data = json!({ "type": "player", "player": player.js, "requests": requests, "output_preprocessed": false });
-    let program = format!(
-        "{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n",
-        scripts.0,
-        scripts.1,
-        serde_json::to_string(&data)?
-    );
+    let program = solver_program(&scripts.0, &scripts.1, &data)?;
     let t = Instant::now();
     let stdout = run(&rt, program)?;
     let v: Value = serde_json::from_str(stdout.trim()).context("solver output is not JSON")?;
@@ -469,6 +480,28 @@ mod tests {
     }
 
     #[test]
+    fn solver_program_shims_modules_and_unwraps_the_default_export() {
+        let lib = "var lib = { lib: { meriyah: { parse: (value) => 'parsed:' + value }, astring: {} } };";
+        let core = "var jsc = (() => { const parser = require('meriyah'); return { default: (data) => ({ type: 'result', data: parser.parse(data.x) }) }; })();";
+        let program = solver_program(lib, core, &json!({ "x": 1 })).unwrap();
+        let out = run_embedded(program).unwrap();
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["type"], "result");
+        assert_eq!(v["data"], "parsed:1");
+    }
+
+    #[test]
+    fn solver_program_keeps_a_function_export() {
+        let lib = "var lib = { meriyah: { parse: (value) => 'old:' + value }, astring: {} };";
+        let core = "var jsc = (data) => ({ type: 'result', data: require('meriyah').parse(data.x) });";
+        let program = solver_program(lib, core, &json!({ "x": 1 })).unwrap();
+        let out = run_embedded(program).unwrap();
+        let v: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(v["type"], "result");
+        assert_eq!(v["data"], "old:1");
+    }
+
+    #[test]
     #[ignore = "needs network"]
     fn solves_live_challenges() {
         let p = player().unwrap();
@@ -485,7 +518,7 @@ mod tests {
         let p = player().unwrap();
         let scripts = scripts().unwrap();
         let data = json!({ "type": "player", "player": p.js, "requests": [{ "type": "n", "challenges": ["Ah-_xXRqTGCumKp9a"] }], "output_preprocessed": false });
-        let program = format!("{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n", scripts.0, scripts.1, data);
+        let program = solver_program(&scripts.0, &scripts.1, &data).unwrap();
         let t = Instant::now();
         let out = run_embedded(program).unwrap();
         println!("{out} in {:?}", t.elapsed());
