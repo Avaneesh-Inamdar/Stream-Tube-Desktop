@@ -63,7 +63,7 @@ class WatchViewModel(private val c: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, Rating.None)
 
     val inWatchLater = videoId.flatMapLatest { id -> if (id == null) flowOf(false) else c.library.inPlaylist(AppDatabase.WATCH_LATER, id) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), false)
 
     init {
         viewModelScope.launch {

@@ -7,9 +7,6 @@ import kotlinx.serialization.json.JsonElement
 import org.schabi.newpipe.extractor.Page
 
 internal fun parseWatchLater(response: JsonElement, token: String? = null): PagedResult<VideoItem> {
-    if (J.bool(J.at(response, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
-        error("Sign in again to see Watch later.")
-    }
     val failure = "YouTube couldn't load Watch later."
     if (J.findAll(response["alerts"], "type").any { J.str(it) == "ERROR" }) error(failure)
 
@@ -23,5 +20,5 @@ internal fun parseWatchLater(response: JsonElement, token: String? = null): Page
         J.find(response, "entityMetadataRenderer") == null && J.find(response, "playlistMetadataRenderer") == null
     ) error(failure)
     val next = page.continuation?.takeIf { it.isNotBlank() && it != token }
-    return PagedResult(videos, next?.let { Page(it) })
+    return PagedResult(videos, if (next != null) Page(next) else null)
 }

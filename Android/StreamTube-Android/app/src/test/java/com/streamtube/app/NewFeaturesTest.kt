@@ -1,20 +1,160 @@
 package com.streamtube.app
 
 import com.streamtube.app.data.CallsToAction
+import com.streamtube.app.data.account.AccountRepository
+import com.streamtube.app.data.account.WatchLaterEdit
+import com.streamtube.app.data.account.WatchLaterSignInRequired
 import com.streamtube.app.data.innertube.InnerTube
 import com.streamtube.app.data.innertube.parseWatchLater
+import com.streamtube.app.data.model.PagedResult
+import com.streamtube.app.ui.Pager
 import com.streamtube.app.ui.screens.comments.CommentsController
 import com.streamtube.app.ui.screens.settings.settingIcon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Tune
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.schabi.newpipe.extractor.Page
 
 class NewFeaturesTest {
+    @Test fun watchLaterRemovalSurvivesAnOlderRefresh() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        var saved = listOf("first", "second")
+        var pagerRefreshing = false
+        val pager = Pager(this, first = {
+            val snapshot = saved
+            if (pagerRefreshing) pending.await()
+            PagedResult(snapshot, null)
+        }, more = { error("Single page") })
+        pager.load()
+        yield()
+        pagerRefreshing = true
+        pager.load(refresh = true)
+        yield()
+        saved = listOf("first")
+        pager.remove("second")
+        pending.complete(Unit)
+        yield()
+        assertEquals(saved, pager.state.value.items)
+        assertFalse(pager.state.value.refreshing)
+    }
+
+    @Test fun watchLaterRemovalCancelsAnOlderContinuation() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        val pager = Pager(this, first = { PagedResult(listOf("first"), Page("next")) }, more = {
+            pending.await()
+            PagedResult(listOf("second"), null)
+        })
+        pager.load()
+        yield()
+        pager.loadMore()
+        yield()
+        pager.remove("second")
+        pending.complete(Unit)
+        yield()
+        assertEquals(listOf("first"), pager.state.value.items)
+        assertFalse(pager.state.value.loadingMore)
+    }
+
+    @Test fun watchLaterChecksMembershipAndOnlyRefreshesAfterSuccessfulEdits() = runBlocking {
+        val store = watchLaterStore()
+        val requests = mutableListOf<Pair<String, JsonObject>>()
+        fun expectRequest(endpoint: String, body: String) {
+            assertEquals(endpoint to InnerTube.parse(body), requests.last())
+        }
+        var response = ""
+        val repo = AccountRepository(store) { endpoint, client, _, body ->
+            assertEquals(InnerTube.Client.WEB, client)
+            requests += endpoint to buildJsonObject(body)
+            InnerTube.parse(response).jsonObject
+        }
+        val user = requireNotNull(repo.web.value)
+        val edits = mutableListOf<WatchLaterEdit>()
+        val observer = launch(start = CoroutineStart.UNDISPATCHED) { repo.watchLaterEdit.toList(edits) }
+        response = """{"playlists":[
+            {"playlistAddToOptionRenderer":{"playlistId":"other","containsSelectedVideos":"ALL"}},
+            {"playlistAddToOptionRenderer":{"playlistId":"WL","containsSelectedVideos":"NONE"}}
+        ]}"""
+        assertEquals(false, repo.inWatchLater(user, "id"))
+        expectRequest("playlist/get_add_to_playlist", """{"videoIds":["id"]}""")
+
+        response = """{"status":"STATUS_SUCCEEDED"}"""
+        repo.setWatchLater(user, "id", saved = true)
+        expectRequest("browse/edit_playlist", """{"playlistId":"WL","actions":[{"action":"ACTION_ADD_VIDEO","addedVideoId":"id"}]}""")
+        response = """{"playlists":[{"playlistAddToOptionRenderer":{"playlistId":"WL","containsSelectedVideos":"ALL"}}]}"""
+        assertTrue(repo.inWatchLater(user, "id"))
+
+        response = """{"status":"STATUS_FAILED"}"""
+        val failure = runCatching { repo.setWatchLater(user, "id", saved = false) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+
+        response = """{"status":"STATUS_SUCCEEDED"}"""
+        repo.setWatchLater(user, "id", saved = false)
+        expectRequest("browse/edit_playlist", """{"playlistId":"WL","actions":[{"action":"ACTION_REMOVE_VIDEO_BY_VIDEO_ID","removedVideoId":"id"}]}""")
+        observer.cancelAndJoin()
+        assertEquals(listOf(WatchLaterEdit(user, "id", true), WatchLaterEdit(user, "id", false)), edits)
+    }
+
+    @Test fun watchLaterRejectsConcurrentEditsToTheSameVideo() = runTest {
+        val store = watchLaterStore()
+        val pending = CompletableDeferred<Unit>()
+        var calls = 0
+        val repo = AccountRepository(store) { _, _, _, _ ->
+            if (++calls == 1) pending.await()
+            InnerTube.parse("""{"status":"STATUS_SUCCEEDED"}""").jsonObject
+        }
+        val user = requireNotNull(repo.web.value)
+        val first = launch(start = CoroutineStart.UNDISPATCHED) { repo.setWatchLater(user, "id", saved = true) }
+        val duplicate = runCatching { repo.setWatchLater(user, "id", saved = true) }
+        assertTrue(duplicate.exceptionOrNull() is IllegalStateException)
+        first.cancelAndJoin()
+        repo.setWatchLater(user, "id", saved = true)
+        assertEquals(2, calls)
+    }
+
+    @Test fun watchLaterRefusesUnknownMembershipAndStaleAccountRequests() {
+        val store = watchLaterStore(withTv = true)
+        val repo = AccountRepository(store) { endpoint, client, _, _ ->
+            assertEquals(InnerTube.Client.WEB, client)
+            assertEquals("playlist/get_add_to_playlist", endpoint)
+            InnerTube.parse("""{"playlists":[]}""").jsonObject
+        }
+        val oldAccount = requireNotNull(repo.web.value)
+        assertThrows(IllegalStateException::class.java) { runBlocking { repo.inWatchLater(oldAccount, "id") } }
+        runBlocking { repo.disconnectWeb() }
+        assertNotEquals(oldAccount, requireNotNull(repo.tv.value))
+        assertThrows(IllegalStateException::class.java) { runBlocking { repo.watchLater(oldAccount, Page("next")) } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { repo.inWatchLater(oldAccount, "id") } }
+        assertThrows(IllegalStateException::class.java) { runBlocking { repo.setWatchLater(oldAccount, "id", saved = true) } }
+    }
+
+    @Test fun watchLaterRequestsSignInForExpiredSessions() {
+        val repo = AccountRepository(watchLaterStore()) { endpoint, _, _, _ ->
+            if (endpoint == "browse/edit_playlist") throw InnerTube.ApiException(403, "Forbidden")
+            InnerTube.parse("""{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}},"contents":{"playlistVideoListRenderer":{"contents":[]}}}""").jsonObject
+        }
+        val account = requireNotNull(repo.web.value)
+        assertThrows(WatchLaterSignInRequired::class.java) { runBlocking { repo.watchLater(account) } }
+        assertThrows(WatchLaterSignInRequired::class.java) { runBlocking { repo.inWatchLater(account, "id") } }
+        assertThrows(WatchLaterSignInRequired::class.java) { runBlocking { repo.setWatchLater(account, "id", saved = true) } }
+    }
+
     @Test fun watchLaterReadsOnlyThePlaylistAndFollowsWebCommands() {
         val first = parseWatchLater(InnerTube.parse("""
             {"contents":[
@@ -63,7 +203,6 @@ class NewFeaturesTest {
         val empty = """{"contents":{"playlistVideoListRenderer":{"contents":[]}}}"""
         assertTrue(parseWatchLater(InnerTube.parse(empty)).items.isEmpty())
         for (response in listOf(
-            """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}},"contents":{"playlistVideoListRenderer":{"contents":[]}}}""",
             """{"alerts":[{"alertRenderer":{"type":"ERROR"}}],"contents":{"playlistVideoListRenderer":{"contents":[]}}}""",
             """{"contents":{}}""",
         )) {

@@ -29,14 +29,20 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
 import coil3.request.allowHardware
 import coil3.request.crossfade
 import com.streamtube.app.data.account.AccountInfo
+import com.streamtube.app.data.account.AccountRepository
+import com.streamtube.app.data.account.MemorySecureStore
+import com.streamtube.app.data.innertube.InnerTube
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.db.DownloadEntity
-import com.streamtube.app.data.model.PagedResult
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.prefs.K
 import com.streamtube.app.ui.ActivityHooks
@@ -46,6 +52,8 @@ import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.StreamTubeRoot
+import com.streamtube.app.ui.components.SaveToPlaylistSheet
+import com.streamtube.app.ui.components.rememberWatchLaterAction
 import com.streamtube.app.ui.screens.channel.ChannelScreen
 import com.streamtube.app.ui.screens.downloads.DownloadsScreen
 import com.streamtube.app.ui.screens.library.ChannelsScreen
@@ -60,14 +68,17 @@ import com.streamtube.app.ui.screens.settings.UpdateStatusRow
 import com.streamtube.app.ui.screens.settings.SettingsScreen
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.schabi.newpipe.extractor.Page
 
 /**
  * Robolectric's native graphics caches its JNI class table on first use; if that first use is
@@ -269,12 +280,14 @@ class ScreensTest {
         shot("library")
     }
 
+    private val zoo = VideoItem("jNQXAC9IVRw", "Me at the zoo", "jawed", thumbnail = "file:///zoo.jpg", durationSec = 19)
+    private val song = VideoItem("dQw4w9WgXcQ", "Never Gonna Give You Up", "Rick Astley", thumbnail = "file:///song.jpg", durationSec = 213)
+
     @Test fun watchLaterLinks() {
         val account = mutableStateOf<AccountInfo?>(AccountInfo("Alex", "@alex"))
         host { CompositionLocalProvider(LocalAccount provides account.value) { LibraryScreen() } }
         val card = compose.onNode(hasText("Watch later"))
         val device = compose.onNode(hasText("Watch later on this device"))
-        val video = VideoItem("jNQXAC9IVRw", "Me at the zoo", thumbnail = "")
         waitFor { exists("Watch later") }
         val inCarousel = hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
         card.assert(hasText("YouTube")).assert(inCarousel)
@@ -282,7 +295,7 @@ class ScreensTest {
         shot("library_signed_in")
         card.performClick()
 
-        runBlocking { c.library.addToPlaylist(AppDatabase.WATCH_LATER, video) }
+        runBlocking { c.library.addToPlaylist(AppDatabase.WATCH_LATER, zoo) }
         waitFor { exists("Watch later on this device") }
         card.assert(hasText("YouTube"))
         device.assert(hasText("1 video")).assert(!inCarousel)
@@ -290,11 +303,11 @@ class ScreensTest {
         device.performClick()
         org.junit.Assert.assertEquals(listOf("playlist:https://www.youtube.com/playlist?list=WL", "local:${AppDatabase.WATCH_LATER}"), opened)
 
-        runBlocking { c.library.removeFromPlaylist(AppDatabase.WATCH_LATER, video.id) }
+        runBlocking { c.library.removeFromPlaylist(AppDatabase.WATCH_LATER, zoo.id) }
         waitFor { !exists("Watch later on this device") }
         card.assert(hasText("YouTube"))
 
-        runBlocking { c.library.addToPlaylist(AppDatabase.WATCH_LATER, video) }
+        runBlocking { c.library.addToPlaylist(AppDatabase.WATCH_LATER, zoo) }
         waitFor { exists("Watch later on this device") }
         compose.runOnIdle { account.value = null }
         device.assertDoesNotExist()
@@ -305,33 +318,82 @@ class ScreensTest {
         org.junit.Assert.assertEquals(listOf("local:${AppDatabase.WATCH_LATER}"), opened)
     }
 
+    private val VideoItem.row get() = """{"playlistVideoRenderer":{"videoId":"$id","title":"$title","ownerText":"$channelName",
+        "lengthText":"$durationSec","thumbnail":{"thumbnails":[{"url":"$thumbnail"}]}}}"""
+
+    private fun watchLaterRepository(store: MemorySecureStore = watchLaterStore(), page: (String?) -> String) =
+        AccountRepository(store) { endpoint, _, _, body ->
+            val response = when (endpoint) {
+                "browse" -> page(buildJsonObject(body)["continuation"]?.jsonPrimitive?.content)
+                "browse/edit_playlist" -> """{"status":"STATUS_SUCCEEDED"}"""
+                else -> error(endpoint)
+            }
+            InnerTube.parse(response).jsonObject
+        }
+
     @Test fun watchLaterQueue() {
-        val account = mutableStateOf<AccountInfo?>(AccountInfo("Alex"))
-        val first = VideoItem("dQw4w9WgXcQ", "Never Gonna Give You Up", "Rick Astley", durationSec = 213)
-        val second = VideoItem("jNQXAC9IVRw", "Me at the zoo", "jawed", durationSec = 19)
-        host {
-            CompositionLocalProvider(LocalAccount provides account.value) {
-                WatchLaterScreen { page ->
-                    when {
-                        account.value?.name != "Alex" -> PagedResult(emptyList(), null)
-                        page == null -> PagedResult(listOf(first), Page("next"))
-                        else -> PagedResult(listOf(second), null)
-                    }
-                }
+        var requests = 0
+        val repository = watchLaterRepository { token ->
+            requests++
+            when (token) {
+                null -> """{"contents":[${song.row},{"nextContinuationData":{"continuation":"next"}}]}"""
+                "next" -> """{"continuationContents":[${song.row},{"nextContinuationData":{"continuation":"last"}}]}"""
+                "last" -> """{"continuationContents":[${zoo.row}]}"""
+                else -> error(token)
             }
         }
-        waitFor { exists(second.title) }
-        settle()
+        lateinit var nav: NavHostController
+        host {
+            nav = rememberNavController()
+            NavHost(navController = nav, startDestination = "watchLater") {
+                composable("watchLater") { WatchLaterScreen(repository = repository) }
+                composable("channel") { androidx.compose.material3.Text(text = "Channel") }
+            }
+        }
+        waitFor { exists(zoo.title) }
         shot("watch_later_youtube")
-        compose.onNode(hasText(second.title)).performClick()
-        org.junit.Assert.assertEquals(listOf("play:${second.id}"), opened)
-        org.junit.Assert.assertEquals(listOf(first, second), playedQueue)
-        compose.runOnIdle { account.value = AccountInfo("Sam") }
-        waitFor { exists("No videos yet") }
-        compose.onNode(hasText(first.title)).assertDoesNotExist()
-        compose.runOnIdle { account.value = null }
+        compose.onNode(hasText(zoo.title)).performClick()
+        org.junit.Assert.assertEquals(listOf("play:${zoo.id}"), opened)
+        org.junit.Assert.assertEquals(listOf(song, zoo), playedQueue)
+        compose.runOnIdle { nav.navigate("channel") }
+        compose.onNode(hasText(zoo.title)).assertDoesNotExist()
+        val web = requireNotNull(repository.web.value)
+        val edit = c.scope.launch { repository.setWatchLater(web, song.id, saved = false) }
+        waitFor { edit.isCompleted }
+        compose.runOnIdle { nav.popBackStack() }
+        compose.onNode(hasText(zoo.title)).assertExists()
+        compose.onNode(hasText(song.title)).assertDoesNotExist()
+        org.junit.Assert.assertEquals(3, requests)
+        runBlocking { repository.disconnectWeb() }
+        compose.onNode(hasText(zoo.title)).assertDoesNotExist()
         compose.onNode(hasText("Sign in")).performClick()
         org.junit.Assert.assertEquals("account", opened.last())
+    }
+
+    private fun showWatchLaterPicker(repository: AccountRepository) {
+        host {
+            CompositionLocalProvider(LocalAccount provides repository.web.value) {
+                val action = rememberWatchLaterAction(videoId = zoo.id, repository = repository)
+                SaveToPlaylistSheet(video = zoo, watchLater = action, onDismiss = {})
+            }
+        }
+    }
+
+    @Test fun watchLaterSavesStaySeparate() {
+        runBlocking { c.library.addToPlaylist(AppDatabase.WATCH_LATER, zoo) }
+        var response = """{"playlists":[]}"""
+        val repository = AccountRepository(watchLaterStore()) { _, _, _, _ -> InnerTube.parse(response).jsonObject }
+        showWatchLaterPicker(repository)
+        waitFor { exists("Retry Watch later") && exists("Watch later on this device") }
+        response = """{"playlistAddToOptionRenderer":{"playlistId":"WL","containsSelectedVideos":"NONE"}}"""
+        compose.onNode(hasText("Retry Watch later")).performClick()
+        waitFor { exists("Watch later on YouTube") }
+        response = """{"status":"STATUS_SUCCEEDED"}"""
+        compose.onNode(hasText("Watch later on YouTube")).performClick()
+        waitFor { "toast:Saved to Watch later on YouTube" in opened }
+        compose.onNode(hasText("Watch later on YouTube")).performClick()
+        waitFor { "toast:Removed from Watch later on YouTube" in opened }
+        org.junit.Assert.assertTrue(AppDatabase.WATCH_LATER in runBlocking { c.library.playlistsContaining(zoo.id) })
     }
 
     @Test fun history() {

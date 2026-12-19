@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,8 +61,9 @@ import kotlinx.coroutines.launch
 
 /** Long-press / three-dot menu of a video. */
 @Composable
-fun VideoMenuSheet(
+internal fun VideoMenuSheet(
     video: VideoItem,
+    watchLater: AccountWatchLaterAction?,
     playlistId: Long?,
     fromHistory: Boolean = false,
     onDismiss: () -> Unit,
@@ -86,8 +88,8 @@ fun VideoMenuSheet(
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             if (playlistId != null) {
                 val liked = playlistId == com.streamtube.app.data.db.AppDatabase.LIKED
-                val watchLater = playlistId == com.streamtube.app.data.db.AppDatabase.WATCH_LATER
-                val label = when { liked -> "Remove from Liked videos"; watchLater -> "Remove from $watchLaterTitle"; else -> "Remove from playlist" }
+                val localWatchLater = playlistId == AppDatabase.WATCH_LATER
+                val label = when { liked -> "Remove from Liked videos"; localWatchLater -> "Remove from $watchLaterTitle"; else -> "Remove from playlist" }
                 MenuItem(Icons.Outlined.Delete, label) {
                     c.scope.launch {
                         val msg = if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.None)
@@ -111,7 +113,12 @@ fun VideoMenuSheet(
                 c.player.setAudioOnly(true)
                 onDismiss()
             }
-            MenuItem(Icons.Outlined.WatchLater, "Save to $watchLaterTitle") {
+            if (watchLater != null) {
+                MenuItem(
+                    icon = Icons.Outlined.WatchLater, label = watchLater.state.menuLabel,
+                    enabled = watchLater.state.enabled, onClick = watchLater.onClick,
+                )
+            } else MenuItem(icon = Icons.Outlined.WatchLater, label = "Save to $watchLaterTitle") {
                 c.scope.launch {
                     val added = c.library.toggleWatchLater(video)
                     actions.toast(if (added) "Saved to $watchLaterTitle" else "Removed from $watchLaterTitle")
@@ -152,17 +159,24 @@ fun VideoMenuSheet(
 }
 
 @Composable
-fun MenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+fun MenuItem(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.38f)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Icon(icon, null)
         Spacer(Modifier.width(20.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
-/** Pick local playlists for a video, or create a new one. */
 @Composable
-fun SaveToPlaylistSheet(video: VideoItem, onDismiss: () -> Unit) {
+internal fun SaveToPlaylistSheet(
+    video: VideoItem,
+    watchLater: AccountWatchLaterAction?,
+    onDismiss: () -> Unit,
+) {
     val c = LocalContainer.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
@@ -173,6 +187,19 @@ fun SaveToPlaylistSheet(video: VideoItem, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Text("Save video to...", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         LazyColumn(Modifier.navigationBarsPadding()) {
+            if (watchLater != null) item {
+                val state = watchLater.state
+                val icon = when (state) {
+                    WatchLaterState.Saved -> Icons.Outlined.CheckBox
+                    WatchLaterState.Unsaved -> Icons.Outlined.CheckBoxOutlineBlank
+                    else -> Icons.Outlined.WatchLater
+                }
+                val label = when (state) {
+                    WatchLaterState.Saved, WatchLaterState.Unsaved -> "Watch later on YouTube"
+                    else -> state.menuLabel
+                }
+                MenuItem(icon = icon, label = label, enabled = state.enabled, onClick = watchLater.onClick)
+            }
             items(playlists.filter { it.id != AppDatabase.LIKED }, key = { it.id }) { p ->
                 val on = p.id in member
                 val name = if (p.id == AppDatabase.WATCH_LATER) localWatchLaterTitle() else p.name
@@ -188,7 +215,7 @@ fun SaveToPlaylistSheet(video: VideoItem, onDismiss: () -> Unit) {
                 ) {
                     Icon(if (on) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank, null, tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(20.dp))
-                    Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(text = name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text("${p.count}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

@@ -104,7 +104,7 @@ class PlaylistViewModel(private val c: AppContainer, private val url: String) : 
 fun PlaylistScreen(url: String) {
     val c = LocalContainer.current
     if (remember(url) { YouTubeRepository.isWatchLaterUrl(url) }) {
-        WatchLaterScreen(loadPage = c.account::watchLater)
+        WatchLaterScreen()
         return
     }
     val actions = LocalActions.current

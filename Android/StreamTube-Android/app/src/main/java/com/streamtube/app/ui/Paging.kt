@@ -20,8 +20,10 @@ data class ListState<T>(
     val error: String? = null,
     val moreError: String? = null,
     val endReached: Boolean = false,
-    val loaded: Boolean = false,
-)
+    val pageCount: Int = 0,
+) {
+    val loaded get() = pageCount > 0
+}
 
 /** First page, more pages and pull-to-refresh for one list from NewPipe. */
 class Pager<T>(
@@ -38,13 +40,13 @@ class Pager<T>(
     fun load(refresh: Boolean = false) {
         if (!refresh && (_state.value.loaded || _state.value.loading)) return
         job?.cancel()
-        _state.update { it.copy(loading = !refresh || it.items.isEmpty(), refreshing = refresh && it.items.isNotEmpty(), error = null, moreError = null) }
+        _state.update { it.copy(loading = !refresh || it.items.isEmpty(), refreshing = refresh && it.items.isNotEmpty(), loadingMore = false, error = null, moreError = null) }
         job = scope.launch {
             try {
                 val r = first()
                 next = r.nextPage
                 _state.value = ListState(
-                    items = r.items.distinctBy(dedupeKey), loaded = true,
+                    items = r.items.distinctBy(dedupeKey), pageCount = 1,
                     endReached = r.nextPage == null || !Page.isValid(r.nextPage),
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -68,7 +70,7 @@ class Pager<T>(
                     val keys = it.items.map(dedupeKey).toHashSet()
                     it.copy(
                         items = it.items + r.items.filter { x -> keys.add(dedupeKey(x)) },
-                        loadingMore = false,
+                        loadingMore = false, pageCount = it.pageCount + 1,
                         endReached = r.nextPage == null || !Page.isValid(r.nextPage),
                     )
                 }
@@ -78,6 +80,11 @@ class Pager<T>(
                 _state.update { it.copy(loadingMore = false, moreError = describe(e)) }
             }
         }
+    }
+
+    fun remove(key: Any) {
+        _state.update { state -> state.copy(items = state.items.filterNot { dedupeKey(it) == key }) }
+        if (state.value.loading || state.value.refreshing || state.value.loadingMore) load(refresh = true)
     }
 
     fun retryMore() {

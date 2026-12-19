@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -82,6 +83,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,8 +99,10 @@ import com.streamtube.app.data.model.VideoDetails
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
+import com.streamtube.app.ui.LocalAccount
 import com.streamtube.app.ui.LocalActions
-import com.streamtube.app.ui.localWatchLaterTitle
+import com.streamtube.app.ui.components.rememberWatchLaterAction
+import com.streamtube.app.ui.components.WatchLaterState
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.components.Avatar
 import com.streamtube.app.ui.components.ErrorState
@@ -157,7 +161,9 @@ fun WatchDetails(
     // Light up like / subscribe while the creator asks for it (and a moment after).
     val cue = remember(cues, progress.positionMs / 500) { cues.firstOrNull { progress.positionMs in it.startMs..(it.endMs + 1500) } }
     LaunchedEffect(vm) { vm.messages.collect { actions.toast(it) } }
-    val watchLater by vm.inWatchLater.collectAsState()
+    val account = LocalAccount.current
+    var checkWatchLater by remember(v.id, account) { mutableStateOf(false) }
+    val action = rememberWatchLaterAction(videoId = v.id, checkMembership = checkWatchLater)
     val commentsCtrl by vm.comments.collectAsState()
     val branding = rememberBranding(v)
     val listState = rememberLazyListState()
@@ -224,10 +230,22 @@ fun WatchDetails(
                 if (!v.isLive) item { ActionPill(Icons.Outlined.Download, "Download", onClick = onDownload) }
                 item { ActionPill(Icons.AutoMirrored.Filled.PlaylistAdd, "Save", onClick = onSave) }
                 item {
-                    val title = localWatchLaterTitle()
-                    ActionPill(if (watchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater, if (watchLater) "Saved" else title) {
-                        actions.toast(if (!watchLater) "Saved to $title" else "Removed from $title")
-                        vm.toggleWatchLater(v)
+                    if (action != null) {
+                        LaunchedEffect(v.id, account) { checkWatchLater = true }
+                        ActionPill(
+                            icon = if (action.state == WatchLaterState.Saved) Icons.Filled.WatchLater else Icons.Outlined.WatchLater,
+                            label = action.state.pillLabel, modifier = Modifier.widthIn(min = 132.dp),
+                            enabled = action.state.enabled, onClick = action.onClick,
+                        )
+                    } else {
+                        val watchLater by vm.inWatchLater.collectAsState()
+                        ActionPill(
+                            icon = if (watchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater,
+                            label = WatchLaterState.from(watchLater).pillLabel,
+                        ) {
+                            actions.toast(if (!watchLater) "Saved to Watch later" else "Removed from Watch later")
+                            vm.toggleWatchLater(v)
+                        }
                     }
                 }
                 if (!v.isLive) item {
@@ -279,12 +297,21 @@ fun WatchDetails(
 private val PillHeight = 36.dp
 
 @Composable
-private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = false, mirrorIcon: Boolean = false, onClick: () -> Unit) {
+private fun ActionPill(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    mirrorIcon: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val extra = StreamTubeTheme.extra
     val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primaryContainer else extra.chip, label = "pillBg")
     Row(
-        Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2)).background(bg)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        modifier = modifier.height(PillHeight).alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(PillHeight / 2)).background(bg)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(20.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })

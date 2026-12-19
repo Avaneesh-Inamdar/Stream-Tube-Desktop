@@ -12,8 +12,10 @@ import com.streamtube.app.data.model.PagedResult
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.net.Http
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,7 +23,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -33,9 +37,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.Page
 import java.io.IOException
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
-data class AccountInfo(val name: String, val handle: String? = null, val avatar: String? = null)
+class AccountInfo(val name: String, val handle: String? = null, val avatar: String? = null)
 
 /** A code for the user to approve at youtube.com/activate. */
 class DeviceCode(val deviceCode: String, val userCode: String, val intervalSec: Int, val expiresInSec: Int) {
@@ -65,7 +70,10 @@ private data class Stored(val tv: TvSession? = null, val web: WebSession? = null
  *
  * Secrets stay in [SecureStore]; nothing here logs or exports them.
  */
-class AccountRepository(private val store: SecureStore) {
+class AccountRepository(
+    private val store: SecureStore,
+    private val playlistCall: suspend (String, InnerTube.Client, InnerTubeAuth, JsonObjectBuilder.() -> Unit) -> JsonObject = InnerTube::call,
+) {
     private val lock = Mutex()
     private var stored: Stored = load()
 
@@ -282,18 +290,73 @@ class AccountRepository(private val store: SecureStore) {
     private suspend fun historyReader(): Pair<InnerTube.Client, InnerTubeAuth>? =
         webAuth()?.let { InnerTube.Client.WEB to it } ?: tvAuth()?.let { InnerTube.Client.TV to it }
 
-    suspend fun watchLater(page: Page? = null): PagedResult<VideoItem> {
-        val (client, auth) = historyReader() ?: error("Sign in to see Watch later.")
-        val token = page?.url
+    private val pendingWatchLaterEdits = ConcurrentHashMap.newKeySet<Pair<AccountInfo, String>>()
+    private val _watchLaterEdit = MutableSharedFlow<WatchLaterEdit>()
+    internal val watchLaterEdit = _watchLaterEdit.asSharedFlow()
+
+    private suspend fun watchLaterRequest(
+        endpoint: String,
+        account: AccountInfo,
+        body: JsonObjectBuilder.() -> Unit,
+    ): JsonObject {
+        fun checkAccount() {
+            val current = stored
+            check(account === (current.web?.account ?: current.tv?.account)) { "Your YouTube account changed. Try again." }
+        }
+        checkAccount()
+        val (client, auth) = historyReader() ?: throw WatchLaterSignInRequired()
+        checkAccount()
         val response = try {
-            InnerTube.call("browse", client, auth) {
-                if (token == null) put("browseId", "VLWL") else put("continuation", token)
-            }
+            playlistCall(endpoint, client, auth, body)
         } catch (e: InnerTube.ApiException) {
-            if (e.status == 401 || e.status == 403) error("Sign in again to see Watch later.")
+            if (e.status == 401 || e.status == 403) throw WatchLaterSignInRequired()
             throw e
         }
+        checkAccount()
+        if (loggedOut(response)) throw WatchLaterSignInRequired()
+        return response
+    }
+
+    suspend fun watchLater(account: AccountInfo, page: Page? = null): PagedResult<VideoItem> {
+        val token = page?.url
+        val response = watchLaterRequest("browse", account) {
+            if (token == null) put("browseId", "VLWL") else put("continuation", token)
+        }
         return withContext(Dispatchers.Default) { parseWatchLater(response, token) }
+    }
+
+    suspend fun inWatchLater(account: AccountInfo, videoId: String): Boolean {
+        val response = watchLaterRequest("playlist/get_add_to_playlist", account) {
+            putJsonArray("videoIds") { add(videoId) }
+        }
+        return withContext(Dispatchers.Default) {
+            val option = J.findAll(response, "playlistAddToOptionRenderer").firstOrNull { J.str(it["playlistId"]) == "WL" }
+            when (J.str(option["containsSelectedVideos"])) {
+                "ALL" -> true
+                "NONE" -> false
+                else -> error("YouTube couldn't check Watch later.")
+            }
+        }
+    }
+
+    suspend fun setWatchLater(account: AccountInfo, videoId: String, saved: Boolean) {
+        val key = account to videoId
+        check(pendingWatchLaterEdits.add(key)) { "Watch later is already updating for this video." }
+        try {
+            val response = watchLaterRequest("browse/edit_playlist", account) {
+                put("playlistId", "WL")
+                putJsonArray("actions") {
+                    addJsonObject {
+                        put("action", if (saved) "ACTION_ADD_VIDEO" else "ACTION_REMOVE_VIDEO_BY_VIDEO_ID")
+                        put(if (saved) "addedVideoId" else "removedVideoId", videoId)
+                    }
+                }
+            }
+            check(J.str(response["status"]) == "STATUS_SUCCEEDED") { "YouTube couldn't update Watch later." }
+            _watchLaterEdit.emit(WatchLaterEdit(account, videoId, saved))
+        } finally {
+            pendingWatchLaterEdits.remove(key)
+        }
     }
 
     /** The channels the account follows (the per-channel tabs of the TV subscriptions page). */
@@ -324,7 +387,7 @@ class AccountRepository(private val store: SecureStore) {
             val r = InnerTube.call("browse", client, auth) {
                 if (token != null) put("continuation", token) else put("browseId", "FEhistory")
             }
-            if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
+            if (pageIdx == 0 && client == InnerTube.Client.WEB && loggedOut(r)) {
                 throw IOException("YouTube refused the Google session. Sign in again.")
             }
             val page = Items.collect(r)
@@ -395,6 +458,11 @@ class AccountRepository(private val store: SecureStore) {
 
         fun hasLogin(c: Map<String, String>) =
             (c.containsKey("SAPISID") || c.containsKey("__Secure-3PAPISID")) && (c.containsKey("SID") || c.containsKey("__Secure-3PSID"))
+
+        internal const val WATCH_LATER_SIGN_IN_REQUIRED = "Sign in again to see Watch later."
+
+        private fun loggedOut(response: JsonElement) =
+            J.bool(J.at(response, "/responseContext/mainAppWebResponseContext/loggedOut")) == true
 
         /** The queries of a suggestqueries answer: `["", [["query", 0, …], …], …]`, possibly behind a JSONP wrapper. */
         internal fun parseSuggestions(text: String): List<String> {
