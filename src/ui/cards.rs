@@ -652,6 +652,12 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
 }
 
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
+    shorts_card_with(v, width, MenuExtra::default(), cx)
+}
+
+/// A Shorts card; `extra` items go into its menu.
+pub fn shorts_card_with(v: &VideoItem, width: Pixels, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
+    let extra = extra.into();
     let p = pal(cx);
     let (title, thumb) = branded(v, cx);
     let route = if store::settings_snapshot().shorts_in_player {
@@ -670,7 +676,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         .cursor_pointer()
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
-        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
+        .on_mouse_down(MouseButton::Right, right_click_menu(v, extra.clone()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -693,7 +699,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
                         .child(video_title(SharedString::from(format!("sct-{}", v.id)), title).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
                         .when_some(v.views_text.clone(), |d, vt| d.child(div().text_xs().text_color(p.text2).child(vt))),
                 )
-                .child(more_button(SharedString::from(format!("sm-{}", v.id)), v, cx)),
+                .child(more_button_with(SharedString::from(format!("sm-{}", v.id)), v, extra, cx)),
         )
         .into_any_element()
 }

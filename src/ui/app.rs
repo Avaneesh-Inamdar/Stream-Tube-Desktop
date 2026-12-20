@@ -2820,6 +2820,10 @@ impl AppView {
                 self.remember_tab_video(&id, cx);
             }
             self.forward.push((cur_r, cur_p));
+            // back on History after watching: bring YouTube's list up to date
+            if self.route == Route::History {
+                super::history::refresh_current(cx, true);
+            }
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
             }

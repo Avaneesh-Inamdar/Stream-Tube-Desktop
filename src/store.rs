@@ -898,6 +898,23 @@ pub struct HistoryEntry {
     pub duration: f64,
 }
 
+/// A Short played in the watch page comes back without `is_short`: it stays a Short.
+const HISTORY_ADD: &str = "INSERT INTO history(video_id, json, watched_at) VALUES (?1, ?2, ?3)
+     ON CONFLICT(video_id) DO UPDATE SET watched_at=excluded.watched_at,
+         json=CASE WHEN json_extract(history.json, '$.is_short') THEN json_set(excluded.json, '$.is_short', json('true'))
+              ELSE excluded.json END";
+
+static HISTORY_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Changes whenever the watch history list does, so pages can keep what they read.
+pub fn history_revision() -> u64 {
+    HISTORY_REVISION.load(Ordering::Relaxed)
+}
+
+fn history_changed() {
+    HISTORY_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
 pub fn history_add(v: &VideoItem) {
     if crate::incognito::active() || !settings_snapshot().history_enabled {
         return;
@@ -907,12 +924,12 @@ pub fn history_add(v: &VideoItem) {
         let mut conn = db().lock();
         let tx = conn.transaction()?;
         tx.execute(
-            "INSERT INTO history(video_id, json, watched_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(video_id) DO UPDATE SET json=excluded.json, watched_at=excluded.watched_at",
+            HISTORY_ADD,
             params![v.id, j, crate::api::json::now()],
         )?;
         tx.execute("UPDATE history_sync SET removed=0 WHERE video_id=?1 AND removed<>0", [&v.id])?;
         tx.commit()?;
+        history_changed();
         Ok(())
     })();
     if let Err(error) = result {
@@ -935,6 +952,7 @@ pub fn history_fill_details(v: &VideoItem) {
     ) {
         eprintln!("streamtube: could not update watch history: {error}");
     }
+    history_changed();
 }
 
 fn migrate_history_sync(conn: &Connection) {
@@ -1030,6 +1048,15 @@ pub fn history_list(query: &str, limit: usize) -> Vec<HistoryEntry> {
     .collect()
 }
 
+/// The videos the watch history has saved as Shorts.
+pub fn history_short_ids() -> std::collections::HashSet<String> {
+    let conn = db().lock();
+    let Ok(mut st) = conn.prepare("SELECT video_id FROM history WHERE json_extract(json, '$.is_short')") else {
+        return Default::default();
+    };
+    st.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+}
+
 /// video_id -> (progress, duration)
 pub fn progress_map() -> HashMap<String, (f64, f64)> {
     let conn = db().lock();
@@ -1083,7 +1110,9 @@ pub fn history_merge_remote(
     if history_recording_revision() != Some(recording_revision) {
         return Ok(());
     }
-    merge_remote_history(&mut db().lock(), &account.to_string(), entries, protected_video, requested_at, offset)
+    merge_remote_history(&mut db().lock(), &account.to_string(), entries, protected_video, requested_at, offset)?;
+    history_changed();
+    Ok(())
 }
 
 fn merge_remote_history(
@@ -1222,6 +1251,7 @@ pub(crate) fn try_history_remove(video_id: &str) -> Result<()> {
     )?;
     tx.execute("DELETE FROM history WHERE video_id=?1", [video_id])?;
     tx.commit()?;
+    history_changed();
     Ok(())
 }
 
@@ -1237,6 +1267,7 @@ pub fn history_clear() {
         )?;
         tx.execute("DELETE FROM history", [])?;
         tx.commit()?;
+        history_changed();
         Ok(())
     })();
     if let Err(error) = result {
@@ -1257,12 +1288,27 @@ mod history_merge_tests {
             video: VideoItem { id: VIDEO_ID.into(), duration_secs: Some(600), ..Default::default() },
             progress: seconds.map(|seconds| Position { seconds, precision: 1.0 }),
             removal_token: None,
+            day: None,
         }
     }
 
     fn progress(conn: &Connection) -> Option<f64> {
         conn.query_row("SELECT progress FROM history WHERE video_id=?1", [VIDEO_ID], |row| row.get(0))
             .optional().unwrap()
+    }
+
+    #[test]
+    fn a_short_watched_again_in_the_watch_page_stays_a_short() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        let add = |v: &VideoItem, at: i64| conn.execute(HISTORY_ADD, params![v.id, serde_json::to_string(v).unwrap(), at]).unwrap();
+        let short = VideoItem { id: VIDEO_ID.into(), is_short: true, ..Default::default() };
+        add(&short, 1);
+        add(&VideoItem { title: "Full details".into(), is_short: false, ..short.clone() }, 2);
+        let (json, at): (String, i64) = conn.query_row("SELECT json, watched_at FROM history", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let saved: VideoItem = serde_json::from_str(&json).unwrap();
+        assert!(saved.is_short);
+        assert_eq!((saved.title.as_str(), at), ("Full details", 2));
     }
 
     #[test]
