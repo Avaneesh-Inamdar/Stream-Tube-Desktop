@@ -48,7 +48,7 @@ internal fun WatchLaterScreen(repository: AccountRepository = LocalContainer.cur
                     val moreError = state.moreFailure
                     when {
                         error != null -> item { WatchLaterError(error = error, onRetry = refresh) }
-                        !state.loaded -> items(6) { VideoRowSkeleton() }
+                        !state.loaded || state.loading -> items(6) { VideoRowSkeleton() }
                         state.items.isEmpty() && state.endReached -> item {
                             StateMessage(
                                 icon = Icons.Outlined.WatchLater, title = stringResource(R.string.playlist_empty),

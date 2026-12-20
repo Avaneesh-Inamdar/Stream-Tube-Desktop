@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.streamtube.app.data.account.AccountInfo
 import com.streamtube.app.data.account.AccountRepository
+import com.streamtube.app.data.account.WatchLaterCover
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.ui.Pager
 import kotlinx.coroutines.coroutineScope
@@ -21,18 +22,33 @@ internal class WatchLaterViewModel(repository: AccountRepository) : ViewModel() 
             repository.account.distinctUntilChanged().onEach { playlist.value = null }.collectLatest { account ->
                 if (account == null) return@collectLatest
                 coroutineScope {
+                    var total: Long? = null
                     val pager = Pager(
                         scope = this,
-                        first = { repository.watchLater(account) },
-                        more = { token -> repository.watchLater(account, token) },
+                        first = { repository.watchLater(account).also { total = it.totalCount } },
+                        more = { token -> repository.watchLater(account, token).also { total = total ?: it.totalCount } },
                         dedupeKey = { it.id },
                     )
+                    launch {
+                        pager.state.collect { state ->
+                            if (!state.loaded || state.loading || state.refreshing || state.error != null) return@collect
+                            val count = total ?: if (state.endReached) state.items.size.toLong() else -1L
+                            val first = state.items.firstOrNull()
+                            repository.updateWatchLaterCover(account) {
+                                if (first == null || first.thumbnail.isBlank()) WatchLaterCover.countOnly(count)
+                                else WatchLaterCover(first.id, first.thumbnail, count)
+                            }
+                        }
+                    }
                     playlist.value = account to pager
                     pager.load()
                     repository.watchLaterEdit.collect { edit ->
                         if (edit.account === account) {
                             if (edit.saved) pager.load(refresh = true)
-                            else pager.remove(edit.videoId)
+                            else {
+                                total = total?.minus(1)?.coerceAtLeast(-1L)
+                                pager.remove(edit.videoId)
+                            }
                         }
                     }
                 }

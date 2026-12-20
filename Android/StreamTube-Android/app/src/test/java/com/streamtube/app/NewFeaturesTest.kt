@@ -2,6 +2,8 @@ package com.streamtube.app
 
 import com.streamtube.app.data.CallsToAction
 import com.streamtube.app.data.account.AccountRepository
+import com.streamtube.app.data.account.MemorySecureStore
+import com.streamtube.app.data.account.WatchLaterCover
 import com.streamtube.app.data.account.WatchLaterEdit
 import com.streamtube.app.data.account.WatchLaterSignInRequired
 import com.streamtube.app.data.innertube.InnerTube
@@ -98,7 +100,12 @@ class NewFeaturesTest {
         expectRequest("playlist/get_add_to_playlist", """{"videoIds":["id"]}""")
 
         response = """{"status":"STATUS_SUCCEEDED"}"""
+        val cover = WatchLaterCover("first", "private-thumbnail", 5)
+        repo.updateWatchLaterCover(user) { cover }
         repo.setWatchLater(user, "id", saved = true)
+        val added = requireNotNull(repo.watchLaterCover.value)
+        assertEquals(VideoItem.thumbnailFor("id"), added.thumbnail)
+        assertEquals(WatchLaterCover("id", added.thumbnail, 6), AccountRepository(store).watchLaterCover.value)
         expectRequest("browse/edit_playlist", """{"playlistId":"WL","actions":[{"action":"ACTION_ADD_VIDEO","addedVideoId":"id"}]}""")
         response = """{"playlists":[{"playlistAddToOptionRenderer":{"playlistId":"WL","containsSelectedVideos":"ALL"}}]}"""
         assertTrue(repo.inWatchLater(user, "id"))
@@ -106,12 +113,84 @@ class NewFeaturesTest {
         response = """{"status":"STATUS_FAILED"}"""
         val failure = runCatching { repo.setWatchLater(user, "id", saved = false) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
+        assertEquals(added, repo.watchLaterCover.value)
 
         response = """{"status":"STATUS_SUCCEEDED"}"""
         repo.setWatchLater(user, "id", saved = false)
+        assertEquals(cover, repo.watchLaterCover.value)
+        assertEquals(cover, AccountRepository(store).watchLaterCover.value)
         expectRequest("browse/edit_playlist", """{"playlistId":"WL","actions":[{"action":"ACTION_REMOVE_VIDEO_BY_VIDEO_ID","removedVideoId":"id"}]}""")
         observer.cancelAndJoin()
         assertEquals(listOf(WatchLaterEdit(user, "id", true), WatchLaterEdit(user, "id", false)), edits)
+    }
+
+    private fun editableWatchLater(store: MemorySecureStore = watchLaterStore()) =
+        AccountRepository(store) { _, _, _, _ -> InnerTube.parse("""{"status":"STATUS_SUCCEEDED"}""").jsonObject }
+
+    @Test fun watchLaterUndoRespectsInterveningRemovals() = runBlocking {
+        val store = watchLaterStore()
+        val repo = editableWatchLater(store)
+        val user = requireNotNull(repo.web.value)
+        val cover = WatchLaterCover("first", "private-thumbnail", 5)
+        repo.updateWatchLaterCover(user) { cover }
+
+        repo.setWatchLater(user, "id", saved = true)
+        repo.setWatchLater(user, "other", saved = false)
+        repo.setWatchLater(user, "id", saved = false)
+        assertEquals(cover.copy(count = 4), repo.watchLaterCover.value)
+
+        repo.setWatchLater(user, "id", saved = true)
+        repo.setWatchLater(user, "first", saved = false)
+        assertEquals(WatchLaterCover("id", VideoItem.thumbnailFor("id"), 4), repo.watchLaterCover.value)
+        repo.setWatchLater(user, "id", saved = false)
+        assertEquals(WatchLaterCover(count = 3), repo.watchLaterCover.value)
+        val restored = editableWatchLater(store)
+        assertEquals(WatchLaterCover(count = 3), restored.watchLaterCover.value)
+        restored.setWatchLater(requireNotNull(restored.web.value), "id", saved = true)
+        assertEquals(WatchLaterCover("id", VideoItem.thumbnailFor("id"), 4), AccountRepository(store).watchLaterCover.value)
+    }
+
+    @Test fun watchLaterUndoKeepsUnknownCountsUnknown() = runBlocking {
+        val repo = editableWatchLater()
+        val user = requireNotNull(repo.web.value)
+
+        repo.setWatchLater(user, "first", saved = true)
+        repo.setWatchLater(user, "id", saved = true)
+        assertEquals(VideoItem.thumbnailFor("id"), repo.watchLaterCover.value?.thumbnail)
+        assertEquals(-1L, repo.watchLaterCover.value?.count)
+        repo.setWatchLater(user, "id", saved = false)
+        assertEquals(WatchLaterCover("first", VideoItem.thumbnailFor("first"), -1), repo.watchLaterCover.value)
+        repo.setWatchLater(user, "first", saved = false)
+        assertNull(repo.watchLaterCover.value)
+    }
+
+    @Test fun watchLaterCoverFollowsTheSessionEvenWhenNamesMatch() = runBlocking {
+        val store = MemorySecureStore().apply {
+            write("""{
+                "web":{"cookies":{},"account":{"name":"Alex"}},
+                "tv":{"accessToken":"token","refreshToken":"refresh","expiresAt":9223372036854775807,
+                    "account":{"name":"Alex"},"watchLaterCover":{"videoId":"tv","thumbnail":"image","count":2}}
+            }""")
+        }
+        val repo = AccountRepository(store)
+        val web = requireNotNull(repo.web.value)
+        assertNull(repo.watchLaterCover.value)
+        val cover = WatchLaterCover("web", "thumbnail", 7)
+        repo.updateWatchLaterCover(web) { cover.copy(previous = WatchLaterCover("old", "image", 6)) }
+        repo.updateWatchLaterCover(web) { cover }
+        assertEquals(cover, repo.watchLaterCover.value)
+        val restored = AccountRepository(store)
+        assertEquals(cover, restored.watchLaterCover.value)
+        val oldAccount = requireNotNull(restored.web.value)
+        restored.disconnectWeb()
+        restored.updateWatchLaterCover(oldAccount) { cover }
+        assertEquals(WatchLaterCover("tv", "image", 2), restored.watchLaterCover.value)
+        val tv = requireNotNull(restored.tv.value)
+        restored.updateWatchLaterCover(tv) { null }
+        val cleared = AccountRepository(store)
+        assertNull(cleared.web.value)
+        assertEquals("Alex", cleared.tv.value?.name)
+        assertNull(cleared.watchLaterCover.value)
     }
 
     @Test fun watchLaterRejectsConcurrentEditsToTheSameVideo() = runTest {
@@ -156,6 +235,25 @@ class NewFeaturesTest {
         assertThrows(WatchLaterSignInRequired::class.java) { runBlocking { repo.watchLater(account) } }
         assertThrows(WatchLaterSignInRequired::class.java) { runBlocking { repo.inWatchLater(account, "id") } }
         assertThrows(WatchLaterSignInRequired::class.java) { runBlocking { repo.setWatchLater(account, "id", saved = true) } }
+        assertNull(repo.watchLaterCover.value)
+    }
+
+    @Test fun watchLaterCountsOnlyExactVideoTotalsInPlaylistHeaders() {
+        fun total(header: String) = parseWatchLater(InnerTube.parse("""
+            {"header":$header,"contents":{"playlistVideoListRenderer":{"contents":[
+                {"playlistVideoRenderer":{"videoId":"first"}},
+                {"nextContinuationData":{"continuation":"next"}}
+            ]}}}
+        """)).totalCount
+
+        assertEquals(1234L, total("""{"pageHeaderRenderer":{"metadataParts":[
+            {"text":{"content":"26,532 views"}},{"text":{"content":"1,234 videos"}}
+        ]}}"""))
+        assertEquals(37L, total("""{"playlistHeaderRenderer":{"numVideosText":{"runs":[{"text":"37"},{"text":" videos"}]}}}"""))
+        assertEquals(1234L, total("""{"playlistHeaderRenderer":{"numVideosText":{"simpleText":"1,234"}}}"""))
+        assertNull(total("""{"pageHeaderRenderer":{"metadataParts":[
+            {"text":{"content":"123 views"}},{"text":{"content":"1.2K videos"}},{"text":{"content":"2026"}}
+        ]}}"""))
     }
 
     @Test fun watchLaterReadsOnlyThePlaylistAndFollowsWebCommands() {
@@ -181,16 +279,20 @@ class NewFeaturesTest {
             ]}}]}
         """), first.nextPage?.url)
         assertEquals(listOf("c"), more.items.map { it.id })
+        assertEquals(-1L, more.totalCount)
         assertNull(more.nextPage)
     }
 
     @Test fun watchLaterReadsTvTilesAndContinuation() {
         val first = parseWatchLater(InnerTube.parse("""
-            {"contents":{"gridRenderer":{"items":[
+            {"contents":{"tvBrowseRenderer":{"content":{"entityMetadataRenderer":{"lines":[{"lineRenderer":{"items":[
+                {"lineItemRenderer":{"text":"3:47"}},{"lineItemRenderer":{"text":"2 345 видео"}}
+            ]}}]},"gridRenderer":{"items":[
                 {"tileRenderer":{"contentType":"TILE_CONTENT_TYPE_VIDEO","contentId":"first",
                     "metadata":{"tileMetadataRenderer":{"title":"First video"}}}}
-            ],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}}
+            ],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}}}}
         """))
+        assertEquals(2345L, first.totalCount)
         assertEquals("first", first.items.single().id)
         assertEquals("more", first.nextPage?.url)
         val more = parseWatchLater(InnerTube.parse("""

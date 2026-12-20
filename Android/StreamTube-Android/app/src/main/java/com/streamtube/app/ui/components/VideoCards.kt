@@ -347,6 +347,7 @@ fun PlaylistRow(playlist: PlaylistItem, modifier: Modifier = Modifier) {
 
 @Composable
 internal fun PlaylistCover(
+    count: Long?,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(8.dp),
     content: @Composable BoxScope.() -> Unit,
@@ -354,22 +355,31 @@ internal fun PlaylistCover(
     Column(modifier = modifier) {
         Box(modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)))
         Spacer(modifier = Modifier.height(2.dp))
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape), content = content)
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(shape)) {
+            content()
+            if (count != null) PlaylistBadge(count = count)
+        }
     }
 }
 
 /** A playlist thumbnail with YouTube's stacked look and a video-count badge. */
 @Composable
 fun PlaylistThumb(url: String?, count: Long, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
-    PlaylistCover(modifier = modifier, shape = shape) {
-        val extra = StreamTubeTheme.extra
-        AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(extra.skeleton))
-        Row(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(extra.badge).padding(horizontal = 4.dp, vertical = 1.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(imageVector = Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
-            if (count >= 0) { Spacer(modifier = Modifier.width(2.dp)); Text(text = "$count", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+    PlaylistCover(count = count, modifier = modifier, shape = shape) {
+        AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().background(StreamTubeTheme.extra.skeleton))
+    }
+}
+
+@Composable
+private fun BoxScope.PlaylistBadge(count: Long) {
+    Row(
+        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(StreamTubeTheme.extra.badge).padding(horizontal = 4.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(imageVector = Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
+        if (count >= 0) {
+            Spacer(modifier = Modifier.width(2.dp))
+            Text(text = "$count", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

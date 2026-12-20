@@ -40,6 +40,7 @@ import coil3.request.crossfade
 import com.streamtube.app.data.account.AccountInfo
 import com.streamtube.app.data.account.AccountRepository
 import com.streamtube.app.data.account.MemorySecureStore
+import com.streamtube.app.data.account.WatchLaterCover
 import com.streamtube.app.data.innertube.InnerTube
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.db.DownloadEntity
@@ -343,6 +344,7 @@ class ScreensTest {
 
     private val VideoItem.row get() = """{"playlistVideoRenderer":{"videoId":"$id","title":"$title","ownerText":"$channelName",
         "lengthText":"$durationSec","thumbnail":{"thumbnails":[{"url":"$thumbnail"}]}}}"""
+    private val emptyPlaylist = """{"contents":{"playlistVideoListRenderer":{"contents":[]}}}"""
     private val loggedOut = """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"""
 
     private fun watchLaterRepository(store: MemorySecureStore = watchLaterStore(), page: (String?) -> String) =
@@ -369,6 +371,59 @@ class ScreensTest {
         org.junit.Assert.assertEquals(listOf("account"), opened)
     }
 
+    @Test fun watchLaterCardUsesTheOpenedPlaylistForThisSignInOnly() {
+        val store = watchLaterStore(withTv = true)
+        var requests = 0
+        val repository = watchLaterRepository(store) {
+            when (++requests) {
+                1 -> """{"header":{"playlistHeaderRenderer":{"numVideosText":"52"}},"contents":[${zoo.row},${song.row}]}"""
+                2 -> """{"header":{"playlistHeaderRenderer":{"numVideosText":"51"}},"contents":[${zoo.row}]}"""
+                else -> emptyPlaylist
+            }
+        }
+        lateinit var nav: NavHostController
+        val navigate = object : AppActions by actions {
+            override fun openPlaylist(url: String) = nav.navigate("watchLater")
+        }
+        host {
+            nav = rememberNavController()
+            val active by repository.account.collectAsState(initial = null)
+            CompositionLocalProvider(LocalAccount provides active, LocalActions provides navigate) {
+                NavHost(navController = nav, startDestination = "library") {
+                    composable("library") { LibraryScreen(repository = repository) }
+                    composable("watchLater") { WatchLaterScreen(repository = repository) }
+                }
+            }
+        }
+        val card = compose.onNode(hasText("Watch later"))
+        waitFor { exists("YouTube", substring = false) }
+        card.assert(hasText("YouTube")).assert(!hasText("52")).performClick()
+        waitFor { exists(song.title) && repository.watchLaterCover.value?.count == 52L }
+        val web = requireNotNull(repository.web.value)
+        c.scope.launch { repository.setWatchLater(web, song.id, saved = false) }
+        waitFor { !exists(song.title) }
+        compose.runOnIdle { nav.popBackStack() }
+        waitFor { exists("YouTube", substring = false) }
+        card.assert(hasText("51"))
+        val restored = AccountRepository(store)
+        org.junit.Assert.assertEquals(WatchLaterCover(zoo.id, zoo.thumbnail, 51), restored.watchLaterCover.value)
+        c.scope.launch { repository.setWatchLater(web, zoo.id, saved = false) }
+        waitFor { exists("50", substring = false) }
+        card.assert(hasText("50"))
+        shot("watch_later_count_only")
+        c.scope.launch { repository.setWatchLater(web, zoo.id, saved = true) }
+        waitFor { exists("51", substring = false) }
+        org.junit.Assert.assertEquals(1, requests)
+        card.performClick()
+        waitFor { exists(zoo.title) }
+        runBlocking { repository.disconnectWeb() }
+        waitFor { exists("No videos yet") }
+        compose.onNode(hasText(zoo.title)).assertDoesNotExist()
+        compose.runOnIdle { nav.popBackStack() }
+        waitFor { exists("YouTube", substring = false) }
+        card.assert(hasText("YouTube")).assert(!hasText("51"))
+    }
+
     @Test fun watchLaterQueue() {
         var requests = 0
         val repository = watchLaterRepository { token ->
@@ -388,7 +443,8 @@ class ScreensTest {
                 composable("channel") { androidx.compose.material3.Text(text = "Channel") }
             }
         }
-        waitFor { exists(zoo.title) }
+        waitFor { exists(zoo.title) && repository.watchLaterCover.value?.count == 2L }
+        org.junit.Assert.assertEquals(WatchLaterCover(song.id, song.thumbnail, 2), repository.watchLaterCover.value)
         shot("watch_later_youtube")
         compose.onNode(hasText(zoo.title)).performClick()
         org.junit.Assert.assertEquals(listOf("play:${zoo.id}"), opened)
@@ -396,16 +452,33 @@ class ScreensTest {
         compose.runOnIdle { nav.navigate("channel") }
         compose.onNode(hasText(zoo.title)).assertDoesNotExist()
         val web = requireNotNull(repository.web.value)
-        val edit = c.scope.launch { repository.setWatchLater(web, song.id, saved = false) }
-        waitFor { edit.isCompleted }
+        c.scope.launch { repository.setWatchLater(web, song.id, saved = false) }
+        waitFor { repository.watchLaterCover.value?.videoId == zoo.id }
         compose.runOnIdle { nav.popBackStack() }
         compose.onNode(hasText(zoo.title)).assertExists()
         compose.onNode(hasText(song.title)).assertDoesNotExist()
         org.junit.Assert.assertEquals(3, requests)
+        org.junit.Assert.assertEquals(WatchLaterCover(zoo.id, zoo.thumbnail, 1), repository.watchLaterCover.value)
         runBlocking { repository.disconnectWeb() }
         compose.onNode(hasText(zoo.title)).assertDoesNotExist()
         compose.onNode(hasText("Sign in")).performClick()
         org.junit.Assert.assertEquals("account", opened.last())
+    }
+
+    @Test fun watchLaterFirstSaveKeepsItsCoverWhenRefreshFails() {
+        var response = emptyPlaylist
+        val repository = watchLaterRepository { response }
+        host { WatchLaterScreen(repository = repository) }
+        waitFor { exists("No videos yet") && repository.watchLaterCover.value == WatchLaterCover(count = 0) }
+        response = "{}"
+        val web = requireNotNull(repository.web.value)
+        c.scope.launch { repository.setWatchLater(web, zoo.id, saved = true) }
+        waitFor { exists("Retry") }
+        val cover = WatchLaterCover(zoo.id, VideoItem.thumbnailFor(zoo.id), 1)
+        org.junit.Assert.assertEquals(cover, repository.watchLaterCover.value)
+        response = emptyPlaylist
+        compose.onNode(hasText("Retry")).performClick()
+        waitFor { exists("No videos yet") && repository.watchLaterCover.value == WatchLaterCover(count = 0) }
     }
 
     private fun showWatchLaterPicker(repository: AccountRepository) {
@@ -438,6 +511,8 @@ class ScreensTest {
         response = """{"status":"STATUS_SUCCEEDED"}"""
         compose.onNode(hasText("Watch later on YouTube")).performClick()
         waitFor { "toast:Saved to Watch later on YouTube" in opened }
+        val cover = WatchLaterCover(zoo.id, VideoItem.thumbnailFor(zoo.id), -1)
+        org.junit.Assert.assertEquals(cover, repository.watchLaterCover.value)
         compose.onNode(hasText("Watch later on YouTube")).performClick()
         waitFor { "toast:Removed from Watch later on YouTube" in opened }
         org.junit.Assert.assertTrue(AppDatabase.WATCH_LATER in runBlocking { c.library.playlistsContaining(zoo.id) })

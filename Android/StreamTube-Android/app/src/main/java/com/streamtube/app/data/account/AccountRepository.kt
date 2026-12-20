@@ -12,6 +12,7 @@ import com.streamtube.app.data.model.PagedResult
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.net.Http
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,13 +56,27 @@ sealed interface PollResult {
 }
 
 @Serializable
-private data class TvSession(val accessToken: String, val refreshToken: String, val expiresAt: Long, val account: AccountInfo)
+private data class TvSession(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAt: Long,
+    val account: AccountInfo,
+    val watchLaterCover: WatchLaterCover? = null,
+)
 
 @Serializable
-private data class WebSession(val cookies: Map<String, String>, val pageId: String? = null, val account: AccountInfo)
+private data class WebSession(
+    val cookies: Map<String, String>,
+    val pageId: String? = null,
+    val account: AccountInfo,
+    val watchLaterCover: WatchLaterCover? = null,
+)
 
 @Serializable
-private data class Stored(val tv: TvSession? = null, val web: WebSession? = null)
+private data class Stored(val tv: TvSession? = null, val web: WebSession? = null) {
+    val account get() = web?.account ?: tv?.account
+    val watchLaterCover get() = if (web != null) web.watchLaterCover else tv?.watchLaterCover
+}
 
 /**
  * The two ways of signing in that the desktop app offers:
@@ -85,6 +100,9 @@ class AccountRepository(
     /** The browser session's account, or null when not connected. */
     val web: StateFlow<AccountInfo?> = _web.asStateFlow()
 
+    private val _watchLaterCover = MutableStateFlow(stored.watchLaterCover)
+    internal val watchLaterCover = _watchLaterCover.asStateFlow()
+
     val signedIn: Boolean get() = _tv.value != null || _web.value != null
 
     /** The account to show: the browser session's, else the TV sign-in's. */
@@ -96,9 +114,14 @@ class AccountRepository(
     private fun load(): Stored = runCatching { store.read()?.let { InnerTube.json.decodeFromString(Stored.serializer(), it) } }.getOrNull() ?: Stored()
 
     private fun save(s: Stored) {
-        stored = s
         // If the Keystore refuses (rare, e.g. during a lock-screen change) the sign-in lasts until the app closes.
         runCatching { store.write(if (s.tv == null && s.web == null) null else InnerTube.json.encodeToString(Stored.serializer(), s)) }
+        publish(s)
+    }
+
+    private fun publish(s: Stored) {
+        stored = s
+        _watchLaterCover.value = s.watchLaterCover
         _tv.value = s.tv?.account
         _web.value = s.web?.account
     }
@@ -300,8 +323,7 @@ class AccountRepository(
         body: JsonObjectBuilder.() -> Unit,
     ): JsonObject {
         fun checkAccount() {
-            val current = stored
-            check(account === (current.web?.account ?: current.tv?.account)) { "Your YouTube account changed. Try again." }
+            check(account === stored.account) { "Your YouTube account changed. Try again." }
         }
         checkAccount()
         val (client, auth) = historyReader() ?: throw WatchLaterSignInRequired()
@@ -323,6 +345,20 @@ class AccountRepository(
             if (token == null) put("browseId", "VLWL") else put("continuation", token)
         }
         return withContext(Dispatchers.Default) { parseWatchLater(response, token) }
+    }
+
+    internal suspend fun updateWatchLaterCover(
+        account: AccountInfo,
+        update: (WatchLaterCover?) -> WatchLaterCover?,
+    ) = lock.withLock {
+        val current = stored
+        if (account !== current.account) return@withLock
+        val cover = update(current.watchLaterCover)
+        if (cover == current.watchLaterCover) return@withLock
+        val updated = if (current.web != null) current.copy(web = current.web.copy(watchLaterCover = cover))
+            else current.copy(tv = current.tv?.copy(watchLaterCover = cover))
+        if (cover?.copy(previous = null) == current.watchLaterCover?.copy(previous = null)) publish(updated)
+        else withContext(Dispatchers.IO + NonCancellable) { save(updated) }
     }
 
     suspend fun inWatchLater(account: AccountInfo, videoId: String): Boolean {
@@ -353,6 +389,7 @@ class AccountRepository(
                 }
             }
             check(J.str(response["status"]) == "STATUS_SUCCEEDED") { "YouTube couldn't update Watch later." }
+            updateWatchLaterCover(account) { it.afterEdit(videoId, saved) }
             _watchLaterEdit.emit(WatchLaterEdit(account, videoId, saved))
         } finally {
             pendingWatchLaterEdits.remove(key)

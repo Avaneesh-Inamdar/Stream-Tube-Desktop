@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.streamtube.app.data.account.AccountRepository
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.ui.LocalAccount
 import com.streamtube.app.ui.localPlaylistTitle
@@ -73,7 +74,7 @@ import kotlinx.coroutines.launch
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 /** The "You" tab: history, playlists, downloads and subscriptions. */
 @Composable
-fun LibraryScreen() {
+fun LibraryScreen(repository: AccountRepository = LocalContainer.current.account) {
     val c = LocalContainer.current
     val account = LocalAccount.current
     val actions = LocalActions.current
@@ -160,7 +161,11 @@ fun LibraryScreen() {
                                 title = stringResource(R.string.watch_later),
                                 detail = "YouTube",
                                 onClick = { actions.openPlaylist("https://www.youtube.com/playlist?list=WL") },
-                            ) { WatchLaterThumb() }
+                            ) {
+                                val cover = repository.watchLaterCover.collectAsState().value
+                                if (cover?.thumbnail == null) WatchLaterThumb(count = cover?.count)
+                                else PlaylistThumb(url = cover.thumbnail, count = cover.count)
+                            }
                         } else {
                             PlaylistTile(
                                 title = localPlaylistTitle(id = p.id, name = p.name),
@@ -249,9 +254,9 @@ private fun PlaylistTile(title: String, detail: String, onClick: () -> Unit, thu
 }
 
 @Composable
-private fun WatchLaterThumb() {
+private fun WatchLaterThumb(count: Long?) {
     val colors = MaterialTheme.colorScheme
-    PlaylistCover {
+    PlaylistCover(count = count) {
         Icon(
             imageVector = Icons.Outlined.WatchLater, contentDescription = null, tint = colors.onPrimaryContainer,
             modifier = Modifier.matchParentSize()

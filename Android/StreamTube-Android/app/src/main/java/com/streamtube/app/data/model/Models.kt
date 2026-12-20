@@ -64,7 +64,7 @@ data class PlaylistItem(
     override val key: String get() = "p:$id"
 }
 
-class PagedResult<T>(val items: List<T>, val nextPage: Page?)
+class PagedResult<T>(val items: List<T>, val nextPage: Page?, val totalCount: Long? = null)
 
 @Immutable
 data class Chapter(val title: String, val startSec: Long, val thumbnail: String?)

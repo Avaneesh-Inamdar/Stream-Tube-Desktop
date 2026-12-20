@@ -20,7 +20,32 @@ internal fun parseWatchLater(response: JsonElement, token: String? = null): Page
         J.find(response, "entityMetadataRenderer") == null && J.find(response, "playlistMetadataRenderer") == null
     ) error(failure)
     val next = page.continuation?.takeIf { it.isNotBlank() && it != token }
-    return PagedResult(videos, if (next != null) Page(next) else null)
+    val total = when {
+        token == null -> watchLaterCount(response)
+        page.continuation == token -> -1L
+        else -> null
+    }
+    return PagedResult(videos, if (next != null) Page(next) else null, totalCount = total)
+}
+
+private val videoCount by lazy {
+    Regex("""\d+(?:[,.\p{Zs}]\d{3})*(\p{Zs}+(?:videos?|видео))?""", RegexOption.IGNORE_CASE)
+}
+
+private fun watchLaterCount(response: JsonElement): Long? {
+    fun count(text: JsonElement?, allowBareNumber: Boolean = false): Long? {
+        val match = videoCount.matchEntire(J.text(text).trim()) ?: return null
+        if (!allowBareNumber && match.groups[1] == null) return null
+        return match.value.filter(Char::isDigit).toLongOrNull()
+    }
+
+    val header = response["header"]
+    return count(header["playlistHeaderRenderer"]["numVideosText"], allowBareNumber = true)
+        ?: J.findAll(header["pageHeaderRenderer"], "metadataParts").firstNotNullOfOrNull { parts ->
+            J.arr(parts).firstNotNullOfOrNull { count(it["text"]) }
+        }
+        ?: J.findAll(J.find(response["contents"]["tvBrowseRenderer"], "entityMetadataRenderer"), "lineItemRenderer")
+            .firstNotNullOfOrNull { count(it["text"]) }
 }
 
 private fun withWatchProgress(video: VideoItem, renderer: JsonElement): VideoItem {
