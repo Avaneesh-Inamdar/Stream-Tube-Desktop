@@ -1,0 +1,194 @@
+/* Layout, Header/Sidebar Icon Sync, Feed, Settings & Watch Fixes */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: calc(var(--text-base) * var(--ui-scale));
+  line-height: var(--leading-normal);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Chrome superior unificado com a sidebar esquerda */
+.app-topbar {
+  height: var(--topbar-h);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.app-topbar .icon-btn,
+.app-sidebar .icon-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  flex-shrink: 0;
+}
+
+.app-topbar .icon-btn:hover,
+.app-sidebar .icon-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.app-topbar svg,
+.app-sidebar svg {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  stroke-width: var(--icon-stroke);
+  vector-effect: non-scaling-stroke;
+}
+
+/* Filtros e pills: nunca quebrar palavra em 2 linhas */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.filter-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-pill,
+.meta-status,
+.tab-item {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Grid de feed com clamp de 2 linhas para títulos */
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 18px;
+}
+
+.video-card-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* Configurações: protege largura da coluna lateral para 'SponsorBlock e DeArrow' */
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(var(--settings-nav-min), var(--settings-nav-max)) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Player e tela de vídeo: elimina colisões de overlay e títulos */
+.watch-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: 24px;
+  align-items: start;
+}
+
+.player-shell {
+  position: relative;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--bg-surface-elevated);
+}
+
+.player-controls-bar {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.player-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+}
+
+.player-channel-overlay {
+  pointer-events: none;
+  padding-bottom: 64px;
+}
+
+.watch-title {
+  margin: 14px 0 10px;
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.watch-channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.up-next-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.up-next-title {
+  margin: 0;
+  white-space: nowrap;
+  font-size: var(--text-lg);
+}
+
+@media (max-width: 1024px) {
+  .watch-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
