@@ -782,6 +782,20 @@ pub fn account_favorites_id(cx: &App) -> Option<String> {
     app.read(cx).yt_playlists.as_deref().and_then(account_favorites).map(|p| p.id.clone())
 }
 
+/// Width the compact rail takes beside a watch page (nothing when the window is too narrow for it).
+pub(crate) fn watch_rail_width(viewport_width: Pixels) -> Pixels {
+    if viewport_width < px(NO_SIDEBAR_BELOW) { px(0.) } else { sc(COLLAPSED_SIDEBAR_WIDTH) }
+}
+
+/// Outfit for Latin-script languages; the system font elsewhere (Outfit has no Cyrillic, Arabic or CJK glyphs).
+fn ui_font_family() -> &'static str {
+    let lang = store::settings_snapshot().language;
+    match lang.split(['-', '_']).next() {
+        Some("ar" | "ja" | "kk" | "ru" | "uk" | "zh") => ".SystemUIFont",
+        _ => "Outfit",
+    }
+}
+
 fn account_favorites(playlists: &[PlaylistItem]) -> Option<&PlaylistItem> {
     playlists.iter().find(|p| p.id.starts_with("FL")).or_else(|| {
         playlists.iter().find(|p| !p.id.is_empty() && !matches!(p.id.as_str(), "LL" | "WL") && p.title.trim().eq_ignore_ascii_case("Favorites"))
@@ -3945,43 +3959,82 @@ impl AppView {
         let p = pal(cx);
         let route = self.route.clone();
         let s = store::settings_snapshot();
+        let incognito = crate::incognito::active();
+        let SidebarData { playlists, .. } = if incognito {
+            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
+        } else {
+            self.sidebar_data()
+        };
+        let account = !incognito && self.yt_playlist_session.is_some();
+        let signed_in = !incognito && crate::api::auth::signed_in();
+        let favorites = self.yt_playlists.as_deref().and_then(account_favorites).map(|pl| pl.id.clone());
+        let local_id = |name: &str| playlists.iter().find(|pl| pl.name == name).map(|pl| pl.id);
+        // "Saved" is the Watch later list; "Favorites" the favourites list
+        let saved = match (account, local_id("Watch later")) {
+            (true, _) => Route::Playlist("WL".into()),
+            (false, Some(id)) => Route::LocalPlaylist(id),
+            (false, None) => Route::Library,
+        };
+        let fav = match (account, favorites, local_id("Favorites")) {
+            (true, Some(id), _) => Route::Playlist(id),
+            (_, _, Some(id)) => Route::LocalPlaylist(id),
+            _ => Route::Library,
+        };
+        let liked = Route::Playlist("LL".into());
         if !full {
-            // compact rail
-            let rail = |id: &'static str, ic: &'static str, _label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
-                Self::bind_sidebar_nav(
-                    div()
-                        .id(id)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(40.))
-                        .rounded_lg()
-                        .cursor_pointer()
-                        .when(active, |d| d.bg(p.chip))
-                        .hover(move |s| s.bg(p.hover))
-                        .child(icon(ic).size_5().text_color(if active { p.text } else { p.text2 })),
-                    r,
-                    None,
-                    cx,
-                )
+            // compact rail: icons only, in three groups (main, library, you)
+            let btn = |id: &'static str, ic: &'static str, active: bool| {
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(sc(44.))
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(p.chip))
+                    .hover(move |s| s.bg(p.hover))
+                    .child(icon(ic).size(sc(24.)).text_color(if active { p.text } else { p.text2 }))
             };
-            return div()
+            let rail = |id: &'static str, ic: &'static str, r: Route, active: bool, cx: &mut Context<Self>| Self::bind_sidebar_nav(btn(id, ic, active), r, None, cx);
+            let line = || div().flex_none().w(sc(28.)).h(px(1.)).my_2().bg(p.border);
+            let profile = btn("r-you", "circle-user", false).on_click(cx.listener(move |this, _, window, cx| {
+                if signed_in {
+                    open_account_menu(window.mouse_position(), window, cx);
+                } else {
+                    this.start_sign_in(cx);
+                }
+            }));
+            let mut col = div()
                 .flex()
                 .flex_col()
                 .flex_none()
                 .items_center()
-                .justify_center()
-                .gap_2()
-                .w(px(COLLAPSED_SIDEBAR_WIDTH))
+                .gap_1()
+                .w(sc(COLLAPSED_SIDEBAR_WIDTH))
                 .h_full()
-                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
-                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
-                .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
-                .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+                .pt_2()
+                .pb_4()
+                .child(rail("r-home", "house", Route::Home, route == Route::Home, cx))
+                .child(rail("r-subs", "subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+                .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+                .child(rail("r-saved", "bookmark", saved.clone(), route == saved, cx))
+                .child(line())
+                .child(rail("r-hist", "history", Route::History, route == Route::History, cx))
+                .child(rail("r-fav", "fav-star", fav.clone(), route == fav, cx))
+                .child(rail("r-pl", "list-video", Route::Library, route == Route::Library, cx));
+            if account {
+                col = col.child(rail("r-liked", "thumbs-up", liked.clone(), route == liked, cx));
+            }
+            return col
+                .child(div().flex_1().min_h(px(8.)))
+                .child(line())
+                .child(profile)
+                .child(rail("r-dl", "download", Route::Downloads, route == Route::Downloads, cx))
+                .child(rail("r-set", "settings", Route::Settings, route == Route::Settings, cx))
                 .into_any_element();
         }
-        // one row: icon (or avatar) + label, YouTube-like density
+        // one row: icon + label
         let row = |id: SharedString, lead: AnyElement, label: String, active: bool| {
             div()
                 .id(id)
@@ -3990,160 +4043,56 @@ impl AppView {
                 .items_center()
                 .gap_3()
                 .px_3()
-                .h(px(34.))
-                .rounded_md()
+                .h(sc(40.))
+                .rounded_lg()
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(sc(14.))
                 .text_color(p.text2)
                 .when(active, |d| d.bg(p.chip).text_color(p.text))
                 .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(20.)).child(lead))
+                .child(div().flex().flex_none().items_center().justify_center().size(sc(24.)).child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
-        let ic = |name: &str, active: bool| -> AnyElement {
-            icon(name).size_4().text_color(if active { p.text } else { p.text2 }).into_any_element()
-        };
+        let ic = |name: &str, active: bool| -> AnyElement { icon(name).size(sc(22.)).text_color(if active { p.text } else { p.text2 }).into_any_element() };
         let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
             Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, cx)
         };
-        let heading = |title: &str| {
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_3()
-                .pt_1()
-                .pb_1()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.text3)
-                .child(t(title).to_string())
-        };
         let sep = || div().flex_none().mx_3().my_2().h(px(1.)).bg(p.border);
-
+        let profile = row("s-you".into(), ic("circle-user", false), t("Profile").to_string(), false).on_click(cx.listener(move |this, _, window, cx| {
+            if signed_in {
+                open_account_menu(window.mouse_position(), window, cx);
+            } else {
+                this.start_sign_in(cx);
+            }
+        }));
         let mut col = div()
             .id("sidebar")
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(216.))
+            .w(sc(232.))
             .h_full()
             .px_2()
             .pt_1()
             .pb_4()
             .overflow_y_scroll()
             .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
-            .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-            .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+            .child(entry("s-subs", "subscriptions", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+            .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "shorts", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
+            .child(entry("s-saved", "bookmark", "Saved videos", saved.clone(), route == saved, cx))
             .child(sep())
-            .child(Self::bind_sidebar_nav(
-                heading("You").id("s-you").cursor_pointer().rounded_lg().h(px(38.)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
-                Route::Library,
-                None,
-                cx,
-            ))
             .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
+            .child(entry("s-fav", "fav-star", "Favorites", fav.clone(), route == fav, cx))
             .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
-        let incognito = crate::incognito::active();
-        let SidebarData { playlists, subs, .. } = if incognito {
-            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
-        } else {
-            self.sidebar_data()
-        };
-        let account = !incognito && self.yt_playlist_session.is_some();
-        let favorites = self.yt_playlists.as_deref().and_then(account_favorites);
-        for pl in playlists {
-            let watch_later = pl.name == "Watch later";
-            let name = if watch_later { "clock" } else { "bookmark" };
-            let target = match (watch_later, account, favorites) {
-                (true, true, _) => Route::Playlist("WL".into()),
-                (false, true, Some(playlist)) if pl.name == "Favorites" => Route::Playlist(playlist.id.clone()),
-                _ => Route::LocalPlaylist(pl.id),
-            };
-            let active = route == target;
-            col = col.child(Self::bind_sidebar_nav(
-                row(SharedString::from(format!("s-lp-{}", pl.id)), ic(name, active), t(&pl.name).to_string(), active),
-                target,
-                None,
-                cx,
-            ));
-        }
         if account {
-            let liked = Route::Playlist("LL".into());
-            let active = route == liked;
-            col = col.child(entry("s-account-liked", "thumbs-up", "Liked videos", liked, active, cx));
+            col = col.child(entry("s-account-liked", "thumbs-up", "Liked videos", liked.clone(), route == liked, cx));
         }
-        col = col.child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx));
-
-        if !subs.is_empty() {
-            const SHOWN: usize = 7;
-            col = col.child(sep()).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pr_1()
-                    .child(heading("Subscriptions"))
-                    .child(Self::bind_sidebar_nav(
-                        div()
-                            .id("s-manage")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_xs()
-                            .text_color(p.text2)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.hover).text_color(p.text))
-                            .child(t("Manage")),
-                        Route::Channels,
-                        None,
-                        cx,
-                    )),
-            );
-            let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
-            for sub in subs.iter().take(n) {
-                let cid = sub.channel_id.clone();
-                let active = route == Route::Channel(cid.clone());
-                col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(20.), &sub.name, cx), sub.name.clone(), active),
-                    Route::Channel(cid.clone()),
-                    Some((cid, sub.name.clone())),
-                    cx,
-                ));
-            }
-            if subs.len() > SHOWN {
-                let expanded = self.subs_expanded;
-                col = col.child(
-                    row(
-                        "s-subs-more".into(),
-                        icon(if expanded { "chevron-up" } else { "chevron-down" }).size_4().text_color(p.text3).into_any_element(),
-                        if expanded { t("Show fewer").into() } else { tf!("Show {0} more", subs.len() - SHOWN) },
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.subs_expanded ^= true;
-                        cx.notify();
-                    })),
-                );
-            }
-        }
-        if !s.hide_explore {
-            col = col.child(sep()).child(heading("Explore"));
-            let icons = ["music", "gamepad-2", "newspaper", "trophy", "radio", "shirt", "lightbulb"];
-            for (i, (name, _)) in innertube::EXPLORE.iter().enumerate() {
-                let active = route == Route::Explore(i);
-                col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-ex-{i}")), ic(icons.get(i).copied().unwrap_or("compass"), active), t(name).to_string(), active),
-                    Route::Explore(i),
-                    None,
-                    cx,
-                ));
-            }
-        }
-        col = col
+        col.child(div().flex_1().min_h(px(8.)))
             .child(sep())
-            .child(entry("s-set", "settings", "Settings", Route::Settings, route == Route::Settings, cx));
-        col.into_any_element()
+            .child(profile)
+            .child(entry("s-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+            .child(entry("s-set", "settings", "Settings", Route::Settings, route == Route::Settings, cx))
+            .into_any_element()
     }
 
     /// The sidebar as a slide-over (watch pages and narrow windows).
@@ -4916,7 +4865,7 @@ impl Render for AppView {
             .flex_col()
             .bg(p.bg)
             .text_color(p.text)
-            .font_family(".SystemUIFont")
+            .font_family(ui_font_family())
             .capture_key_down(cx.listener(Self::capture_fullscreen_escape))
             .on_key_down(cx.listener(Self::on_key))
             .on_key_up(cx.listener(Self::on_key_up))
@@ -4989,9 +4938,12 @@ impl Render for AppView {
         if fullscreen {
             root = root.child(page_area.size_full());
         } else {
-            let sidebar = if is_watch || vp.width < px(NO_SIDEBAR_BELOW) {
-                // on watch pages and very narrow windows the menu is only the drawer (like YouTube)
+            let sidebar = if vp.width < px(NO_SIDEBAR_BELOW) {
+                // very narrow windows: the menu is only the drawer
                 None
+            } else if is_watch {
+                // watch pages keep the compact rail on screen; the full menu is the drawer
+                Some(self.render_sidebar(false, cx))
             } else {
                 Some(self.render_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
             };

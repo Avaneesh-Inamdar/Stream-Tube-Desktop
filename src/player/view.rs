@@ -2769,11 +2769,6 @@ impl PlayerView {
                         d.child(row("m-ar".into(), Some("ratio"), translate("Aspect ratio").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Aspect); cx.notify() })))
                             .child(row("m-rotation".into(), Some("rotate-cw"), translate("Video rotation").into(), Some(format!("{}°", pl.rotation)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Rotation); cx.notify() })))
                     })
-                    .child({
-                        let ambient = store::settings_snapshot().ambient_mode;
-                        row("m-amb".into(), Some("sun"), translate("Ambient mode").into(), Some(translate(if ambient { "On" } else { "Off" }).into()), false)
-                            .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Ambient); cx.notify() }))
-                    })
                     .when(!pl.annotations.is_empty(), |d| {
                         let on = store::settings_snapshot().annotations;
                         d.child(

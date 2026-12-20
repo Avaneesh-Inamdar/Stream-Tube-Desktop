@@ -110,6 +110,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     let p = Pal::new(dark, s.accent);
     cx.set_global(p);
     let rem = rem_size_for_scale(s.ui_scale);
+    UI_SCALE_BITS.store(s.ui_scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
     gpui_kit::component::Theme::change(
         if dark { gpui_kit::component::ThemeMode::Dark } else { gpui_kit::component::ThemeMode::Light },
         window,
@@ -126,6 +127,19 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
 }
 
 // ───────────────────────── icons ─────────────────────────
+
+static UI_SCALE_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// The interface scale as last applied (1.0 = 100%).
+pub fn ui_scale() -> f32 {
+    f32::from_bits(UI_SCALE_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// A length in logical pixels that grows with the interface scale, like rem units do.
+/// Plain `px()` sizes ignore the scale, so layouts built on them crowd the text.
+pub fn sc(n: f32) -> Pixels {
+    px(n * ui_scale())
+}
 
 /// A Lucide icon. Give it a `text_color`: an svg paints only with its own colour
 /// (it doesn't inherit the parent's), so one without stays invisible.

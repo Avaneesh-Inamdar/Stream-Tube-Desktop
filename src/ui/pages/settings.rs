@@ -901,6 +901,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
+                "Max quality at 60 fps",
+                "4K at 60 fps is very heavy for the processor. Videos above this limit play at the limit instead, which keeps playback smooth",
+                self.choice("q60", &[(0u32, "No limit"), (2160, "4K"), (1440, "1440p"), (1080, "1080p")], s.max_quality_60fps, |s, v| s.max_quality_60fps = v, cx),
+                cx,
+            ))
+            .child(row(
                 "Aspect ratio",
                 "Crop the black bars of letterboxed films to fill an ultrawide screen, or zoom the picture. Z changes it while watching",
                 self.choice("aspect", &crate::player::aspect::MODES.iter().map(|&(v, l)| (v.to_string(), l)).collect::<Vec<_>>(), s.aspect_mode.clone(), |s, v| s.aspect_mode = v, cx),

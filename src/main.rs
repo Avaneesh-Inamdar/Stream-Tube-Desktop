@@ -135,6 +135,13 @@ fn main() {
         .run(|cx: &mut App| {
             perf::mark("gpui running");
             gpui_kit::init(cx);
+            // Outfit, the interface font (SIL Open Font License, see assets/fonts/OFL.txt)
+            let _ = cx.text_system().add_fonts(vec![
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Outfit-Regular.ttf").as_slice()),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Outfit-Medium.ttf").as_slice()),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Outfit-SemiBold.ttf").as_slice()),
+                std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Outfit-Bold.ttf").as_slice()),
+            ]);
             i18n::apply_component_locale();
             perf::mark("gpui_kit init");
             player::preview::init(cx);

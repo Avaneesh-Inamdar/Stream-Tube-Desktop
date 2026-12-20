@@ -146,7 +146,7 @@ impl WatchPage {
                 // video again, so only do it when the glow is actually shown (#307, #332)
                 PlayerEvent::Ambient => {
                     let s = store::settings_snapshot();
-                    if s.ambient_mode && !s.theater_mode && !cx.global::<UiState>().fullscreen && !crate::ui::music::on(cx) {
+                    if false && s.ambient_mode && !s.theater_mode && !cx.global::<UiState>().fullscreen && !crate::ui::music::on(cx) {
                         cx.notify();
                     }
                 }
@@ -2018,14 +2018,14 @@ impl WatchPage {
         }
         let autoplay = s.autoplay_next;
         let width = s.up_next_thumbnail_width;
-        let thumb_size = size(px(width as f32), px((width * 9 / 16) as f32));
+        let thumb_size = size(sc(width as f32), sc((width * 9 / 16) as f32));
         let mut col = div().flex().flex_col().gap_2().child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .pb_1()
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(translate("Up next")))
+                .child(div().text_lg().font_weight(FontWeight::MEDIUM).text_color(p.text).child(translate("Up next")))
                 .child(
                     div()
                         .id("autoplay")
@@ -2185,17 +2185,18 @@ impl Render for WatchPage {
             return self.render_now_playing(cx);
         }
         let vp = ui.viewport;
-        let avail = vp.width - px(48.);
-        let side_w = px(402.);
-        let two_col = avail > px(1000.);
+        let rail_w = crate::ui::app::watch_rail_width(vp.width);
+        let avail = vp.width - rail_w - px(48.);
+        let side_w = sc(402.);
+        let two_col = avail > sc(1000.);
         self.narrow = !two_col;
         // the main column grows with the window, as long as the player still fits
         // below the top bar with the start of the title showing (#230)
-        let max_primary = ((vp.height - px(56. + 120.)) * (16. / 9.)).max(px(1280.));
+        let max_primary = ((vp.height - px(56. + 120.)) * (16. / 9.)).max(sc(1280.));
         let primary_w = if two_col { (avail - side_w - px(24.)).min(max_primary) } else { avail };
         let full_height = theater && settings.theater_full_height;
         let player_h = if theater {
-            (vp.width * (9. / 16.)).min(vp.height - px(56. + 120.))
+            ((vp.width - rail_w) * (9. / 16.)).min(vp.height - px(56. + 120.))
         } else {
             primary_w * (9. / 16.)
         };
@@ -2226,7 +2227,7 @@ impl Render for WatchPage {
             .children(queue_panel)
             .children(related);
         // ambient mode: a soft glow in the picture's colours around the player
-        let glow = (!theater && settings.ambient_mode)
+        let glow = (false && !theater && settings.ambient_mode)
             .then(|| crate::player::controller::player(cx).read(cx).ambient)
             .flatten()
             .map(|c| {
@@ -2235,7 +2236,7 @@ impl Render for WatchPage {
                 h
             });
         let player_box = div()
-            .w(if theater { vp.width } else { primary_w })
+            .w(if theater { vp.width - rail_w } else { primary_w })
             .h(player_h)
             .flex_none()
             .when(theater, |d| d.bg(black()))

@@ -69,6 +69,9 @@ pub struct Settings {
     pub auto_pip: bool,
     pub default_quality: u32,
     pub codec_pref: String,
+    /// highest quality picked for videos above 30 fps (0 = no limit): 4K at 60 fps is
+    /// decoded and drawn on the CPU here, and many PCs cannot keep up with it
+    pub max_quality_60fps: u32,
     pub default_speed: f64,
     pub remember_speed_per_channel: bool,
     /// start the next video at the speed last picked
@@ -245,6 +248,7 @@ impl Default for Settings {
             auto_pip: false,
             default_quality: 1080,
             codec_pref: "vp9".into(),
+            max_quality_60fps: 1440,
             default_speed: 1.0,
             remember_speed_per_channel: true,
             remember_speed: true,

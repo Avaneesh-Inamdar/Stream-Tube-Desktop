@@ -519,6 +519,7 @@ impl Player {
             ("vo", "libmpv"),
             ("vid", if self.video_visible() { "auto" } else { "no" }),
             ("hwdec", hw),
+            ("hwdec-codecs", "all"),
             ("keep-open", "yes"),
             ("idle", "yes"),
             ("ytdl", "no"),

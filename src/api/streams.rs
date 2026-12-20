@@ -1519,7 +1519,17 @@ pub fn playback_stream<'a>(
     if info.hls_only || info.is_live || (info.video.is_empty() && info.muxed.is_empty()) {
         return info.hls_url.as_deref().map(PlaybackStream::Hls);
     }
-    let (video, audio) = pick_formats(info, quality, codec, language);
+    let (mut video, mut audio) = pick_formats(info, quality, codec, language);
+    // High-resolution 60 fps video is the heaviest thing the player decodes and draws:
+    // above the chosen limit, take the best stream at the limit instead.
+    let cap60 = crate::store::settings_snapshot().max_quality_60fps;
+    if cap60 > 0 && video.is_some_and(|f| f.fps > 30 && fmt_class(f) > cap60) {
+        let (v, a) = pick_formats(info, cap60, codec, language);
+        if v.is_some() {
+            video = v;
+            audio = a.or(audio);
+        }
+    }
     let best_variant = |formats: &'a [StreamFormat]| {
         formats.iter()
             .filter(|f| quality == 0 || fmt_class(f) <= quality)
