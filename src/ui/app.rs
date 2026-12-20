@@ -789,7 +789,7 @@ pub(crate) fn watch_rail_width(viewport_width: Pixels) -> Pixels {
 
 /// Outfit for Latin-script languages; the system font elsewhere (Outfit has no Cyrillic, Arabic or CJK glyphs).
 fn ui_font_family() -> &'static str {
-    let lang = store::settings_snapshot().language;
+    let lang = store::settings_snapshot().language.clone();
     match lang.split(['-', '_']).next() {
         Some("ar" | "ja" | "kk" | "ru" | "uk" | "zh") => ".SystemUIFont",
         _ => "Outfit",
