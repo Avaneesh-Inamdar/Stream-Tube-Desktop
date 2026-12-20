@@ -1168,7 +1168,101 @@ impl Render for PlayerView {
             // the controls faded out under a still pointer: no hover-out comes for them
             self.vol_hover = false;
         }
-        if show {
+        if !mini {
+            if let Some(text) = self.player.read(cx).current_caption_text() {
+                let s = crate::store::settings_snapshot();
+                let font_px = (s.caption_size.clamp(
+                    crate::player::controller::CAPTION_SIZE_MIN,
+                    crate::player::controller::CAPTION_SIZE_MAX,
+                ) as f32
+                    * 1.0)
+                    .max(18.0);
+                let font_family = crate::player::controller::caption_font(&s.caption_font);
+                let bottom_px = if show { 88.0 } else { 36.0 };
+                let fg_alpha = (s.caption_opacity.min(100) as f32) / 100.0;
+                let fg_r = ((s.caption_color >> 16) & 0xFF) as f32 / 255.0;
+                let fg_g = ((s.caption_color >> 8) & 0xFF) as f32 / 255.0;
+                let fg_b = (s.caption_color & 0xFF) as f32 / 255.0;
+                let fg_color = gpui::Rgba { r: fg_r, g: fg_g, b: fg_b, a: fg_alpha };
+                let mut stack = div().relative().max_w(relative(0.88));
+                if s.caption_background {
+                    let bg_alpha = (s.caption_bg_opacity.min(100) as f32) / 100.0;
+                    let bg_r = ((s.caption_bg_color >> 16) & 0xFF) as f32 / 255.0;
+                    let bg_g = ((s.caption_bg_color >> 8) & 0xFF) as f32 / 255.0;
+                    let bg_b = (s.caption_bg_color & 0xFF) as f32 / 255.0;
+                    let bg_color = gpui::Rgba { r: bg_r, g: bg_g, b: bg_b, a: bg_alpha };
+                    stack = stack.px_3().py_1().rounded_md().bg(bg_color).child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .text_center()
+                            .font_family(font_family)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(font_px))
+                            .line_height(relative(1.3))
+                            .text_color(fg_color)
+                            .child(text),
+                    );
+                } else {
+                    let stroke_offsets: &[(f32, f32, f32)] = match s.caption_edge.as_str() {
+                        "outline" => &[
+                            (-2.2, 0.0, 1.0), (2.2, 0.0, 1.0), (0.0, -2.2, 1.0), (0.0, 2.2, 1.0),
+                            (-1.6, -1.6, 1.0), (1.6, -1.6, 1.0), (-1.6, 1.6, 1.0), (1.6, 1.6, 1.0),
+                            (-2.0, -0.9, 1.0), (2.0, -0.9, 1.0), (-2.0, 0.9, 1.0), (2.0, 0.9, 1.0),
+                        ],
+                        "shadow" => &[
+                            (0.0, 2.0, 0.8), (0.0, 3.2, 0.45),
+                        ],
+                        "none" => &[],
+                        _ => &[
+                            (-1.8, 0.0, 1.0), (1.8, 0.0, 1.0), (0.0, -1.8, 1.0), (0.0, 1.8, 1.0),
+                            (-1.3, -1.3, 1.0), (1.3, -1.3, 1.0), (-1.3, 1.3, 1.0), (1.3, 1.3, 1.0),
+                            (0.0, 3.2, 0.65),
+                        ],
+                    };
+                    for &(ox, oy, alpha) in stroke_offsets {
+                        stack = stack.child(
+                            div()
+                                .absolute()
+                                .left(px(ox))
+                                .top(px(oy))
+                                .w_full()
+                                .text_center()
+                                .font_family(font_family)
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(font_px))
+                                .line_height(relative(1.3))
+                                .text_color(hsla(0., 0., 0., alpha))
+                                .child(text.clone()),
+                        );
+                    }
+                    stack = stack.child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .text_center()
+                            .font_family(font_family)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(font_px))
+                            .line_height(relative(1.3))
+                            .text_color(fg_color)
+                            .child(text),
+                    );
+                }
+                let row = div()
+                    .absolute()
+                    .left(px(28.))
+                    .right(px(28.))
+                    .bottom(px(bottom_px))
+                    .flex();
+                let row = match s.caption_align.as_str() {
+                    "left" => row.justify_start(),
+                    "right" => row.justify_end(),
+                    _ => row.justify_center(),
+                };
+                root = root.child(row.child(stack));
+            }
+        }if show {
             if !self.mini && !self.pip && store::settings_snapshot().show_player_title {
                 if let Some(v) = &self.player.read(cx).video {
                     root = root.child(
@@ -2682,9 +2776,9 @@ impl PlayerView {
                 .text_sm()
                 .text_color(white())
                 .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
-                .child(div().w_5().when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_5().text_color(white()))).when(active && icon_name.is_none(), |d| d.child(icon("check").size_5().text_color(white()))))
-                .child(div().flex_1().child(label))
-                .when_some(value, |d, v| d.child(div().text_color(hsla(0., 0., 1., 0.7)).child(v)).child(icon("chevron-right").size_4().text_color(white())))
+                .child(div().w_5().flex_shrink_0().when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_5().text_color(white()))).when(active && icon_name.is_none(), |d| d.child(icon("check").size_5().text_color(white()))))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when_some(value, |d, v| d.child(div().flex_shrink_0().whitespace_nowrap().text_color(hsla(0., 0., 1., 0.7)).child(v)).child(icon("chevron-right").size_4().flex_shrink_0().text_color(white())))
         };
         let header = |title: &str, back: Menu, cx: &mut Context<Self>| {
             div()
@@ -2712,7 +2806,7 @@ impl PlayerView {
             .absolute()
             .right_3()
             .bottom(px(64.))
-            .w(px(300.))
+            .w(px(380.))
             .max_h(px(380.))
             .overflow_y_scroll()
             .py_2()
@@ -2925,7 +3019,7 @@ impl PlayerView {
                 );
                 for (i, c) in tracks.iter().enumerate() {
                     panel = panel.child(
-                        row(SharedString::from(format!("cap-{i}")), None, format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" }), None, cur == Some(i))
+                        row(SharedString::from(format!("cap-{i}")), None, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { format!("{}{}", c.name.trim_end().trim_end_matches(" (Original)"), auto_label) } else { c.name.clone() }, None, cur == Some(i))
                             .on_click(cx.listener(move |t, _, _, cx| {
                                 t.menu = None;
                                 t.player.update(cx, |p, cx| p.set_caption(Some(i), cx));
@@ -3013,7 +3107,7 @@ impl PlayerView {
                     rows.push((Menu::CaptionPick(CapField::BgColor), "Background color", name(CAPTION_COLORS, &s.caption_bg_color)));
                     rows.push((Menu::CaptionPick(CapField::BgOpacity), "Background opacity", name(CAPTION_OPACITIES, &s.caption_bg_opacity)));
                 } else {
-                    rows.push((Menu::CaptionPick(CapField::Edge), "Character edge style", translate(edge).to_string()));
+                    rows.push((Menu::CaptionPick(CapField::Edge), "Edge style", translate(edge).to_string()));
                 }
                 panel = panel.child(header("Options", Menu::Captions, cx));
                 for (i, (target, label, value)) in rows.into_iter().enumerate() {
@@ -3148,7 +3242,7 @@ impl PlayerView {
                     CapField::Background => ("Background", num(&[(0, "Off"), (1, "On")], s.caption_background as u32, |s, v| s.caption_background = v == 1)),
                     CapField::BgColor => ("Background color", num(CAPTION_COLORS, s.caption_bg_color, |s, v| s.caption_bg_color = v)),
                     CapField::BgOpacity => ("Background opacity", num(CAPTION_OPACITIES, s.caption_bg_opacity, |s, v| s.caption_bg_opacity = v)),
-                    CapField::Edge => ("Character edge style", text(CAPTION_EDGES, &s.caption_edge, |s, v| s.caption_edge = v.into())),
+                    CapField::Edge => ("Edge style", text(CAPTION_EDGES, &s.caption_edge, |s, v| s.caption_edge = v.into())),
                 };
                 panel = panel.child(header(title, Menu::CaptionOptions, cx));
                 for (i, (label, active, set)) in choices.into_iter().enumerate() {

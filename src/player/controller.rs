@@ -1637,7 +1637,9 @@ impl Player {
         let s = store::settings_snapshot();
         mpv.set("sub-font-size", &s.caption_size.clamp(CAPTION_SIZE_MIN, CAPTION_SIZE_MAX).to_string());
         mpv.set("sub-font", caption_font(&s.caption_font));
-        mpv.set("sub-bold", "no");
+        mpv.set("sub-bold", "yes");
+        mpv.set("sub-hinting", "light");
+        mpv.set("sub-visibility", "no");
         mpv.set("sub-margin-y", &self.caption_margin.get().to_string());
         self.apply_caption_align(&s.caption_align);
         mpv.set("sub-color", &mpv_color(s.caption_color, s.caption_opacity));
@@ -1651,10 +1653,10 @@ impl Player {
             mpv.set("sub-border-color", "#FF000000");
             mpv.set("sub-shadow-color", "#80000000");
             let (border, shadow) = match s.caption_edge.as_str() {
-                "outline" => ("2.5", "0"),
+                "outline" => ("1.5", "0"),
                 "shadow" => ("0", "2"),
                 "none" => ("0", "0"),
-                _ => ("2.5", "1"),
+                _ => ("1.5", "1"),
             };
             mpv.set("sub-border-size", border);
             mpv.set("sub-shadow-offset", shadow);
@@ -1662,6 +1664,16 @@ impl Player {
     }
 
     /// Re-applies the caption look after a caption setting changed.
+    /// Current active subtitle text from mpv for native GPUI overlay rendering.
+    pub fn current_caption_text(&self) -> Option<String> {
+        let text = self.mpv.as_ref()?.get_string("sub-text")?;
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
     pub fn restyle_captions(&self) {
         self.apply_caption_style();
     }
@@ -2852,8 +2864,8 @@ pub fn pick_caption(info: &StreamInfo, pref: &str) -> Option<usize> {
 /// the nearest match when one isn't installed.
 /// Caption looks offered in Settings and in the player's Subtitles/CC options, as (value, label).
 pub const CAPTION_FONTS: &[(&str, &str)] = &[("sans", "Sans-serif"), ("serif", "Serif"), ("mono", "Monospace"), ("casual", "Casual")];
-pub const CAPTION_SIZE_MIN: u32 = 22;
-pub const CAPTION_SIZE_MAX: u32 = 64;
+pub const CAPTION_SIZE_MIN: u32 = 20;
+pub const CAPTION_SIZE_MAX: u32 = 60;
 const CAPTION_SIZE_REFERENCE: u32 = 40;
 
 pub fn caption_size_at(frac: f32) -> u32 {
