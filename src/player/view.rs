@@ -332,6 +332,7 @@ enum Menu {
     Aspect,
     Rotation,
     AudioOnly,
+    #[allow(dead_code)]
     Ambient,
     Annotations,
     /// Subtitles/CC > Options: how captions look

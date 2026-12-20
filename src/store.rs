@@ -1046,6 +1046,7 @@ pub fn progress_map() -> HashMap<String, (f64, f64)> {
 
 /// A video counts as watched once 90% of its length has played. A video with
 /// no known length (a live stream, or metadata that never arrived) never does.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn is_watched(progress: f64, duration: f64) -> bool {
     duration.is_finite() && duration > 0.0 && progress.is_finite() && progress >= duration * 0.9
 }

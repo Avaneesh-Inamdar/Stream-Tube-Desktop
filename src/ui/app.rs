@@ -1251,7 +1251,7 @@ mod watch_page_live {
                     let page = app.read(cx).page.clone().downcast::<crate::ui::pages::watch::WatchPage>().ok()?;
                     page.read(cx).chat_layout()
                 });
-                let Some((bounds, max, n, offset)) = layout else { continue };
+                let Some((bounds, max, n, _offset)) = layout else { continue };
                 // wait for a scrollable amount of messages and a laid-out frame
                 if n < 25 || bounds.size.height <= px(0.) {
                     eprintln!("waiting: {n} messages, list {:?}, can scroll {:?}", bounds.size, max);
@@ -1280,6 +1280,7 @@ struct SidebarData {
     key: u64,
     /// the protected lists only (Watch later, Favorites)
     playlists: Vec<store::LocalPlaylist>,
+    #[allow(dead_code)]
     subs: Vec<store::Subscription>,
 }
 
@@ -1455,6 +1456,7 @@ pub struct AppView {
     /// slide-over sidebar on the watch page
     drawer_open: bool,
     /// sidebar subscriptions list: all channels instead of the first few
+    #[allow(dead_code)]
     subs_expanded: bool,
     /// downloads dropdown under the topbar button
     dl_panel: bool,
