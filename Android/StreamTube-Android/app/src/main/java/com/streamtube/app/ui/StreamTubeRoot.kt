@@ -385,7 +385,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             val menu = menuFor
             val selected = menu?.video ?: saveFor
             if (selected != null) {
-                val watchLater = rememberWatchLaterAction(videoId = selected.id, onEdit = { menuFor = null })
+                val watchLater = rememberWatchLaterAction(videoId = selected.id)
                 if (menu != null) {
                     VideoMenuSheet(
                         video = selected, playlistId = menu.playlistId, fromHistory = menu.fromHistory, watchLater = watchLater,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AccountCircle
+import com.streamtube.app.R
 import com.streamtube.app.ui.components.Avatar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,10 +51,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.ui.LocalAccount
-import com.streamtube.app.ui.localWatchLaterTitle
+import com.streamtube.app.ui.localPlaylistTitle
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalSettings
@@ -154,14 +157,14 @@ fun LibraryScreen() {
                     items(playlists, key = { "l" + it.id }) { p ->
                         if (account != null && p.id == AppDatabase.WATCH_LATER) {
                             PlaylistTile(
-                                title = "Watch later",
+                                title = stringResource(R.string.watch_later),
                                 detail = "YouTube",
                                 onClick = { actions.openPlaylist("https://www.youtube.com/playlist?list=WL") },
                             ) { WatchLaterThumb() }
                         } else {
                             PlaylistTile(
-                                title = p.name,
-                                detail = if (p.system != 0) "Private • Auto" else "Private",
+                                title = localPlaylistTitle(id = p.id, name = p.name),
+                                detail = stringResource(if (p.system != 0) R.string.playlist_private_auto else R.string.playlist_private),
                                 onClick = { actions.openLocalPlaylist(p.id) },
                             ) { PlaylistThumb(url = p.thumbnail, count = p.count.toLong()) }
                         }
@@ -182,12 +185,17 @@ fun LibraryScreen() {
                     if (localCount > 0) {
                         LibraryLink(
                             icon = Icons.Outlined.WatchLater,
-                            label = localWatchLaterTitle(),
-                            detail = if (localCount == 1) "1 video" else "$localCount videos",
+                            label = localPlaylistTitle(id = AppDatabase.WATCH_LATER),
+                            detail = pluralStringResource(R.plurals.playlist_video_count, localCount, localCount),
                             onClick = { actions.openLocalPlaylist(AppDatabase.WATCH_LATER) },
                         )
                     }
-                    LibraryLink(Icons.Outlined.ThumbUp, "Liked videos", playlists.firstOrNull { it.id == AppDatabase.LIKED }?.count?.let { "$it videos" }) { actions.openLocalPlaylist(AppDatabase.LIKED) }
+                    LibraryLink(
+                        icon = Icons.Outlined.ThumbUp,
+                        label = stringResource(R.string.liked_videos),
+                        detail = playlists.firstOrNull { it.id == AppDatabase.LIKED }?.count?.let { pluralStringResource(R.plurals.playlist_video_count, it, it) },
+                        onClick = { actions.openLocalPlaylist(AppDatabase.LIKED) },
+                    )
                     LibraryLink(Icons.Outlined.Download, "Downloads", downloads.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "file" else "files"}" }) { actions.openDownloads() }
                     LibraryLink(Icons.Outlined.Subscriptions, "Subscriptions", subs.size.takeIf { it > 0 }?.let { "$it channels" }) { actions.openSubscriptionsManager() }
                     LibraryLink(Icons.Outlined.Settings, "Settings", null) { actions.openSettings() }
@@ -235,7 +243,7 @@ private fun PlaylistTile(title: String, detail: String, onClick: () -> Unit, thu
     Column(modifier = Modifier.width(160.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)) {
         thumbnail()
         Spacer(modifier = Modifier.height(6.dp))
-        Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

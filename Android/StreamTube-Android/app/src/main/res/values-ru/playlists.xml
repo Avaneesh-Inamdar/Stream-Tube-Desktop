@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watch_later">Смотреть позже</string>
+    <string name="watch_later_device">Смотреть позже на этом устройстве</string>
+    <string name="watch_later_youtube">Смотреть позже на YouTube</string>
+    <string name="liked_videos">Понравившиеся видео</string>
+    <string name="playlist_private_auto">Только я • Авто</string>
+    <string name="playlist_private">Только я</string>
+    <plurals name="playlist_video_count">
+        <item quantity="one">%1$d видео</item>
+        <item quantity="few">%1$d видео</item>
+        <item quantity="many">%1$d видео</item>
+        <item quantity="other">%1$d видео</item>
+    </plurals>
+
+    <string name="watch_later_sign_in">Войдите, чтобы открыть «Смотреть позже» на YouTube</string>
+    <string name="playlist_empty">Пока нет видео</string>
+    <string name="watch_later_empty">Здесь появятся видео, которые вы добавите в «Смотреть позже» на YouTube.</string>
+    <string name="watch_later_checking">Проверяем…</string>
+    <string name="watch_later_updating">Обновляем…</string>
+    <string name="watch_later_saved">Сохранено</string>
+    <string name="watch_later_menu_checking">Проверяем «Смотреть позже»…</string>
+    <string name="watch_later_menu_updating">Обновляем «Смотреть позже»…</string>
+    <string name="watch_later_menu_retry">Проверить «Смотреть позже» ещё раз</string>
+    <string name="watch_later_menu_save">Сохранить в «Смотреть позже» на YouTube</string>
+    <string name="watch_later_menu_remove">Удалить из «Смотреть позже» на YouTube</string>
+    <string name="playlist_picker">Сохранить видео в…</string>
+    <string name="playlist_save_to">Сохранить в «%1$s»</string>
+    <string name="playlist_saved_to">Добавлено в «%1$s»</string>
+    <string name="playlist_remove">Удалить из плейлиста</string>
+    <string name="playlist_remove_from">Удалить из «%1$s»</string>
+    <string name="playlist_removed_from">Удалено из «%1$s»</string>
+    <string name="playlist_removed">Удалено</string>
+    <string name="playlist_undo">Отменить</string>
+
+    <string name="action_retry">Повторить</string>
+    <string name="watch_later_load_failed">Не удалось загрузить «Смотреть позже» на YouTube. Проверьте подключение к интернету и попробуйте ещё раз.</string>
+    <string name="watch_later_update_failed">Не удалось обновить «Смотреть позже» на YouTube.</string>
+</resources>

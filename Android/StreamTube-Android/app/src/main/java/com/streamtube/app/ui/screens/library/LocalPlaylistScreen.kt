@@ -57,13 +57,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.streamtube.app.data.db.AppDatabase
+import com.streamtube.app.R
 import com.streamtube.app.data.db.PlaylistVideo
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
-import com.streamtube.app.ui.localWatchLaterTitle
+import com.streamtube.app.ui.localPlaylistTitle
 import com.streamtube.app.ui.components.BackTopBar
 import com.streamtube.app.ui.components.NameDialog
 import com.streamtube.app.ui.components.PlaylistThumb
@@ -125,11 +127,7 @@ fun LocalPlaylistScreen(id: Long) {
     LaunchedEffect(videos) { if (reorder.draggingKey == null) videos?.let { order.clear(); order.addAll(it) } }
     val haptics = LocalHapticFeedback.current
     val system = playlist?.system != 0
-    val name = when (id) {
-        AppDatabase.WATCH_LATER -> localWatchLaterTitle()
-        AppDatabase.LIKED -> "Liked videos"
-        else -> playlist?.name.orEmpty()
-    }
+    val name = localPlaylistTitle(id = id, name = playlist?.name.orEmpty())
     val items = order.map { it.toVideo() }
 
     Column(Modifier.fillMaxSize()) {
@@ -156,7 +154,11 @@ fun LocalPlaylistScreen(id: Long) {
                     Spacer(Modifier.height(4.dp))
                     val dur = order.sumOf { it.durationSec }
                     Text(
-                        Format.meta("Private", "${order.size} videos", if (dur > 0) Format.duration(dur) else null),
+                        text = Format.meta(
+                            stringResource(R.string.playlist_private),
+                            pluralStringResource(R.plurals.playlist_video_count, order.size, order.size),
+                            if (dur > 0) Format.duration(dur) else null,
+                        ),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(14.dp))

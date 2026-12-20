@@ -358,6 +358,7 @@ internal fun PlaylistCover(
     }
 }
 
+/** A playlist thumbnail with YouTube's stacked look and a video-count badge. */
 @Composable
 fun PlaylistThumb(url: String?, count: Long, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
     PlaylistCover(modifier = modifier, shape = shape) {

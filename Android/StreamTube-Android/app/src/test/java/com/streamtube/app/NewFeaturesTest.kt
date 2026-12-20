@@ -75,7 +75,7 @@ class NewFeaturesTest {
         assertFalse(pager.state.value.loadingMore)
     }
 
-    @Test fun watchLaterChecksMembershipAndOnlyRefreshesAfterSuccessfulEdits() = runBlocking {
+    @Test fun watchLaterChecksMembershipAndPublishesOnlySuccessfulEdits() = runBlocking {
         val store = watchLaterStore()
         val requests = mutableListOf<Pair<String, JsonObject>>()
         fun expectRequest(endpoint: String, body: String) {

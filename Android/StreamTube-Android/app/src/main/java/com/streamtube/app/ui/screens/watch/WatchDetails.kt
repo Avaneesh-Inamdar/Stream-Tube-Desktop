@@ -91,6 +91,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -101,6 +102,7 @@ import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.ui.LocalAccount
 import com.streamtube.app.ui.LocalActions
+import com.streamtube.app.ui.components.localWatchLaterClick
 import com.streamtube.app.ui.components.rememberWatchLaterAction
 import com.streamtube.app.ui.components.WatchLaterState
 import com.streamtube.app.ui.LocalSettings
@@ -234,18 +236,16 @@ fun WatchDetails(
                         LaunchedEffect(v.id, account) { checkWatchLater = true }
                         ActionPill(
                             icon = if (action.state == WatchLaterState.Saved) Icons.Filled.WatchLater else Icons.Outlined.WatchLater,
-                            label = action.state.pillLabel, modifier = Modifier.widthIn(min = 132.dp),
+                            label = stringResource(action.state.pillLabel), modifier = Modifier.widthIn(min = 132.dp),
                             enabled = action.state.enabled, onClick = action.onClick,
                         )
                     } else {
                         val watchLater by vm.inWatchLater.collectAsState()
                         ActionPill(
                             icon = if (watchLater) Icons.Filled.WatchLater else Icons.Outlined.WatchLater,
-                            label = WatchLaterState.from(watchLater).pillLabel,
-                        ) {
-                            actions.toast(if (!watchLater) "Saved to Watch later" else "Removed from Watch later")
-                            vm.toggleWatchLater(v)
-                        }
+                            label = stringResource(WatchLaterState.from(watchLater).pillLabel),
+                            onClick = localWatchLaterClick(video = v),
+                        )
                     }
                 }
                 if (!v.isLive) item {

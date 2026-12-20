@@ -12,9 +12,6 @@ val LocalAccount = compositionLocalOf<AccountInfo?> { null }
 val LocalSettings = compositionLocalOf { AppSettings() }
 val LocalActions = staticCompositionLocalOf<AppActions> { error("No AppActions") }
 
-@androidx.compose.runtime.Composable
-internal fun localWatchLaterTitle() = if (LocalAccount.current == null) "Watch later" else "Watch later on this device"
-
 /** Navigation and app-wide actions any screen can trigger. */
 interface AppActions {
     fun playVideo(video: VideoItem, queue: List<VideoItem>? = null, queueTitle: String? = null, startMs: Long? = null)

@@ -123,8 +123,4 @@ class WatchViewModel(private val c: AppContainer) : ViewModel() {
         val d = c.player.state.value.details ?: return
         viewModelScope.launch { c.engagement.rate(d.toVideoItem(), to)?.let { _messages.tryEmit(it) } }
     }
-
-    fun toggleWatchLater(v: com.streamtube.app.data.model.VideoItem) {
-        viewModelScope.launch { c.library.toggleWatchLater(v) }
-    }
 }

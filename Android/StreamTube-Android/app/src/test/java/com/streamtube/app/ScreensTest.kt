@@ -318,8 +318,32 @@ class ScreensTest {
         org.junit.Assert.assertEquals(listOf("local:${AppDatabase.WATCH_LATER}"), opened)
     }
 
+    @Test
+    @Config(qualifiers = "ru-rRU-$PHONE_DARK")
+    fun watchLaterRussianLibrary() {
+        val account = mutableStateOf<AccountInfo?>(null)
+        val custom = runBlocking {
+            c.library.addToPlaylist(AppDatabase.WATCH_LATER, zoo)
+            c.library.createPlaylist("Watch later")
+        }
+        host { CompositionLocalProvider(LocalAccount provides account.value) { LibraryScreen() } }
+        waitFor { exists("Смотреть позже") }
+        val card = compose.onNode(hasText("Смотреть позже"))
+        card.assert(hasText("Только я • Авто"))
+        compose.onNode(hasText("Понравившиеся видео") and hasText("Только я • Авто")).assertExists()
+        compose.onNode(hasText("Watch later")).assert(hasText("Только я")).performClick()
+        org.junit.Assert.assertEquals("local:$custom", opened.last())
+        shot("library_signed_out_ru")
+
+        compose.runOnIdle { account.value = AccountInfo("Alex") }
+        card.assert(hasText("YouTube"))
+        compose.onNode(hasText("Смотреть позже на этом устройстве")).assert(hasText("1 видео"))
+        shot("library_signed_in_ru")
+    }
+
     private val VideoItem.row get() = """{"playlistVideoRenderer":{"videoId":"$id","title":"$title","ownerText":"$channelName",
         "lengthText":"$durationSec","thumbnail":{"thumbnails":[{"url":"$thumbnail"}]}}}"""
+    private val loggedOut = """{"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}}"""
 
     private fun watchLaterRepository(store: MemorySecureStore = watchLaterStore(), page: (String?) -> String) =
         AccountRepository(store) { endpoint, _, _, body ->
@@ -330,6 +354,20 @@ class ScreensTest {
             }
             InnerTube.parse(response).jsonObject
         }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-$PHONE_DARK")
+    fun watchLaterOffersSignInWhenSessionExpiresOnNextPage() {
+        val repository = watchLaterRepository { token ->
+            if (token == null) """{"contents":[${zoo.row},{"nextContinuationData":{"continuation":"next"}}]}"""
+            else loggedOut
+        }
+        host { WatchLaterScreen(repository = repository) }
+        waitFor { exists(zoo.title) && exists("Войти") }
+        compose.onNode(hasText("Войдите, чтобы открыть «Смотреть позже» на YouTube")).assertExists()
+        compose.onNode(hasText("Войти")).performClick()
+        org.junit.Assert.assertEquals(listOf("account"), opened)
+    }
 
     @Test fun watchLaterQueue() {
         var requests = 0
@@ -377,6 +415,15 @@ class ScreensTest {
                 SaveToPlaylistSheet(video = zoo, watchLater = action, onDismiss = {})
             }
         }
+    }
+
+    @Test fun watchLaterOffersSignInWhenMembershipCheckExpires() {
+        val repository = AccountRepository(watchLaterStore()) { _, _, _, _ -> InnerTube.parse(loggedOut).jsonObject }
+        showWatchLaterPicker(repository)
+        val signIn = "Sign in to see Watch later on YouTube"
+        waitFor { exists(signIn) }
+        compose.onNode(hasText(signIn)).performClick()
+        org.junit.Assert.assertEquals(listOf("account"), opened)
     }
 
     @Test fun watchLaterSavesStaySeparate() {

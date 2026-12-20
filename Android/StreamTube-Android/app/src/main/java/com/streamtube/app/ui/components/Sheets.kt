@@ -50,12 +50,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.streamtube.app.R
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.ui.LocalActions
+import com.streamtube.app.ui.playlistEditMessage
 import com.streamtube.app.ui.LocalContainer
-import com.streamtube.app.ui.localWatchLaterTitle
+import com.streamtube.app.ui.localPlaylistTitle
 import com.streamtube.app.ui.LocalSettings
 import kotlinx.coroutines.launch
 
@@ -73,7 +77,7 @@ internal fun VideoMenuSheet(
     val c = LocalContainer.current
     val actions = LocalActions.current
     // Actions run on the app scope (c.scope): each item closes the menu, which would cancel a scope of its own first.
-    val watchLaterTitle = localWatchLaterTitle()
+    val resources = LocalResources.current
     val playing = c.player.state.collectAsState().value.current != null
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -87,14 +91,15 @@ internal fun VideoMenuSheet(
         Hairline(Modifier.padding(vertical = 6.dp))
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             if (playlistId != null) {
-                val liked = playlistId == com.streamtube.app.data.db.AppDatabase.LIKED
-                val localWatchLater = playlistId == AppDatabase.WATCH_LATER
-                val label = when { liked -> "Remove from Liked videos"; localWatchLater -> "Remove from $watchLaterTitle"; else -> "Remove from playlist" }
-                MenuItem(Icons.Outlined.Delete, label) {
+                val liked = playlistId == AppDatabase.LIKED
+                val label = if (liked || playlistId == AppDatabase.WATCH_LATER) {
+                    stringResource(R.string.playlist_remove_from, localPlaylistTitle(id = playlistId))
+                } else stringResource(R.string.playlist_remove)
+                MenuItem(icon = Icons.Outlined.Delete, label = label) {
                     c.scope.launch {
                         val msg = if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.None)
                         else { c.library.removeFromPlaylist(playlistId, video.id); null }
-                        actions.toast(msg ?: "Removed", if (msg == null) "Undo" else null) {
+                        actions.toast(msg ?: resources.getString(R.string.playlist_removed), if (msg == null) resources.getString(R.string.playlist_undo) else null) {
                             c.scope.launch {
                                 if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.Liked)
                                 else c.library.addToPlaylist(playlistId, video)
@@ -114,16 +119,14 @@ internal fun VideoMenuSheet(
                 onDismiss()
             }
             if (watchLater != null) {
+                WatchLaterMenuItem(action = watchLater, onDismiss = onDismiss)
+            } else {
+                val toggle = localWatchLaterClick(video = video)
                 MenuItem(
-                    icon = Icons.Outlined.WatchLater, label = watchLater.state.menuLabel,
-                    enabled = watchLater.state.enabled, onClick = watchLater.onClick,
+                    icon = Icons.Outlined.WatchLater,
+                    label = stringResource(R.string.playlist_save_to, stringResource(R.string.watch_later)),
+                    onClick = { toggle(); onDismiss() },
                 )
-            } else MenuItem(icon = Icons.Outlined.WatchLater, label = "Save to $watchLaterTitle") {
-                c.scope.launch {
-                    val added = c.library.toggleWatchLater(video)
-                    actions.toast(if (added) "Saved to $watchLaterTitle" else "Removed from $watchLaterTitle")
-                }
-                onDismiss()
             }
             MenuItem(Icons.AutoMirrored.Outlined.PlaylistAdd, "Save to playlist") { onDismiss(); onSave() }
             if (!video.isLive) MenuItem(Icons.Outlined.Download, "Download") { onDismiss(); onDownload() }
@@ -159,6 +162,24 @@ internal fun VideoMenuSheet(
 }
 
 @Composable
+private fun WatchLaterMenuItem(action: AccountWatchLaterAction, onDismiss: () -> Unit, picker: Boolean = false) {
+    val state = action.state
+    val checkbox = when {
+        picker && state == WatchLaterState.Saved -> Icons.Outlined.CheckBox
+        picker && state == WatchLaterState.Unsaved -> Icons.Outlined.CheckBoxOutlineBlank
+        else -> null
+    }
+    MenuItem(
+        icon = checkbox ?: Icons.Outlined.WatchLater,
+        label = stringResource(if (checkbox != null) R.string.watch_later_youtube else state.menuLabel),
+        enabled = state.enabled,
+    ) {
+        if (state == WatchLaterState.SignIn || (!picker && state != WatchLaterState.Retry)) onDismiss()
+        action.onClick()
+    }
+}
+
+@Composable
 fun MenuItem(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.38f)
@@ -180,35 +201,26 @@ internal fun SaveToPlaylistSheet(
     val c = LocalContainer.current
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
     val playlists by c.library.playlists.collectAsState(emptyList())
     var member by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var creating by remember { mutableStateOf(false) }
     LaunchedEffect(video.id) { member = c.library.playlistsContaining(video.id) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Text("Save video to...", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        Text(text = stringResource(R.string.playlist_picker), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         LazyColumn(Modifier.navigationBarsPadding()) {
             if (watchLater != null) item {
-                val state = watchLater.state
-                val icon = when (state) {
-                    WatchLaterState.Saved -> Icons.Outlined.CheckBox
-                    WatchLaterState.Unsaved -> Icons.Outlined.CheckBoxOutlineBlank
-                    else -> Icons.Outlined.WatchLater
-                }
-                val label = when (state) {
-                    WatchLaterState.Saved, WatchLaterState.Unsaved -> "Watch later on YouTube"
-                    else -> state.menuLabel
-                }
-                MenuItem(icon = icon, label = label, enabled = state.enabled, onClick = watchLater.onClick)
+                WatchLaterMenuItem(action = watchLater, onDismiss = onDismiss, picker = true)
             }
             items(playlists.filter { it.id != AppDatabase.LIKED }, key = { it.id }) { p ->
                 val on = p.id in member
-                val name = if (p.id == AppDatabase.WATCH_LATER) localWatchLaterTitle() else p.name
+                val name = localPlaylistTitle(id = p.id, name = p.name)
                 Row(
                     Modifier.fillMaxWidth().clickable {
                         scope.launch {
                             if (on) c.library.removeFromPlaylist(p.id, video.id) else c.library.addToPlaylist(p.id, video)
                             member = c.library.playlistsContaining(video.id)
-                            actions.toast(if (on) "Removed from $name" else "Saved to $name")
+                            actions.toast(resources.playlistEditMessage(added = !on, title = name))
                         }
                     }.padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -227,7 +239,7 @@ internal fun SaveToPlaylistSheet(
             val id = c.library.createPlaylist(name)
             c.library.addToPlaylist(id, video)
             member = c.library.playlistsContaining(video.id)
-            actions.toast("Saved to $name")
+            actions.toast(resources.getString(R.string.playlist_saved_to, name))
         }
         creating = false
     }

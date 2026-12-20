@@ -459,8 +459,6 @@ class AccountRepository(
         fun hasLogin(c: Map<String, String>) =
             (c.containsKey("SAPISID") || c.containsKey("__Secure-3PAPISID")) && (c.containsKey("SID") || c.containsKey("__Secure-3PSID"))
 
-        internal const val WATCH_LATER_SIGN_IN_REQUIRED = "Sign in again to see Watch later."
-
         private fun loggedOut(response: JsonElement) =
             J.bool(J.at(response, "/responseContext/mainAppWebResponseContext/loggedOut")) == true
 

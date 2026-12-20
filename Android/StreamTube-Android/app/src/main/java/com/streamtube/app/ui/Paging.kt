@@ -17,12 +17,14 @@ data class ListState<T>(
     val loading: Boolean = false,
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
-    val error: String? = null,
-    val moreError: String? = null,
+    val failure: Exception? = null,
+    val moreFailure: Exception? = null,
     val endReached: Boolean = false,
     val pageCount: Int = 0,
 ) {
     val loaded get() = pageCount > 0
+    val error = failure?.let(::describe)
+    val moreError = moreFailure?.let(::describe)
 }
 
 /** First page, more pages and pull-to-refresh for one list from NewPipe. */
@@ -40,7 +42,7 @@ class Pager<T>(
     fun load(refresh: Boolean = false) {
         if (!refresh && (_state.value.loaded || _state.value.loading)) return
         job?.cancel()
-        _state.update { it.copy(loading = !refresh || it.items.isEmpty(), refreshing = refresh && it.items.isNotEmpty(), loadingMore = false, error = null, moreError = null) }
+        _state.update { it.copy(loading = !refresh || it.items.isEmpty(), refreshing = refresh && it.items.isNotEmpty(), loadingMore = false, failure = null, moreFailure = null) }
         job = scope.launch {
             try {
                 val r = first()
@@ -52,7 +54,7 @@ class Pager<T>(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loading = false, refreshing = false, error = describe(e)) }
+                _state.update { it.copy(loading = false, refreshing = false, failure = e) }
             }
         }
     }
@@ -77,7 +79,7 @@ class Pager<T>(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(loadingMore = false, moreError = describe(e)) }
+                _state.update { it.copy(loadingMore = false, moreFailure = e) }
             }
         }
     }
@@ -88,7 +90,7 @@ class Pager<T>(
     }
 
     fun retryMore() {
-        _state.update { it.copy(moreError = null) }
+        _state.update { it.copy(moreFailure = null) }
         loadMore()
     }
 }
