@@ -65,7 +65,7 @@ pub struct UiState {
 }
 impl Global for UiState {}
 
-const COLLAPSED_SIDEBAR_WIDTH: f32 = 88.0;
+const COLLAPSED_SIDEBAR_WIDTH: f32 = 64.0;
 /// youtube.com's menu breakpoints: narrower than the first, the menu shrinks to the rail;
 /// narrower than the second it is hidden. Either way the menu button then slides the
 /// full menu over the page, as it does on watch pages.
@@ -3612,6 +3612,7 @@ impl AppView {
             .pl_4()
             .bg(p.bg)
             .child(
+                div().flex().flex_1().items_center().child(
                 div()
                     .flex()
                     .items_center()
@@ -3643,22 +3644,10 @@ impl AppView {
                                     .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
                             )
                     })
-                    .child(
-                        div()
-                            .id("logo")
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .ml_2()
-                            .cursor_pointer()
-                            .on_click(Self::open_route_click(Route::Home, cx))
-                            .on_aux_click(Self::middle_click_new_tab(Route::Home, cx))
-                            .child(crate::ui::logo(px(28.)))
-                            .when(wide, |d| d.child(crate::ui::wordmark(cx))),
-                    ),
+                    )
+                    // Native caption hit testing must leave the controls clickable.
+                    .child(drag_gap("drag-l").flex_1().min_w(px(8.))),
             )
-            // Native caption hit testing must leave the controls clickable.
-            .child(drag_gap("drag-l").flex_1().min_w(px(8.)))
             .child(
                 div()
                     .relative()
@@ -3667,7 +3656,7 @@ impl AppView {
                     // YouTube-width search box that gives way on narrow windows
                     .flex_shrink(1.)
                     .min_w(px(160.))
-                    .w(px(640.))
+                    .w(px(560.))
                     .child(
                         div()
                             .flex()
@@ -3675,7 +3664,7 @@ impl AppView {
                             .h_10()
                             .items_center()
                             .pl_4()
-                            .rounded_l_full()
+                            .rounded_l_md()
                             .border_1()
                             .border_color(p.border)
                             .bg(if p.dark { rgb(0x121212).into() } else { p.bg })
@@ -3692,7 +3681,7 @@ impl AppView {
                             .justify_center()
                             .w(px(64.))
                             .h_10()
-                            .rounded_r_full()
+                            .rounded_r_md()
                             .border_1()
                             .border_l_0()
                             .border_color(p.border)
@@ -3716,7 +3705,7 @@ impl AppView {
                                     .left_0()
                                     .right(px(64.))
                                     .py_2()
-                                    .rounded_xl()
+                                    .rounded_lg()
                                     .bg(p.surface2)
                                     .border_1()
                                     .border_color(p.border)
@@ -3763,8 +3752,8 @@ impl AppView {
                         )
                     }),
             )
-            .child(drag_gap("drag-r").flex_1().min_w(px(8.)))
             .child(
+                div().flex().flex_1().items_center().child(drag_gap("drag-r").flex_1().min_w(px(8.))).child(
                 div()
                     .flex()
                     .flex_none()
@@ -3775,6 +3764,7 @@ impl AppView {
                     .child(self.account_button(!wide, cx))
                     .child(drag_gap("drag-c").w_3())
                     .child(window_controls(maximized, cx)),
+                ),
             );
         // On narrow windows the drag gaps shrink to a few pixels, so the controls
         // and search field move the window too.
@@ -3957,23 +3947,19 @@ impl AppView {
         let s = store::settings_snapshot();
         if !full {
             // compact rail
-            let rail = |id: &'static str, ic: &'static str, label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
+            let rail = |id: &'static str, ic: &'static str, _label: &'static str, r: Route, active: bool, cx: &mut Context<Self>| {
                 Self::bind_sidebar_nav(
                     div()
                         .id(id)
                         .flex()
-                        .flex_col()
                         .items_center()
-                        .gap_1p5()
-                        .py_3p5()
-                        .w_full()
-                        .px_1()
-                        .rounded_xl()
+                        .justify_center()
+                        .size(px(40.))
+                        .rounded_lg()
                         .cursor_pointer()
                         .when(active, |d| d.bg(p.chip))
                         .hover(move |s| s.bg(p.hover))
-                        .child(icon(ic).size_5().text_color(if active { p.accent } else { p.text }))
-                        .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(label)),
+                        .child(icon(ic).size_5().text_color(if active { p.text } else { p.text2 })),
                     r,
                     None,
                     cx,
@@ -3983,10 +3969,11 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .flex_none()
-                .gap_1()
+                .items_center()
+                .justify_center()
+                .gap_2()
                 .w(px(COLLAPSED_SIDEBAR_WIDTH))
-                .px_1()
-                .pt_1()
+                .h_full()
                 .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
                 .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
                 .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
@@ -4001,20 +3988,20 @@ impl AppView {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap_5()
+                .gap_3()
                 .px_3()
-                .h(px(38.))
-                .rounded_lg()
+                .h(px(34.))
+                .rounded_md()
                 .cursor_pointer()
-                .text_sm()
-                .text_color(p.text)
-                .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
+                .text_size(px(13.))
+                .text_color(p.text2)
+                .when(active, |d| d.bg(p.chip).text_color(p.text))
                 .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
+                .child(div().flex().flex_none().items_center().justify_center().size(px(20.)).child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
         let ic = |name: &str, active: bool| -> AnyElement {
-            icon(name).size_5().text_color(if active { p.accent } else { p.text }).into_any_element()
+            icon(name).size_4().text_color(if active { p.text } else { p.text2 }).into_any_element()
         };
         let entry = |id: &'static str, name: &'static str, label: &str, r: Route, active: bool, cx: &mut Context<Self>| {
             Self::bind_sidebar_nav(row(id.into(), ic(name, active), t(label).to_string(), active), r, None, cx)
@@ -4027,19 +4014,19 @@ impl AppView {
                 .px_3()
                 .pt_1()
                 .pb_1()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text3)
                 .child(t(title).to_string())
         };
-        let sep = || div().flex_none().mx_3().my_3().h(px(1.)).bg(p.border);
+        let sep = || div().flex_none().mx_3().my_2().h(px(1.)).bg(p.border);
 
         let mut col = div()
             .id("sidebar")
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(232.))
+            .w(px(216.))
             .h_full()
             .px_2()
             .pt_1()
@@ -4118,7 +4105,7 @@ impl AppView {
                 let cid = sub.channel_id.clone();
                 let active = route == Route::Channel(cid.clone());
                 col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(20.), &sub.name, cx), sub.name.clone(), active),
                     Route::Channel(cid.clone()),
                     Some((cid, sub.name.clone())),
                     cx,
@@ -4129,7 +4116,7 @@ impl AppView {
                 col = col.child(
                     row(
                         "s-subs-more".into(),
-                        icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
+                        icon(if expanded { "chevron-up" } else { "chevron-down" }).size_4().text_color(p.text3).into_any_element(),
                         if expanded { t("Show fewer").into() } else { tf!("Show {0} more", subs.len() - SHOWN) },
                         false,
                     )

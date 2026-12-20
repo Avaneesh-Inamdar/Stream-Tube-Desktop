@@ -301,20 +301,38 @@ pub fn pill(id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<
         .when(!label.is_empty(), |d| d.child(label))
 }
 
+/// Minimal text tab: no fill, a thin underline marks the active one.
 pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bool, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     div()
         .id(id.into())
         .flex_none()
-        .px_3()
+        .px_1()
         .py_1p5()
-        .rounded_lg()
         .text_sm()
-        .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
-        .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed())))
+        .border_b_2()
+        .border_color(if active { p.text } else { hsla(0., 0., 0., 0.) })
+        .when(active, |d| d.text_color(p.text).font_weight(FontWeight::MEDIUM))
+        .when(!active, move |d| d.text_color(p.text3).hover(move |s| s.text_color(p.text2)))
         .child(label.into())
+}
+
+/// Small quiet icon button for toolbars: no background until hovered.
+pub fn ghost_icon(id: impl Into<ElementId>, name: &str, cx: &App) -> Stateful<Div> {
+    let p = pal(cx);
+    div()
+        .id(id.into())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size_8()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed()))
+        .child(icon(name).size_4().text_color(p.text3))
 }
 
 pub fn spinner(cx: &App) -> impl IntoElement {
@@ -473,12 +491,14 @@ pub fn copy_text_to_clipboard(text: String, cx: &mut App) {
 
 /// The Stream Tube app logo.
 /// The logo, in the current accent colour.
+#[allow(dead_code)]
 pub fn logo(size: Pixels) -> Img {
     let accent = app_icon::icon_accent(crate::store::settings_snapshot().accent);
     img(SharedString::from(format!("brand/logo-{accent:06x}.svg"))).size(size).flex_none()
 }
 
 /// "Stream Tube" wordmark next to the logo.
+#[allow(dead_code)]
 pub fn wordmark(cx: &App) -> Div {
     let p = pal(cx);
     div()

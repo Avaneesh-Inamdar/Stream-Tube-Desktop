@@ -284,7 +284,7 @@ impl Render for FeedPage {
                 .into_any_element();
         }
         let profiles = store::profiles();
-        let mut bar = div().flex().items_center().gap_2().flex_wrap().child(chip("pf-all", t("All channels"), self.profile.is_none(), cx).on_click(cx.listener(|t, _, _, cx| {
+        let mut bar = div().flex().items_center().gap_3().flex_wrap().child(chip("pf-all", t("All channels"), self.profile.is_none(), cx).on_click(cx.listener(|t, _, _, cx| {
             t.select_profile(None, cx);
         })));
         for pr in &profiles {
@@ -293,7 +293,7 @@ impl Render for FeedPage {
                 t.select_profile(Some(id), cx);
             })));
         }
-        bar = bar.child(div().w(px(1.)).h_6().bg(p.border).mx_2());
+        bar = bar.child(div().w(px(1.)).h_4().bg(p.border).mx_1());
         for (k, l) in [(Kind::All, "All"), (Kind::Videos, "Videos"), (Kind::Shorts, "Shorts"), (Kind::Live, "Live")] {
             if k == Kind::Shorts && s.hide_shorts {
                 continue;
@@ -310,22 +310,25 @@ impl Render for FeedPage {
             .justify_between()
             .gap_4()
             .pb_4()
+            .border_b_1()
+            .border_color(p.border)
+            .mb_4()
             .child(bar)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .when_some(self.feed.updated_at.filter(|_| !self.refreshing), |d, t| d.child(div().text_xs().text_color(p.text2).child(tf!("Updated {0}", crate::api::json::relative_from_ts(t)))))
-                    .when(self.refreshing, |d| d.child(div().text_xs().text_color(p.text2).child(if total == 0 { t("Refreshing…").to_string() } else { tf!("Refreshing {0}/{1}…", done, total) })))
+                    .gap_1()
+                    .when_some(self.feed.updated_at.filter(|_| !self.refreshing), |d, t| d.child(div().text_xs().text_color(p.text3).mr_2().child(tf!("Updated {0}", crate::api::json::relative_from_ts(t)))))
+                    .when(self.refreshing, |d| d.child(div().text_xs().text_color(p.text3).mr_2().child(if total == 0 { t("Refreshing…").to_string() } else { tf!("Refreshing {0}/{1}…", done, total) })))
                     .child(
-                        pill("hide-watched", Some(if s.hide_watched_in_feed { "eye-off" } else { "eye" }), if s.hide_watched_in_feed { "Watched hidden" } else { "Hide watched" }, cx).on_click(|_, _, cx| {
+                        ghost_icon("hide-watched", if s.hide_watched_in_feed { "eye-off" } else { "eye" }, cx).on_click(|_, _, cx| {
                             store::update_settings(|s| s.hide_watched_in_feed ^= true);
                             cx.refresh_windows();
                         }),
                     )
-                    .child(pill("refresh", Some("refresh-cw"), "Refresh", cx).on_click(cx.listener(|t, _, _, cx| t.refresh(cx))))
-                    .child(pill("manage", Some("users"), "Manage", cx).on_click(|_, window, cx| navigate(Route::Channels, window, cx))),
+                    .child(ghost_icon("refresh", "refresh-cw", cx).on_click(cx.listener(|t, _, _, cx| t.refresh(cx))))
+                    .child(ghost_icon("manage", "users", cx).on_click(|_, window, cx| navigate(Route::Channels, window, cx))),
             );
         let videos = self.feed.videos.clone();
         let filtered = videos.iter().enumerate()
