@@ -1,5 +1,4 @@
-/* Layout, Header/Sidebar Icon Sync, Feed, Settings & Watch Fixes */
-
+/* StreamTube Desktop Layout & Scale Fixes (v3) */
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -16,7 +15,6 @@ html, body {
   text-rendering: optimizeLegibility;
 }
 
-/* Chrome superior unificado com a sidebar esquerda */
 .app-topbar {
   height: var(--topbar-h);
   display: flex;
@@ -55,7 +53,6 @@ html, body {
   vector-effect: non-scaling-stroke;
 }
 
-/* Filtros e pills: nunca quebrar palavra em 2 linhas */
 .filter-bar {
   display: flex;
   align-items: center;
@@ -83,7 +80,6 @@ html, body {
   flex-shrink: 0;
 }
 
-/* Grid de feed com clamp de 2 linhas para títulos */
 .video-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
@@ -101,7 +97,6 @@ html, body {
   overflow-wrap: anywhere;
 }
 
-/* Configurações: protege largura da coluna lateral para 'SponsorBlock e DeArrow' */
 .settings-layout {
   display: grid;
   grid-template-columns: minmax(var(--settings-nav-min), var(--settings-nav-max)) minmax(0, 1fr);
@@ -120,7 +115,6 @@ html, body {
   text-overflow: ellipsis;
 }
 
-/* Player e tela de vídeo: elimina colisões de overlay e títulos */
 .watch-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);

@@ -1,4 +1,3 @@
-// Aplica tokens de tema e escala de UI separada do zoom nativo da janela.
 export type ThemePreset = "oled" | "graphite" | "midnight" | "light";
 export type UiScaleOption = "auto" | "100" | "125" | "150";
 

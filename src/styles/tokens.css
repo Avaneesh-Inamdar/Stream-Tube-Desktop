@@ -1,10 +1,5 @@
-/* StreamTube Desktop UI Design Tokens & Scale-100 Calibration
- * Baseado no comparativo entre estado atual (image_aa499f, image_aa49dc, image_aa5199)
- * e referências v3/v4 (v3_feed, v3_search, v3_settings, v4_theme_editor, v4_watch_tabs).
- */
-
+/* StreamTube Desktop UI Design Tokens (v3 - Scale 100 Calibrated) */
 :root {
-  /* Tipografia calibrada para 100% sem depender de zoom 150% */
   --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
@@ -20,7 +15,6 @@
   --leading-normal: 1.45;
   --leading-relaxed: 1.6;
 
-  /* Geometria e espaçamento */
   --topbar-h: 52px;
   --sidebar-w: 64px;
   --settings-nav-min: 236px;
@@ -32,13 +26,11 @@
   --radius-lg: 14px;
   --radius-pill: 9999px;
 
-  /* Iconografia unificada (mesmo traço óptico da sidebar esquerda) */
   --icon-size-sm: 16px;
   --icon-size-md: 20px;
   --icon-size-lg: 22px;
   --icon-stroke: 1.75;
 
-  /* Superfícies padrão (OLED) */
   --bg-canvas: #000000;
   --bg-surface: #0c0c0e;
   --bg-surface-elevated: #111113;
@@ -52,16 +44,13 @@
   --text-secondary: #a1a1aa;
   --text-muted: #85858c;
 
-  /* Destaque configurável */
   --accent: #f43f5e;
   --accent-hover: #e11d48;
   --accent-contrast: #ffffff;
 
-  /* Escala de UI (separada do zoom de conteúdo) */
   --ui-scale: 1;
 }
 
-/* Presets de tema */
 [data-theme="oled"] {
   --bg-canvas: #000000;
   --bg-surface: #0c0c0e;
@@ -101,7 +90,6 @@
   --bg-active: rgba(0, 0, 0, 0.09);
 }
 
-/* Escalas explícitas: evitam quebra de pills e rótulos */
 [data-ui-scale="100"] { --ui-scale: 1; }
 [data-ui-scale="125"] { --ui-scale: 1.12; }
 [data-ui-scale="150"] { --ui-scale: 1.22; }
