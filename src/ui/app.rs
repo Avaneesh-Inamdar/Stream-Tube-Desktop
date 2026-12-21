@@ -1387,6 +1387,9 @@ pub struct AppView {
     tabs: Vec<Tab>,
     active_tab: usize,
     next_tab_id: u64,
+    /// Tabs opened in the background from the current tab, so the next one goes
+    /// after them, in the order they were opened, like a browser: (tab id, count)
+    bg_opened: (u64, usize),
     independent_tab_playback: bool,
     pub route: Route,
     /// space is down: released quickly it toggles pause, held it plays at 2x
@@ -1788,6 +1791,7 @@ impl AppView {
             tabs,
             active_tab,
             next_tab_id,
+            bg_opened: (0, 0),
             independent_tab_playback,
             had_mini_video: false,
             route: start,
@@ -2382,6 +2386,8 @@ impl AppView {
             self.history.remove(0);
         }
         self.forward.clear();
+        // a new page starts a new run of background tabs
+        self.bg_opened = (0, 0);
         window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
@@ -2401,9 +2407,13 @@ impl AppView {
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        // right after the current tab, like a browser
-        let at = self.active_tab + 1;
+        // right after the current tab, like a browser; tabs opened in the
+        // background one after another line up in the order they were opened
+        let current = self.tabs.get(self.active_tab).map(|t| t.id).unwrap_or(0);
+        let after = if !switch && self.bg_opened.0 == current { self.bg_opened.1 } else { 0 };
+        let at = (self.active_tab + 1 + after).min(self.tabs.len());
         self.tabs.insert(at, Tab::new(id, route, false));
+        self.bg_opened = if switch { (0, 0) } else { (current, after + 1) };
         if switch {
             self.switch_tab(at, window, cx);
         } else {
@@ -2543,6 +2553,7 @@ impl AppView {
     }
 
     pub fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.bg_opened = (0, 0);
         if self.tabs.len() < 2 || index >= self.tabs.len() || self.tabs[index].pinned {
             return;
         }
