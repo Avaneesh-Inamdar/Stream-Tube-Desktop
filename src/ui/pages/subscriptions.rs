@@ -615,14 +615,14 @@ impl Render for ChannelsPage {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .w(px(900.))
+                    .w(sc(900.))
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
                             .child(section_title(tf!("Subscriptions ({0})", store::subscriptions().len()), cx))
-                            .child(div().w(px(260.)).px_3().py_1().rounded_full().border_1().border_color(p.border).child(Input::new(&self.filter).appearance(false).cleanable(true))),
+                            .child(div().w(sc(260.)).px_3().py_1().rounded_full().border_1().border_color(p.border).child(Input::new(&self.filter).appearance(false).cleanable(true))),
                     )
                     .child(pbar)
                     .child(list),

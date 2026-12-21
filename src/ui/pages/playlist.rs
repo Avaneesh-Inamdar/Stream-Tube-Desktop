@@ -395,14 +395,14 @@ impl Render for PlaylistPage {
             .flex_col()
             .flex_none()
             .gap_4()
-            .w(px(360.))
+            .w(sc(360.))
             .p_6()
             .rounded_2xl()
             .bg(linear_gradient(180., linear_color_stop(p.hover, 0.), linear_color_stop(p.bg, 1.)))
             .child(
                 div()
                     .w_full()
-                    .h(px(176.))
+                    .h(sc(176.))
                     .rounded(radius)
                     .overflow_hidden()
                     .bg(p.surface)
@@ -449,6 +449,7 @@ impl Render for PlaylistPage {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_2()
                     .child(icon_button("pl-dl", "download", cx).bg(p.chip).on_click(cx.listener(|this, _, _, cx| {
                         let vids = this.videos.ready().cloned().unwrap_or_default();
@@ -516,7 +517,7 @@ impl Render for PlaylistPage {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .w(px(260.))
+                            .w(sc(260.))
                             .px_3()
                             .h_8()
                             .rounded_full()

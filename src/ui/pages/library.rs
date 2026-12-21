@@ -342,7 +342,7 @@ impl Render for HistoryPage {
             .flex()
             .flex_col()
             .gap_4()
-            .w(px(320.))
+            .w(sc(320.))
             .flex_none()
             .child(div().flex().items_center().gap_2().border_b_1().border_color(p.border).pb_1().child(icon("search").size_4().text_color(p.text2)).child(Input::new(&self.filter).appearance(false).cleanable(true)))
             .child(
