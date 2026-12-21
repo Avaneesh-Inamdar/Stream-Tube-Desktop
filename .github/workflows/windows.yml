@@ -3,20 +3,27 @@ name: Windows build
 on:
   push:
     branches: [main]
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", "build.rs", "assets/**", "installer/**", ".github/workflows/windows.yml"]
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "assets/**"
+      - "installer/**"
+      - ".github/workflows/windows.yml"
   pull_request:
   workflow_dispatch:
     inputs:
       package:
         description: "Also build the installer and the zip"
         type: boolean
-        default: false
+        default: true
   # release.yml builds the release packages with this
   workflow_call:
     inputs:
       package:
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -49,7 +56,6 @@ jobs:
         run: cargo test --release --locked
 
       - name: Get libmpv
-        if: inputs.package
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri $env:MPV_URL -OutFile mpv.7z
@@ -60,7 +66,6 @@ jobs:
           Get-Item third_party/mpv/libmpv-2.dll
 
       - name: Build the Vulkan loader
-        if: inputs.package
         shell: pwsh
         run: |
           git clone --quiet --depth 1 --branch $env:VULKAN_LOADER_TAG https://github.com/KhronosGroup/Vulkan-Loader.git vulkan-loader
@@ -75,7 +80,6 @@ jobs:
 
       # libmpv must load with only the bundled loader, as on a PC without a Vulkan driver
       - name: Check libmpv loads with the bundled Vulkan loader
-        if: inputs.package
         shell: pwsh
         run: |
           Add-Type -Namespace Native -Name K32 -MemberDefinition '[DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string p);'
@@ -87,7 +91,6 @@ jobs:
 
       - name: Package
         id: pkg
-        if: inputs.package
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
@@ -113,11 +116,8 @@ jobs:
           Remove-Item -Recurse "dist/$name"
           Get-ChildItem dist
 
-      - uses: actions/upload-artifact@v7
-        if: inputs.package
+      - name: Upload Windows packages
+        uses: actions/upload-artifact@v7
         with:
-          name: windows-x64
-          path: |
-            dist/*-setup.exe
-            dist/*.zip
-          if-no-files-found: error
+          name: streamtube-windows-packages
+          path: dist/*
