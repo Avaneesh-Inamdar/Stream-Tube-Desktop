@@ -2227,21 +2227,26 @@ impl PlayerView {
                 .id("c-live")
                 .flex()
                 .items_center()
-                .gap_1p5()
-                .px_1()
+                .gap_2()
+                .px_2()
+                .py_1()
                 .rounded_md()
-                .when(behind_live, |d| d.cursor_pointer().hover(|s| s.bg(hsla(0., 0., 1., 0.15))))
-                .child(div().size_2().rounded_full().bg(if behind_live { hsla(0., 0., 0.75, 1.) } else { rgb(0xff0000).into() }))
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .hover(|s| s.bg(hsla(0., 0., 1., 0.18)))
+                .child(div().size(px(10.)).rounded_full().bg(if behind_live { hsla(0., 0., 0.75, 1.) } else { rgb(0xff0000).into() }))
                 .child(translate("LIVE").to_string())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    if behind_live {
-                        this.player.update(cx, |p, cx| {
-                            let end = p.duration;
+                    // to the live edge, the newest second of the broadcast
+                    this.player.update(cx, |p, cx| {
+                        let end = p.duration;
+                        if end > 0.0 && end - p.time > 2.0 {
                             p.seek_to(end);
-                            cx.notify();
-                        });
-                    }
+                        }
+                        cx.notify();
+                    });
                 }))
                 .into_any_element()
         } else {
