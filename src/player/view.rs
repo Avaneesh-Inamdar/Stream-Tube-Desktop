@@ -639,6 +639,8 @@ impl Render for PlayerView {
         let auto_trim = pl.auto_crop.trim;
         let short_cover = video.as_ref().filter(|_| ui.shorts && !mini && !self.pip && !audio_only && (pl.loading || frame.is_none()) && error.is_none());
         let picture = frame.clone().filter(|_| !audio_only && short_cover.is_none());
+        // the Picture panel's look: layers over the picture, not a video filter
+        let picture_layers = crate::player::controller::picture_layers(&settings);
         let captions = pl.caption.is_some() && !audio_only;
 
         // ── video surface ──
@@ -729,6 +731,9 @@ impl Render for PlayerView {
                             };
                             let clip = snap(clip.intersect(&picture_area));
                             let _ = window.paint_image(clip, image, corners, f, 0, false);
+                            for color in picture_layers {
+                                window.paint_quad(fill(clip, color).corner_radii(corners));
+                            }
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -3097,12 +3102,17 @@ impl PlayerView {
                             .text_color(white())
                             .child(div().flex_1().child(translate(label)))
                             .child(step_btn(SharedString::from(format!("pic-dec-{i}")), false).on_click(cx.listener(move |t, _, _, cx| {
-                                t.player.update(cx, |p, cx| { p.adjust_picture(i, -5); cx.notify() });
+                                t.player.update(cx, |p, cx| { p.adjust_picture(i, -10); cx.notify() });
                                 cx.notify();
                             })))
-                            .child(div().w(px(36.)).text_center().child(if value > 0 { format!("+{value}") } else { value.to_string() }))
+                            .child(div().w(px(40.)).text_center().child(match i {
+                                1 => format!("{value}°"),
+                                2 => value.to_string(),
+                                _ if value > 0 => format!("+{value}"),
+                                _ => value.to_string(),
+                            }))
                             .child(step_btn(SharedString::from(format!("pic-inc-{i}")), true).on_click(cx.listener(move |t, _, _, cx| {
-                                t.player.update(cx, |p, cx| { p.adjust_picture(i, 5); cx.notify() });
+                                t.player.update(cx, |p, cx| { p.adjust_picture(i, 10); cx.notify() });
                                 cx.notify();
                             }))),
                     );

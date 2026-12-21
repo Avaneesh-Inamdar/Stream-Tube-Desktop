@@ -52,35 +52,32 @@ pub enum KeyboardFeedback {
 const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 const BACK_CACHE_SIZE: &str = "12MiB";
 
-/// Picture presets: (key, label, brightness, contrast, saturation, gamma).
+/// Picture presets: (key, label, [brightness, tint hue in degrees, tint strength, unused]).
+/// The look is a layer drawn over the picture, not a video filter: it costs no
+/// CPU and leaves the video itself (and screenshots) untouched.
 pub const PICTURE_PRESETS: &[(&str, &str, [i32; 4])] = &[
     ("normal", "Normal", [0, 0, 0, 0]),
-    ("vivid", "Vivid", [0, 10, 30, 0]),
-    ("cinema", "Cinema", [-4, 15, -10, -6]),
-    ("brighter", "Brighter", [12, 4, 0, 10]),
-    ("mono", "Black and white", [0, 10, -100, 0]),
+    ("brighter", "Brighter", [30, 0, 0, 0]),
+    ("darker", "Darker", [-30, 0, 0, 0]),
+    ("warm", "Warm", [0, 30, 20, 0]),
+    ("cool", "Cool", [0, 210, 20, 0]),
+    ("sepia", "Sepia", [-10, 35, 35, 0]),
 ];
 
-/// Every adjustment in the Picture panel, in order: the first four come from
-/// `picture_adjust` (and the presets), the rest from `picture_extra`.
-pub const PICTURE_ADJUSTMENTS: [&str; 6] = ["Brightness", "Contrast", "Saturation", "Gamma", "Hue", "Sharpness"];
+/// The adjustments in the Picture panel, in the order of `picture_adjust`.
+pub const PICTURE_ADJUSTMENTS: [&str; 3] = ["Brightness", "Hue", "Tint strength"];
 
 fn picture_values(preset: &str) -> Option<[i32; 4]> {
     PICTURE_PRESETS.iter().find(|p| p.0 == preset).map(|p| p.2)
 }
 
-/// All six adjustment values, as the panel shows them. `picture_extra` keeps
-/// hue and sharpness at 0 and 2 (1 was a warmth setting, no longer used).
-pub fn picture_all(s: &store::Settings) -> [i32; 6] {
+/// The adjustment values, as the panel shows them.
+pub fn picture_all(s: &store::Settings) -> [i32; 3] {
     let a = picture_values(&s.picture_preset).unwrap_or(s.picture_adjust);
-    let x = s.picture_extra;
-    [a[0], a[1], a[2], a[3], x[0], x[2]]
+    [a[0].clamp(-100, 100), a[1].rem_euclid(360), a[2].clamp(0, 100)]
 }
 
-fn picture_preset_for(v: [i32; 4], extra: [i32; 3]) -> &'static str {
-    if extra != [0; 3] {
-        return "custom";
-    }
+fn picture_preset_for(v: [i32; 4]) -> &'static str {
     PICTURE_PRESETS.iter().find(|p| p.2 == v).map(|p| p.0).unwrap_or("custom")
 }
 
@@ -89,35 +86,20 @@ pub fn picture_label(s: &store::Settings) -> &'static str {
     PICTURE_PRESETS.iter().find(|p| p.0 == s.picture_preset).map(|p| p.1).unwrap_or("Custom")
 }
 
-/// The picture look as a video filter chain. The app renders through mpv's software
-/// renderer, which ignores mpv's own brightness/contrast/... options, so filters do it.
-fn apply_picture(m: &super::mpv::Mpv, s: &store::Settings) {
-    m.set("vf", &picture_filter(picture_all(s)));
-}
-
-/// Maps the -100..100 adjustments onto ffmpeg filters ("" when all are 0, so a
-/// normal picture costs nothing).
-fn picture_filter(v: [i32; 6]) -> String {
-    if v == [0; 6] {
-        return String::new();
+/// The layers drawn over the picture for the current look: a white or black one
+/// for the brightness, then a coloured one for the tint. Empty for a normal picture.
+pub fn picture_layers(s: &store::Settings) -> Vec<gpui::Hsla> {
+    let [b, hue, strength] = picture_all(s);
+    let mut layers = Vec::new();
+    if b > 0 {
+        layers.push(gpui::hsla(0., 0., 1., b as f32 / 100.0 * 0.5));
+    } else if b < 0 {
+        layers.push(gpui::hsla(0., 0., 0., -b as f32 / 100.0 * 0.75));
     }
-    let f = |x: i32| x as f64 / 100.0;
-    let mut chain = vec![format!(
-        "eq=brightness={:.3}:contrast={:.3}:saturation={:.3}:gamma={:.3}",
-        f(v[0]) * 0.25,
-        1.0 + f(v[1]),
-        1.0 + f(v[2]),
-        1.0 + f(v[3]) * 0.8,
-    )];
-    if v[4] != 0 {
-        // hue: up to half a turn either way
-        chain.push(format!("hue=h={:.1}", f(v[4]) * 180.0));
+    if strength > 0 {
+        layers.push(gpui::hsla(hue as f32 / 360.0, 1.0, 0.5, strength as f32 / 100.0 * 0.4));
     }
-    if v[5] != 0 {
-        // sharpness: unsharp mask, negative values soften
-        chain.push(format!("unsharp=5:5:{:.2}", f(v[5]) * 1.5));
-    }
-    format!("@picture:lavfi=[{}]", chain.join(","))
+    layers
 }
 
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
@@ -659,7 +641,6 @@ impl Player {
         }
         match created {
             Ok(m) => {
-                apply_picture(&m, &store::settings_snapshot());
                 self.mpv = Some(m.clone());
                 self.engine_generation += 1;
                 self.apply_ab_loop();
@@ -1767,9 +1748,6 @@ impl Player {
                 &audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
             );
         }
-        if let Some(m) = &self.mpv {
-            apply_picture(m, &s);
-        }
         self.apply_caption_style();
         if self.video.is_some() {
             if s.audio_only != self.audio_only {
@@ -2213,26 +2191,22 @@ impl Player {
             s.picture_preset = preset.to_string();
             if let Some(v) = values {
                 s.picture_adjust = v;
-                s.picture_extra = [0; 3];
             }
         });
-        if let Some(m) = &self.mpv {
-            apply_picture(m, &store::settings_snapshot());
-        }
     }
 
     /// Nudges one picture adjustment (an index into PICTURE_ADJUSTMENTS).
     pub fn adjust_picture(&mut self, which: usize, delta: i32) {
         store::update_settings(|s| {
             let mut v = picture_all(s);
-            v[which] = (v[which] + delta).clamp(-100, 100);
-            s.picture_adjust = [v[0], v[1], v[2], v[3]];
-            s.picture_extra = [v[4], 0, v[5]];
-            s.picture_preset = picture_preset_for(s.picture_adjust, s.picture_extra).to_string();
+            v[which] = match which {
+                1 => (v[1] + delta).rem_euclid(360),
+                2 => (v[2] + delta).clamp(0, 100),
+                _ => (v[0] + delta).clamp(-100, 100),
+            };
+            s.picture_adjust = [v[0], v[1], v[2], 0];
+            s.picture_preset = picture_preset_for(s.picture_adjust).to_string();
         });
-        if let Some(m) = &self.mpv {
-            apply_picture(m, &store::settings_snapshot());
-        }
     }
 
     pub fn set_eq_preset(&mut self, preset: &str) {

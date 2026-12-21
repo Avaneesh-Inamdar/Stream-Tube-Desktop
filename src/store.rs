@@ -206,8 +206,6 @@ pub struct Settings {
     pub picture_preset: String,
     /// brightness, contrast, saturation, gamma (-100..100), used when custom
     pub picture_adjust: [i32; 4],
-    /// hue and sharpness at 0 and 2 (-100..100); 1 is unused
-    pub picture_extra: [i32; 3],
     /// the speed button on the player bar
     pub speed_button: bool,
     /// the Picture button on the player bar
@@ -312,7 +310,6 @@ impl Default for Settings {
             eq_preset: "flat".into(),
             picture_preset: "normal".into(),
             picture_adjust: [0; 4],
-            picture_extra: [0; 3],
             speed_button: false,
             picture_button: false,
             normalize_volume: false,
