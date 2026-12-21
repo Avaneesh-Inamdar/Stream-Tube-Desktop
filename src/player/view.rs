@@ -1178,6 +1178,8 @@ impl Render for PlayerView {
                     * 1.0)
                     .max(18.0);
                 let font_family = crate::player::controller::caption_font(&s.caption_font);
+                let is_left = s.caption_align == "left";
+                let is_right = s.caption_align == "right";
                 let bottom_px = if show { 88.0 } else { 36.0 };
                 let fg_alpha = (s.caption_opacity.min(100) as f32) / 100.0;
                 let fg_r = ((s.caption_color >> 16) & 0xFF) as f32 / 255.0;
@@ -1195,7 +1197,7 @@ impl Render for PlayerView {
                         div()
                             .relative()
                             .w_full()
-                            .text_center()
+                            .when(is_left, |d| d.text_left()).when(is_right, |d| d.text_right()).when(!is_left && !is_right, |d| d.text_center())
                             .font_family(font_family)
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(font_px))
@@ -1227,7 +1229,7 @@ impl Render for PlayerView {
                                 .left(px(ox))
                                 .top(px(oy))
                                 .w_full()
-                                .text_center()
+                                .when(is_left, |d| d.text_left()).when(is_right, |d| d.text_right()).when(!is_left && !is_right, |d| d.text_center())
                                 .font_family(font_family)
                                 .font_weight(FontWeight::BOLD)
                                 .text_size(px(font_px))
@@ -1240,7 +1242,7 @@ impl Render for PlayerView {
                         div()
                             .relative()
                             .w_full()
-                            .text_center()
+                            .when(is_left, |d| d.text_left()).when(is_right, |d| d.text_right()).when(!is_left && !is_right, |d| d.text_center())
                             .font_family(font_family)
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(font_px))
