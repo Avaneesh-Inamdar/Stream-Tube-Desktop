@@ -400,7 +400,25 @@ fn parse_lockup(l: &Value) -> Option<Item> {
         .and_then(Value::as_array)
     {
         for row in rows {
-            for part in row.get("metadataParts").and_then(Value::as_array).into_iter().flatten() {
+            let Some(parts) = row.get("metadataParts").and_then(Value::as_array) else {
+                continue;
+            };
+            if ctype == "LOCKUP_CONTENT_TYPE_VIDEO"
+                && let [count, date] = parts.as_slice()
+                && find(row, "browseEndpoint").is_none()
+                && let Some(count_text) = opt_text(count.get("text"))
+                && count_text.contains(char::is_numeric)
+                && let Some(date_text) = opt_text(date.get("text"))
+                && (date.get("accessibilityLabel").is_some()
+                    || parse_relative_time(&date_text).is_some())
+            {
+                let mut label = opt_text(count.get("accessibilityLabel")).unwrap_or(count_text);
+                one_line(&mut label);
+                views = Some(label);
+                published = Some(date_text);
+                continue;
+            }
+            for part in parts {
                 let Some(tx) = part.pointer("/text/content").and_then(Value::as_str) else { continue };
                 let tx = tx.trim().to_string();
                 if tx.is_empty() {
@@ -1764,6 +1782,28 @@ mod tests {
             "contentId": id, "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
             "metadata": { "lockupMetadataViewModel": { "title": { "content": title } } }
         }})
+    }
+
+    #[test]
+    fn channel_video_metadata_without_byline() {
+        for (views, date) in [
+            ("975 ألف مشاهدة", "قبل يومين"),
+            ("975K views", "2 days ago"),
+            ("조회수 97만회", "2일 전"),
+        ] {
+            let mut card = lockup("video", "Title");
+            card["lockupViewModel"]["metadata"]["lockupMetadataViewModel"]["metadata"] = json!({
+                "contentMetadataViewModel": { "metadataRows": [{ "metadataParts": [
+                    { "text": { "content": views } },
+                    { "text": { "content": date }, "accessibilityLabel": date }
+                ] }] }
+            });
+            let page = collect_items(&card);
+            let video = page.items[0].as_video().unwrap();
+            assert_eq!(video.views_text.as_deref(), Some(views));
+            assert_eq!(video.published_text.as_deref(), Some(date));
+            assert!(video.channel_name.is_empty());
+        }
     }
 
     #[test]

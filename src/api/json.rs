@@ -285,25 +285,24 @@ fn relative_secs(s: &str) -> Option<i64> {
     if COUNTS.iter().any(|c| lower.contains(c)) {
         return None;
     }
-    // Arabic singular and dual dates can omit the number entirely.
-    if let Some(unit) = s.trim().strip_prefix("قبل ") {
-        match unit {
-            "دقيقة" | "دقيقة واحدة" => return Some(MIN),
-            "دقيقتين" => return Some(2 * MIN),
-            "ساعة" | "ساعة واحدة" => return Some(HOUR),
-            "ساعتين" => return Some(2 * HOUR),
-            "يوم" | "يوم واحد" => return Some(DAY),
-            "يومين" => return Some(2 * DAY),
-            "أسبوع" | "أسبوع واحد" => return Some(7 * DAY),
-            "أسبوعين" => return Some(14 * DAY),
-            "شهر" | "شهر واحد" => return Some(30 * DAY),
-            "شهرين" => return Some(60 * DAY),
-            "سنة" | "سنة واحدة" => return Some(365 * DAY),
-            "سنتين" => return Some(730 * DAY),
-            _ => {}
-        }
-    }
-    let start = lower.find(|c: char| c.is_ascii_digit())?;
+    let Some(start) = lower.find(|c: char| c.is_ascii_digit()) else {
+        let seconds = match s.trim().strip_prefix("قبل ")? {
+            "دقيقة" | "دقيقة واحدة" => MIN,
+            "دقيقتين" => 2 * MIN,
+            "ساعة" | "ساعة واحدة" => HOUR,
+            "ساعتين" => 2 * HOUR,
+            "يوم" | "يوم واحد" => DAY,
+            "يومين" => 2 * DAY,
+            "أسبوع" | "أسبوع واحد" => 7 * DAY,
+            "أسبوعين" => 14 * DAY,
+            "شهر" | "شهر واحد" => 30 * DAY,
+            "شهرين" => 60 * DAY,
+            "سنة" | "سنة واحدة" => 365 * DAY,
+            "سنتين" => 730 * DAY,
+            _ => return None,
+        };
+        return Some(seconds);
+    };
     let rest = &lower[start..];
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
     let n: i64 = digits.parse().ok()?;
@@ -388,6 +387,7 @@ fn relative_secs(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod relative_time_tests {
     use super::relative_secs;
+
     #[test]
     fn arabic_dates_without_digits() {
         assert_eq!(relative_secs("قبل يوم واحد"), Some(86400));
