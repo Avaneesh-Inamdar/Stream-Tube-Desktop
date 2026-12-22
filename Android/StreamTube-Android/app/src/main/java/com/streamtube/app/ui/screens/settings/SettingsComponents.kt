@@ -52,6 +52,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.streamtube.app.ui.theme.StreamTubeTheme
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** One row of a settings page. [search] is the text the settings search matches. */
 sealed class PrefItem(val title: String, val search: String) {
@@ -253,8 +255,8 @@ private fun InputRow(p: PrefItem.Input) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
-            confirmButton = { TextButton(onClick = { p.onSave(text.trim()); open = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { p.onSave(text.trim()); open = false }) { Text(stringResource(R.string.action_save)) } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -273,7 +275,7 @@ private fun ActionRow(p: PrefItem.Action) {
         title = { Text(p.title) },
         text = { Text(p.confirm.orEmpty()) },
         confirmButton = { TextButton(onClick = { confirming = false; p.onClick() }) { Text(if (p.destructive) "Delete" else "OK") } },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
@@ -282,7 +284,7 @@ private fun ActionRow(p: PrefItem.Action) {
 internal fun AccentPicker(colors: List<Pair<Long, String>>, selected: Long, enabled: Boolean, onPick: (Long) -> Unit) {
     val alpha by animateFloatAsState(if (enabled) 1f else 0.38f, label = "accentAlpha")
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).alpha(alpha)) {
-        Text("Accent color", style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.pref_accent_color), style = MaterialTheme.typography.bodyLarge)
         Text(
             if (enabled) colors.firstOrNull { it.first == selected }?.second ?: "Custom" else "Using your wallpaper colors",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

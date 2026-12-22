@@ -69,6 +69,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 data class RefreshState(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val failed: Int = 0)
 
@@ -116,7 +118,7 @@ fun SubscriptionsScreen() {
     val progress by vm.progress.collectAsState()
     val filter by vm.filter.collectAsState()
     var chip by rememberSaveable { mutableIntStateOf(0) }
-    val chips = listOf("All", "Today", "Videos", "Shorts", "Live")
+    val chips = listOf(stringResource(R.string.search_filter_all), stringResource(R.string.subs_chip_today), stringResource(R.string.search_filter_videos), stringResource(R.string.nav_shorts), stringResource(R.string.subs_chip_live))
 
     LaunchedEffect(subs) { subs?.let { vm.refreshIfStale(it) } }
     com.streamtube.app.ui.OnTabReselect(com.streamtube.app.ui.SubscriptionsRoute) {
@@ -139,7 +141,7 @@ fun SubscriptionsScreen() {
                     LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(start = 8.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(list, key = { it.channelUrl }) { s -> ChannelBubble(s) { actions.openChannel(s.channelUrl, s.name) } }
                     }
-                    TextButton(onClick = { actions.openSubscriptionsManager() }) { Text("All") }
+                    TextButton(onClick = { actions.openSubscriptionsManager() }) { Text(stringResource(R.string.search_filter_all)) }
                 }
                 ChipRow(chips, chip, { chip = it }, Modifier.padding(bottom = 8.dp))
             }
@@ -180,7 +182,7 @@ fun SubscriptionsScreen() {
                             items(4) { VideoCardSkeleton() }
                         }
                         visible.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                            StateMessage(Icons.Outlined.Subscriptions, "Nothing new", "Pull down to check for new videos.")
+                            StateMessage(Icons.Outlined.Subscriptions, stringResource(R.string.subs_nothing_new), "Pull down to check for new videos.")
                         }
                         else -> {
                             val shorts = if (chip == 0 && !settings.hideShorts) visible.filter { it.isShort }.take(12) else emptyList()

@@ -68,6 +68,8 @@ import com.streamtube.app.ui.components.StateMessage
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import com.streamtube.app.util.Format
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 internal fun statusText(d: DownloadEntity): String = when (d.status) {
     DownloadEntity.QUEUED -> "Waiting to download…"
@@ -109,14 +111,14 @@ fun DownloadsScreen() {
     Column(Modifier.fillMaxSize()) {
         BackTopBar("Downloads", list?.let { l -> l.count { it.status == DownloadEntity.DONE }.takeIf { it > 0 }?.let { "$it downloaded • ${Format.bytes(l.filter { d -> d.status == DownloadEntity.DONE }.sumOf { d -> d.totalBytes })}" } })
         val all = list
-        if (all != null && all.isNotEmpty()) ChipRow(listOf("All", "Videos", "Audio"), chip, { chip = it }, Modifier.padding(bottom = 6.dp))
+        if (all != null && all.isNotEmpty()) ChipRow(listOf(stringResource(R.string.search_filter_all), stringResource(R.string.search_filter_videos), stringResource(R.string.downloads_audio)), chip, { chip = it }, Modifier.padding(bottom = 6.dp))
         val shown = remember(all, chip) {
             all.orEmpty().filter { when (chip) { 1 -> !it.audioOnly; 2 -> it.audioOnly; else -> true } }
         }
         when {
             all == null -> Unit
             shown.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                StateMessage(Icons.Outlined.Download, "No downloads", "Download videos or audio from the menu of any video, or from the watch page.")
+                StateMessage(Icons.Outlined.Download, stringResource(R.string.downloads_empty), "Download videos or audio from the menu of any video, or from the watch page.")
             }
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 items(shown, key = { it.id }) { d ->
@@ -144,9 +146,9 @@ fun DownloadsScreen() {
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text(if (d.status == DownloadEntity.DONE) "Delete download?" else "Cancel download?") },
-            text = { Text("\"${d.title}\" will be removed from this device.") },
-            confirmButton = { TextButton(onClick = { confirmDelete = null; scope.launch { c.downloads.delete(d) } }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Keep") } },
+            text = { Text(stringResource(R.string.downloads_remove_body, d.title)) },
+            confirmButton = { TextButton(onClick = { confirmDelete = null; scope.launch { c.downloads.delete(d) } }) { Text(stringResource(R.string.action_delete)) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.action_keep)) } },
         )
     }
 }
@@ -204,11 +206,11 @@ private fun DownloadRow(
             IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp)) }
             DropdownMenu(menu, { menu = false }) {
                 if (done) {
-                    DropdownMenuItem({ Text("Play") }, { menu = false; onOpen() }, leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) })
-                    DropdownMenuItem({ Text("Open with…") }, { menu = false; onOpenExternally() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) })
-                    DropdownMenuItem({ Text("Share file") }, { menu = false; onShare() }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
+                    DropdownMenuItem({ Text(stringResource(R.string.action_play)) }, { menu = false; onOpen() }, leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) })
+                    DropdownMenuItem({ Text(stringResource(R.string.downloads_open_with)) }, { menu = false; onOpenExternally() }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) })
+                    DropdownMenuItem({ Text(stringResource(R.string.downloads_share_file)) }, { menu = false; onShare() }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
                 }
-                if (failed) DropdownMenuItem({ Text("Retry") }, { menu = false; onRetry() }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) })
+                if (failed) DropdownMenuItem({ Text(stringResource(R.string.action_retry)) }, { menu = false; onRetry() }, leadingIcon = { Icon(Icons.Outlined.Refresh, null) })
                 DropdownMenuItem({ Text(if (done || failed) "Delete" else "Cancel") }, { menu = false; onDelete() }, leadingIcon = { Icon(Icons.Outlined.Delete, null) })
             }
         }

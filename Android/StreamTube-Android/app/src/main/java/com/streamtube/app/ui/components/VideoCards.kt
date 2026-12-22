@@ -57,6 +57,8 @@ import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import com.streamtube.app.util.Format
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** DeArrow's community title and thumbnail for [video], when turned on in Settings. */
 @Composable
@@ -373,7 +375,7 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean =
     androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = bg, contentColor = fg) {
         androidx.compose.animation.AnimatedContent(subscribed, label = "sub") { sub ->
             Text(
-                if (sub) "Subscribed" else "Subscribe",
+                stringResource(if (sub) R.string.subscribed else R.string.subscribe),
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(horizontal = if (compact) 14.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),
             )

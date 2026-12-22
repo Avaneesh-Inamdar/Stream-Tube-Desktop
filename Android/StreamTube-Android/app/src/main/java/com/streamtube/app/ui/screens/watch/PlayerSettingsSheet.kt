@@ -56,6 +56,8 @@ import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.util.Format
 import com.streamtube.app.util.speed
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 private enum class Page { Main, Quality, Speed, Captions, Audio, Sleep }
 
@@ -91,29 +93,29 @@ fun PlayerSettingsSheet(
                 when (p) {
                     Page.Main -> {
                         val qualityLabel = when {
-                            state.audioOnly -> "Audio only"
-                            state.selectedQuality == 0 -> "Auto" + (state.playingQuality.takeIf { it > 0 }?.let { " (${it}p)" } ?: "")
+                            state.audioOnly -> stringResource(R.string.ps_audio_only)
+                            state.selectedQuality == 0 -> stringResource(R.string.ps_auto) + (state.playingQuality.takeIf { it > 0 }?.let { " (${it}p)" } ?: "")
                             else -> "${state.selectedQuality}p"
                         }
-                        if (!state.audioOnly && state.qualities.isNotEmpty()) MenuRow(Icons.Outlined.Tune, "Quality", qualityLabel, isLandscape) { page = Page.Quality }
-                        if (state.current?.isLive != true) MenuRow(Icons.Outlined.Speed, "Playback speed", if (state.speed == 1f) "Normal" else Format.speed(state.speed), isLandscape) { page = Page.Speed }
-                        MenuRow(Icons.Outlined.ClosedCaption, "Captions", state.captions.firstOrNull { it.id == state.selectedCaption }?.label ?: if (state.captions.isEmpty()) "Unavailable" else "Off", isLandscape) {
+                        if (!state.audioOnly && state.qualities.isNotEmpty()) MenuRow(Icons.Outlined.Tune, stringResource(R.string.ps_quality), qualityLabel, isLandscape) { page = Page.Quality }
+                        if (state.current?.isLive != true) MenuRow(Icons.Outlined.Speed, stringResource(R.string.ps_speed), if (state.speed == 1f) stringResource(R.string.ps_normal) else Format.speed(state.speed), isLandscape) { page = Page.Speed }
+                        MenuRow(Icons.Outlined.ClosedCaption, stringResource(R.string.ps_captions), state.captions.firstOrNull { it.id == state.selectedCaption }?.label ?: stringResource(if (state.captions.isEmpty()) R.string.ps_unavailable else R.string.ps_off), isLandscape) {
                             if (state.captions.isNotEmpty()) page = Page.Captions
                         }
-                        if (state.audioTracks.size > 1) MenuRow(Icons.AutoMirrored.Outlined.VolumeUp, "Audio track", state.audioTracks.firstOrNull { it.id == state.selectedAudio }?.label ?: "Default", isLandscape) { page = Page.Audio }
-                        ToggleRow(Icons.Outlined.Loop, "Loop video", state.loop, isLandscape) { manager.setLoop(it) }
-                        if (state.current?.isLive != true) ToggleRow(Icons.Outlined.Headphones, "Audio only", state.audioOnly, isLandscape) { manager.setAudioOnly(it); onDismiss() }
-                        ToggleRow(Icons.Outlined.AspectRatio, "Zoom to fill", zoom, isLandscape) { onZoom(it) }
-                        MenuRow(Icons.Outlined.Bedtime, "Sleep timer", when {
-                            state.sleepAtEnd -> "End of video"
-                            state.sleepAt > 0 -> "${((state.sleepAt - System.currentTimeMillis()) / 60_000 + 1)} min left"
-                            else -> "Off"
+                        if (state.audioTracks.size > 1) MenuRow(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.ps_audio_track), state.audioTracks.firstOrNull { it.id == state.selectedAudio }?.label ?: stringResource(R.string.ps_default), isLandscape) { page = Page.Audio }
+                        ToggleRow(Icons.Outlined.Loop, stringResource(R.string.ps_loop), state.loop, isLandscape) { manager.setLoop(it) }
+                        if (state.current?.isLive != true) ToggleRow(Icons.Outlined.Headphones, stringResource(R.string.ps_audio_only), state.audioOnly, isLandscape) { manager.setAudioOnly(it); onDismiss() }
+                        ToggleRow(Icons.Outlined.AspectRatio, stringResource(R.string.ps_zoom_fill), zoom, isLandscape) { onZoom(it) }
+                        MenuRow(Icons.Outlined.Bedtime, stringResource(R.string.ps_sleep_timer), when {
+                            state.sleepAtEnd -> stringResource(R.string.ps_sleep_end)
+                            state.sleepAt > 0 -> stringResource(R.string.ps_sleep_min_left, ((state.sleepAt - System.currentTimeMillis()) / 60_000 + 1).toInt())
+                            else -> stringResource(R.string.ps_off)
                         }, isLandscape) { page = Page.Sleep }
-                        ToggleRow(Icons.Outlined.Info, "Stats for nerds", showStats, isLandscape) { onStats(it); onDismiss() }
+                        ToggleRow(Icons.Outlined.Info, stringResource(R.string.ps_stats), showStats, isLandscape) { onStats(it); onDismiss() }
                     }
                     Page.Quality -> {
-                        Header("Quality", isLandscape) { page = Page.Main }
-                        Choice("Auto", "Adjusts to your connection", state.selectedQuality == 0, isLandscape) { manager.applyQuality(0); onDismiss() }
+                        Header(stringResource(R.string.ps_quality), isLandscape) { page = Page.Main }
+                        Choice(stringResource(R.string.ps_auto), stringResource(R.string.ps_auto_adjust), state.selectedQuality == 0, isLandscape) { manager.applyQuality(0); onDismiss() }
                         state.qualities.forEach { q ->
                             Choice(q.label, if (q.height >= 2160) "4K" else if (q.height >= 1440) "HD" else if (q.height >= 720) "HD" else null, state.selectedQuality == q.height, isLandscape) {
                                 manager.applyQuality(q.height); onDismiss()
@@ -121,30 +123,30 @@ fun PlayerSettingsSheet(
                         }
                     }
                     Page.Speed -> {
-                        Header("Playback speed", isLandscape) { page = Page.Main }
+                        Header(stringResource(R.string.ps_speed), isLandscape) { page = Page.Main }
                         var custom by remember { mutableFloatStateOf(state.speed) }
                         Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                             Text(Format.speed(custom), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.align(Alignment.CenterHorizontally))
                             Slider(value = custom, onValueChange = { custom = (Math.round(it * 20) / 20f) }, valueRange = 0.25f..4f, onValueChangeFinished = { manager.setSpeed(custom) })
                         }
                         listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f).forEach { s ->
-                            Choice(if (s == 1f) "Normal" else Format.speed(s), null, state.speed == s, isLandscape) { manager.setSpeed(s); onDismiss() }
+                            Choice(if (s == 1f) stringResource(R.string.ps_normal) else Format.speed(s), null, state.speed == s, isLandscape) { manager.setSpeed(s); onDismiss() }
                         }
                     }
                     Page.Captions -> {
-                        Header("Captions", isLandscape) { page = Page.Main }
-                        Choice("Off", null, state.selectedCaption == null, isLandscape) { manager.selectCaption(null); onDismiss() }
+                        Header(stringResource(R.string.ps_captions), isLandscape) { page = Page.Main }
+                        Choice(stringResource(R.string.ps_off), null, state.selectedCaption == null, isLandscape) { manager.selectCaption(null); onDismiss() }
                         state.captions.forEach { c -> Choice(c.label, null, state.selectedCaption == c.id, isLandscape) { manager.selectCaption(c.id); onDismiss() } }
                     }
                     Page.Audio -> {
-                        Header("Audio track", isLandscape) { page = Page.Main }
+                        Header(stringResource(R.string.ps_audio_track), isLandscape) { page = Page.Main }
                         state.audioTracks.forEach { a -> Choice(a.label, null, state.selectedAudio == a.id, isLandscape) { manager.selectAudio(a.id); onDismiss() } }
                     }
                     Page.Sleep -> {
-                        Header("Sleep timer", isLandscape) { page = Page.Main }
-                        Choice("Off", null, state.sleepAt == 0L && !state.sleepAtEnd, isLandscape) { manager.setSleepTimer(0); onDismiss() }
-                        listOf(10, 15, 20, 30, 45, 60).forEach { m -> Choice("$m minutes", null, false, isLandscape) { manager.setSleepTimer(m); onDismiss() } }
-                        Choice("End of video", null, state.sleepAtEnd, isLandscape) { manager.setSleepTimer(-1); onDismiss() }
+                        Header(stringResource(R.string.ps_sleep_timer), isLandscape) { page = Page.Main }
+                        Choice(stringResource(R.string.ps_off), null, state.sleepAt == 0L && !state.sleepAtEnd, isLandscape) { manager.setSleepTimer(0); onDismiss() }
+                        listOf(10, 15, 20, 30, 45, 60).forEach { m -> Choice(stringResource(R.string.ps_sleep_minutes, m), null, false, isLandscape) { manager.setSleepTimer(m); onDismiss() } }
+                        Choice(stringResource(R.string.ps_sleep_end), null, state.sleepAtEnd, isLandscape) { manager.setSleepTimer(-1); onDismiss() }
                     }
                 }
             }
@@ -155,7 +157,7 @@ fun PlayerSettingsSheet(
 @Composable
 private fun Header(title: String, compact: Boolean = false, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onBack).padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back))
         Spacer(Modifier.width(20.dp))
         Text(title, style = MaterialTheme.typography.titleMedium)
     }

@@ -70,6 +70,8 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** Day headings like YouTube's history: Today, Yesterday, weekday, then dates. */
 internal fun dayLabel(epochMs: Long, today: LocalDate = LocalDate.now()): String {
@@ -105,12 +107,12 @@ fun HistoryScreen() {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.DeleteSweep, "History options") }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Clear all watch history") },
+                        text = { Text(stringResource(R.string.history_clear_all)) },
                         leadingIcon = { Icon(Icons.Outlined.Delete, null) },
                         onClick = { menu = false; confirmClear = true },
                     )
                     DropdownMenuItem(
-                        text = { Text(if (settings.saveWatchHistory) "Pause watch history" else "Turn on watch history") },
+                        text = { Text(if (settings.saveWatchHistory) stringResource(R.string.history_pause) else "Turn on watch history") },
                         leadingIcon = { Icon(if (settings.saveWatchHistory) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null) },
                         onClick = {
                             menu = false
@@ -128,7 +130,7 @@ fun HistoryScreen() {
                 Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Search watch history", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (query.isEmpty()) Text(stringResource(R.string.history_search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     BasicTextField(
                         query, { query = it }, singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -180,16 +182,16 @@ fun HistoryScreen() {
     }
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
-        title = { Text("Clear watch history?") },
-        text = { Text("All videos you've watched and their resume positions will be removed. This can't be undone.") },
+        title = { Text(stringResource(R.string.history_clear_title)) },
+        text = { Text(stringResource(R.string.history_clear_body)) },
         confirmButton = {
             TextButton(onClick = {
                 confirmClear = false
                 scope.launch { c.library.clearHistory() }
                 actions.toast("Watch history cleared")
-            }) { Text("Clear") }
+            }) { Text(stringResource(R.string.action_clear)) }
         },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 

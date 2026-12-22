@@ -112,6 +112,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 class ShortsViewModel(private val c: AppContainer, session: ShortsSession?) : ViewModel() {
     private val _items = MutableStateFlow(session?.list.orEmpty())
@@ -278,7 +280,7 @@ fun ShortsScreen(session: ShortsSession?) {
         when {
             loading && items.isEmpty() -> ShortSkeleton()
             error != null && items.isEmpty() -> Box(Modifier.align(Alignment.Center)) { ErrorState(error!!, onRetry = { vm.loadInitial() }) }
-            items.isEmpty() -> StateMessage(Icons.Outlined.VideocamOff, "No Shorts", modifier = Modifier.align(Alignment.Center))
+            items.isEmpty() -> StateMessage(Icons.Outlined.VideocamOff, stringResource(R.string.shorts_empty), modifier = Modifier.align(Alignment.Center))
             else -> {
                 val pager = rememberPagerState(initialPage = vm.startIndex.coerceIn(0, items.lastIndex)) { items.size }
                 val scope = rememberCoroutineScope()
@@ -459,7 +461,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
             RailButton(Icons.Filled.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(it + if (disliked) 1 else 0) } ?: "Dislike", active = disliked) {
                 rate(if (disliked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Disliked)
             }
-            if (!settings.hideComments) RailButton(Icons.AutoMirrored.Filled.Comment, "Comments") { onComments(video) }
+            if (!settings.hideComments) RailButton(Icons.AutoMirrored.Filled.Comment, stringResource(R.string.watch_comments)) { onComments(video) }
             RailButton(Icons.Filled.Share, "Share") { actions.share(video.title, "https://youtube.com/shorts/${video.id}") }
             RailButton(Icons.Filled.MoreVert, "") { actions.showVideoMenu(details?.toVideoItem()?.copy(isShort = true) ?: video) }
         }
@@ -592,7 +594,7 @@ private fun ShortsComments(c: AppContainer, video: VideoItem, onDismiss: () -> U
     val actions = LocalActions.current
     val onLink: (String) -> Unit = { if (!actions.handleLink(it)) actions.openUrl(it) }
     androidx.activity.compose.BackHandler(onBack = onDismiss)
-    com.streamtube.app.ui.screens.watch.PanelScaffold("Comments", subtitle = state.countText, onClose = onDismiss) {
+    com.streamtube.app.ui.screens.watch.PanelScaffold(stringResource(R.string.watch_comments), subtitle = state.countText, onClose = onDismiss) {
         com.streamtube.app.ui.screens.comments.CommentsSection(
             ctrl = ctrl,
             onLink = onLink,
@@ -612,7 +614,7 @@ private fun ShortsDescription(c: AppContainer, video: VideoItem, onDismiss: () -
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     val d = details
     if (d == null) {
-        com.streamtube.app.ui.screens.watch.PanelScaffold("Description", onClose = onDismiss) {
+        com.streamtube.app.ui.screens.watch.PanelScaffold(stringResource(R.string.channel_description), onClose = onDismiss) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
         }
     } else {

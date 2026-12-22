@@ -75,6 +75,8 @@ import com.streamtube.app.ui.describe
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** Sign in, see which sign-ins are active, and sign out. */
 @Composable
@@ -127,15 +129,15 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            title = { Text("Sign out?") },
-            text = { Text("Stream Tube forgets your account on this device and asks Google to revoke its access. Your local subscriptions, playlists and history stay.") },
+            title = { Text(stringResource(R.string.account_sign_out_title)) },
+            text = { Text(stringResource(R.string.account_sign_out_body)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSignOut = false
                     scope.launch { c.account.disconnectWeb(); c.account.signOutTv(); actions.toast("Signed out") }
-                }) { Text("Sign out") }
+                }) { Text(stringResource(R.string.account_sign_out)) }
             },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -156,12 +158,12 @@ private fun SignedOut(onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean
         )
         Spacer(Modifier.height(28.dp))
         Button(onClick = onWebSignIn, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Sign in with Google")
+            Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(stringResource(R.string.account_sign_in_google))
         }
         Spacer(Modifier.height(10.dp))
         OutlinedButton(onClick = onCode, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
             if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Tv, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp)); Text("Sign in with a code")
+            Spacer(Modifier.width(10.dp)); Text(stringResource(R.string.account_sign_in_code))
         }
         Spacer(Modifier.height(28.dp))
         PrivacyNote()
@@ -215,7 +217,7 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
     }
 
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Sign in with a code", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.account_sign_in_code), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
             "On your phone or computer, go to youtube.com/activate, sign in, and enter this code:",
@@ -232,24 +234,24 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
         LinearProgressIndicator(progress = { left }, modifier = Modifier.width(180.dp).clip(CircleShape))
         Spacer(Modifier.height(24.dp))
         Button(onClick = { copy(context, dc.userCode); actions.openUrl(dc.activateUrl) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Open youtube.com/activate")
+            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(stringResource(R.string.account_open_activate))
         }
         Spacer(Modifier.height(10.dp))
         OutlinedButton(onClick = { copy(context, dc.userCode); actions.toast("Code copied") }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Copy code")
+            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(stringResource(R.string.account_copy_code))
         }
         Spacer(Modifier.height(24.dp))
         if (error == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Waiting for you to approve…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.account_waiting_approve), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onRestart) { Text("Get a new code") }
+            TextButton(onClick = onRestart) { Text(stringResource(R.string.account_new_code)) }
         }
-        TextButton(onClick = onCancel) { Text("Cancel") }
+        TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
     }
 }
 
@@ -290,7 +292,7 @@ private fun SignedIn(
         Spacer(Modifier.height(12.dp))
         TextButton(onClick = onSignOutAll, modifier = Modifier.padding(horizontal = 12.dp)) {
             Icon(Icons.AutoMirrored.Outlined.Logout, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.width(10.dp)); Text("Sign out", color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.width(10.dp)); Text(stringResource(R.string.account_sign_out), color = MaterialTheme.colorScheme.error)
         }
     }
 }

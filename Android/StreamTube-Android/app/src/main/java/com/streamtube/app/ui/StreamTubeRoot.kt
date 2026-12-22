@@ -424,7 +424,7 @@ private fun AppUpdateDialog(
         text = {
             Column {
                 if (release != null) {
-                    Text("Stream Tube ${release.version} is available.", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.update_available, release.version), style = MaterialTheme.typography.bodyMedium)
                     if (release.notes.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -456,24 +456,24 @@ private fun AppUpdateDialog(
                 ) {
                     androidx.compose.material3.Checkbox(checked = deleteAfterInstall, onCheckedChange = onToggleDeleteAfterInstall)
                     Spacer(Modifier.size(6.dp))
-                    Text("Delete APK after installation", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.pref_del_apk), style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
         confirmButton = {
             when (state) {
                 is com.streamtube.app.data.update.UpdateState.Available ->
-                    TextButton(onClick = { onUpdate(state.release) }) { Text("Update") }
+                    TextButton(onClick = { onUpdate(state.release) }) { Text(stringResource(R.string.update_action)) }
                 is com.streamtube.app.data.update.UpdateState.ReadyToInstall ->
-                    TextButton(onClick = { onInstall(state.file) }) { Text("Install") }
+                    TextButton(onClick = { onInstall(state.file) }) { Text(stringResource(R.string.update_install)) }
                 is com.streamtube.app.data.update.UpdateState.Error ->
-                    state.release?.let { rel -> TextButton(onClick = { onUpdate(rel) }) { Text("Retry") } }
+                    state.release?.let { rel -> TextButton(onClick = { onUpdate(rel) }) { Text(stringResource(R.string.action_retry)) } }
                 else -> {}
             }
         },
         dismissButton = {
             if (state !is com.streamtube.app.data.update.UpdateState.Downloading) {
-                TextButton(onClick = onDismiss) { Text("Update later") }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.update_later)) }
             }
         },
     )

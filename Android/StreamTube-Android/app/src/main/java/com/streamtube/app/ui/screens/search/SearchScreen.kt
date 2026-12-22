@@ -99,6 +99,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class SearchViewModel(private val c: AppContainer) : ViewModel() {
@@ -210,7 +212,7 @@ fun SearchScreen(initial: String?) {
                     modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { if (it.isFocused) editing = true },
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (field.text.isEmpty()) Text("Search or paste a YouTube link", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                            if (field.text.isEmpty()) Text(stringResource(R.string.search_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                             inner()
                         }
                     },
@@ -233,9 +235,9 @@ fun SearchScreen(initial: String?) {
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text(q) },
-            text = { Text("Remove from search history?") },
-            confirmButton = { TextButton(onClick = { vm.deleteHistory(q); confirmDelete = null }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+            text = { Text(stringResource(R.string.search_remove_history_title)) },
+            confirmButton = { TextButton(onClick = { vm.deleteHistory(q); confirmDelete = null }) { Text(stringResource(R.string.action_remove)) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -287,12 +289,12 @@ private fun Results(vm: SearchViewModel) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterButton(filters.activeCount) { sheet = true }
-            ChipRow(SearchFilter.entries.map { it.label }, filter.ordinal, { vm.setFilter(SearchFilter.entries[it]) }, contentPadding = PaddingValues(start = 4.dp, end = 12.dp))
+            ChipRow(SearchFilter.entries.map { stringResource(when (it) { SearchFilter.All -> R.string.search_filter_all; SearchFilter.Videos -> R.string.search_filter_videos; SearchFilter.Channels -> R.string.search_filter_channels; SearchFilter.Playlists -> R.string.search_filter_playlists; SearchFilter.Music -> R.string.search_filter_music }) }, filter.ordinal, { vm.setFilter(SearchFilter.entries[it]) }, contentPadding = PaddingValues(start = 4.dp, end = 12.dp))
         }
         when {
             state.loading && state.items.isEmpty() -> Column { repeat(4) { VideoCardSkeleton() } }
             state.error != null && state.items.isEmpty() -> ErrorState(state.error!!, onRetry = { vm.retry() })
-            state.loaded && items.isEmpty() -> StateMessage(Icons.Outlined.SearchOff, "No results", "Try different keywords or remove filters.")
+            state.loaded && items.isEmpty() -> StateMessage(Icons.Outlined.SearchOff, stringResource(R.string.search_no_results), stringResource(R.string.search_no_results_hint))
             else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 16.dp)) {
                 items(items, key = { it.key }) { item ->
                     when (item) {

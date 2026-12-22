@@ -60,6 +60,8 @@ import coil3.compose.AsyncImage
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** Moving highlight used by loading placeholders. */
 fun Modifier.shimmer(shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp)): Modifier = composed {
@@ -123,7 +125,7 @@ fun Chip(label: String, selected: Boolean, leading: ImageVector? = null, onClick
 
 @Composable
 fun ErrorState(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
-    StateMessage(Icons.Outlined.CloudOff, "Something went wrong", message, modifier, if (onRetry != null) "Retry" else null, onRetry)
+    StateMessage(Icons.Outlined.CloudOff, stringResource(R.string.common_error), message, modifier, if (onRetry != null) "Retry" else null, onRetry)
 }
 
 @Composable

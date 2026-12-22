@@ -7,9 +7,18 @@ import kotlin.math.abs
 object Format {
     private val oneDecimal = DecimalFormat("0.#")
 
+    private fun isZh(): Boolean = Locale.getDefault().language.startsWith("zh", ignoreCase = true)
+
     fun compact(n: Long): String {
         if (n < 0) return ""
         val a = abs(n.toDouble())
+        if (isZh()) {
+            return when {
+                a >= 100_000_000 -> oneDecimal.format(n / 100_000_000.0) + "亿"
+                a >= 10_000 -> oneDecimal.format(n / 10_000.0) + "万"
+                else -> n.toString()
+            }
+        }
         return when {
             a >= 1_000_000_000 -> oneDecimal.format(n / 1_000_000_000.0) + "B"
             a >= 1_000_000 -> oneDecimal.format(n / 1_000_000.0) + "M"
@@ -21,14 +30,20 @@ object Format {
 
     fun views(n: Long): String = when {
         n < 0 -> ""
+        isZh() -> compact(n) + " 次观看"
         n == 1L -> "1 view"
         else -> compact(n) + " views"
     }
 
-    fun watching(n: Long): String = if (n < 0) "" else compact(n) + " watching"
+    fun watching(n: Long): String = when {
+        n < 0 -> ""
+        isZh() -> compact(n) + " 人正在观看"
+        else -> compact(n) + " watching"
+    }
 
     fun subscribers(n: Long): String = when {
         n < 0 -> ""
+        isZh() -> compact(n) + " 位订阅者"
         n == 1L -> "1 subscriber"
         else -> compact(n) + " subscribers"
     }
@@ -47,6 +62,18 @@ object Format {
     fun relative(epochMs: Long?, now: Long = System.currentTimeMillis()): String {
         if (epochMs == null || epochMs <= 0) return ""
         val diff = (now - epochMs) / 1000
+        if (isZh()) {
+            if (diff < 0) return "即将播出"
+            return when {
+                diff < 60 -> "刚刚"
+                diff < 3600 -> "${diff / 60} 分钟前"
+                diff < 86_400 -> "${diff / 3600} 小时前"
+                diff < 7 * 86_400 -> "${diff / 86_400} 天前"
+                diff < 30 * 86_400 -> "${diff / (7 * 86_400)} 周前"
+                diff < 365 * 86_400 -> "${diff / (30 * 86_400)} 个月前"
+                else -> "${diff / (365 * 86_400)} 年前"
+            }
+        }
         if (diff < 0) return "Upcoming"
         fun plural(v: Long, unit: String) = if (v == 1L) "1 $unit ago" else "$v ${unit}s ago"
         return when {
