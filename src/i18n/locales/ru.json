@@ -850,6 +850,7 @@
   "{0} ms": "{0} мс",
   "{0} / {1} s": "{0} / {1} с",
   "Screenshot saved to {0}": "Снимок сохранён в {0}",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "Пропустить «{0}»",
   "Source: {0}, libmpv": "Источник {0}, libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "Вы вошли как {0}. Просмотры будут сохраняться в истории YouTube.",

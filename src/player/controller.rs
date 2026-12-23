@@ -2629,7 +2629,14 @@ impl Player {
                 .find(|p| !p.exists())
                 .unwrap_or_else(|| dir.join(format!("{name}.png")));
             match m.command(&["screenshot-to-file", &path.to_string_lossy(), "video"]) {
-                Ok(_) => toast(cx, tf!("Screenshot saved to {0}", path.display())),
+                // also on the clipboard, ready to paste into a chat or a document
+                Ok(_) => match std::fs::read(&path) {
+                    Ok(png) => {
+                        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+                        toast(cx, tf!("Screenshot saved to {0} and copied", path.display()));
+                    }
+                    Err(_) => toast(cx, tf!("Screenshot saved to {0}", path.display())),
+                },
                 Err(e) => toast(cx, tf!("Couldn't save the screenshot: {0}", e)),
             }
         }

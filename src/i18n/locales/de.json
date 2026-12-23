@@ -850,6 +850,7 @@
   "{0} ms": "{0} ms",
   "{0} / {1} s": "{0} / {1} s",
   "Screenshot saved to {0}": "Screenshot auf {0} gespeichert",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "„{0}“ überspringen",
   "Source: {0}, libmpv": "Quelle {0}, libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "Als {0} verbunden. Angesehene Videos erscheinen jetzt in deinem YouTube-Verlauf.",

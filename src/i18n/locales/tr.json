@@ -850,6 +850,7 @@
   "{0} ms": "{0} ms",
   "{0} / {1} s": "{0} / {1} sn",
   "Screenshot saved to {0}": "Ekran görüntüsü kaydedildi ({0})",
+  "Screenshot saved to {0} and copied": "Ekran görüntüsü {0} konumuna kaydedildi ve kopyalandı",
   "Skip {0}": "{0} bölümünü atla",
   "Source: {0}, libmpv": "Kaynak {0}, libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "{0} olarak bağlanıldı. İzlediğiniz videolar artık YouTube geçmişinizde görünecek.",

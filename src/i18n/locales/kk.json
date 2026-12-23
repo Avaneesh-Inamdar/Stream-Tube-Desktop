@@ -850,6 +850,7 @@
   "{0} ms": "{0} мсек",
   "{0} / {1} s": "{0} / {1} с",
   "Screenshot saved to {0}": "Экраннан түсіру {0} деп сақталды",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "«{0}» үзіндісін өткізіп жіберу",
   "Source: {0}, libmpv": "Дереккөз {0}, libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "{0} есептік жазбасы қосылды. Көрген бейнелеріңіз енді YouTube тарихында сақталады.",

@@ -845,6 +845,7 @@
   "{0} ms": "{0} م.ث",
   "{0} / {1} s": "{0} / {1} ث",
   "Screenshot saved to {0}": "تم حفظ لقطة الشاشة في {0}",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "تخطي {0}",
   "Source: {0}, libmpv": "المصدر: {0}، libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "متصل بصفتك {0}. سيظهر ما تشاهده الآن في سجل YouTube.",

@@ -850,6 +850,7 @@
   "{0} ms": "{0}毫秒",
   "{0} / {1} s": "{0}/{1}秒",
   "Screenshot saved to {0}": "截图已保存至 {0}",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "跳过“{0}”",
   "Source: {0}, libmpv": "来源 {0}，libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "已连接账号 {0}。观看过的视频现在会出现在 YouTube 历史记录中。",

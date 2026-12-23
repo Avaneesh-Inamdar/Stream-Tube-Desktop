@@ -850,6 +850,7 @@
   "{0} ms": "{0} мс",
   "{0} / {1} s": "{0} / {1} с",
   "Screenshot saved to {0}": "Знімок екрана збережено на {0}",
+  "Screenshot saved to {0} and copied": "Screenshot saved to {0} and copied",
   "Skip {0}": "Пропустити «{0}»",
   "Source: {0}, libmpv": "Джерело {0}, libmpv",
   "Connected as {0}. What you watch now shows in your YouTube history.": "Ви ввійшли як {0}. Переглянуті відео з’являтимуться в історії YouTube.",
