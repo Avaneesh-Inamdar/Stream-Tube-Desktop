@@ -89,6 +89,8 @@ pub struct Settings {
     pub audio_only: bool,
     pub captions_enabled: bool,
     pub captions_lang: String,
+    /// language YouTube translates the chosen caption track into ("" = off)
+    pub caption_translate: String,
     pub loop_video: bool,
     pub seek_step: f64,
     // SponsorBlock / DeArrow / RYD
@@ -308,6 +310,7 @@ impl Default for Settings {
             audio_only: false,
             captions_enabled: false,
             captions_lang: "en".into(),
+            caption_translate: String::new(),
             loop_video: false,
             seek_step: 5.0,
             sponsorblock: true,

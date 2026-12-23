@@ -1035,5 +1035,6 @@
   "Your browser session expired, so videos you watch don't reach your YouTube history": "Votre session de navigateur a expiré : les vidéos que vous regardez n'arrivent plus dans votre historique YouTube",
   "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0} : YouTube n'accepte plus cette session de navigateur, les vidéos regardées ici n'arrivent donc pas dans votre historique YouTube. Reconnectez-la",
   "Start with Windows": "Start with Windows",
-  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows"
+  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
+  "Auto-translate": "Traduction automatique"
 }

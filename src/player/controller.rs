@@ -1893,6 +1893,8 @@ impl Player {
         let (Some(mpv), Some(info)) = (&self.mpv, &self.streams) else { return };
         let _ = mpv.command(&["sub-remove"]);
         if let Some(c) = self.caption.and_then(|i| info.captions.get(i)) {
+            let translated = translated_caption(c, &crate::store::settings_snapshot().caption_translate);
+            let c = translated.as_ref().unwrap_or(c);
             let url = if !info.is_live {
                 // mpv 0.42+ built with subrandr renders YouTube's styled srv3 captions; others get plain text.
                 crate::player::proxy::local_caption(c, mpv.get_string("subrandr-version").is_some())
@@ -3106,6 +3108,73 @@ pub const CAPTION_SIZE_MIN: u32 = 22;
 pub const CAPTION_SIZE_MAX: u32 = 64;
 const CAPTION_SIZE_REFERENCE: u32 = 40;
 
+/// Languages offered for YouTube's caption auto-translate, as (code, native name).
+pub const TRANSLATE_LANGS: &[(&str, &str)] = &[
+    ("en", "English"),
+    ("tr", "Türkçe"),
+    ("de", "Deutsch"),
+    ("fr", "Français"),
+    ("es", "Español"),
+    ("pt", "Português"),
+    ("it", "Italiano"),
+    ("nl", "Nederlands"),
+    ("pl", "Polski"),
+    ("ru", "Русский"),
+    ("uk", "Українська"),
+    ("az", "Azərbaycan"),
+    ("kk", "Қазақ"),
+    ("ar", "العربية"),
+    ("hi", "हिन्दी"),
+    ("id", "Indonesia"),
+    ("vi", "Tiếng Việt"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("zh-Hans", "中文（简体）"),
+    ("zh-Hant", "中文（繁體）"),
+];
+
+/// The translate language matching the app's interface language.
+pub fn interface_translate_lang() -> &'static str {
+    let code = crate::i18n::language().code();
+    let code = match code {
+        "zh-CN" => "zh-Hans",
+        "zh-TW" => "zh-Hant",
+        c => c.split('-').next().unwrap_or(c),
+    };
+    TRANSLATE_LANGS.iter().find(|(c, _)| *c == code).map_or("en", |(c, _)| c)
+}
+
+/// The native name of a translate language, or its code.
+pub fn translate_lang_name(code: &str) -> &str {
+    TRANSLATE_LANGS.iter().find(|(c, _)| *c == code).map_or(code, |(_, n)| n)
+}
+
+/// The caption track YouTube translates into `lang` on request (its timedtext
+/// URLs take `tlang`). None when off, or when the track is already in `lang`.
+fn translated_caption(c: &crate::api::types::CaptionTrack, lang: &str) -> Option<crate::api::types::CaptionTrack> {
+    if lang.is_empty() || strip_orig_suffix(&c.lang).eq_ignore_ascii_case(lang) {
+        return None;
+    }
+    let with = |url: &str| with_tlang(url, lang);
+    Some(crate::api::types::CaptionTrack {
+        url: with(&c.url),
+        json3_url: c.json3_url.as_deref().map(with),
+        srv3_url: c.srv3_url.as_deref().map(with),
+        lang: lang.to_string(),
+        name: format!("{} → {}", c.name, translate_lang_name(lang)),
+        auto: c.auto,
+    })
+}
+
+/// `url` with its `tlang` parameter set to `lang`.
+fn with_tlang(url: &str, lang: &str) -> String {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let mut parts: Vec<&str> = query.split('&').filter(|p| !p.is_empty() && !p.starts_with("tlang=")).collect();
+    let tl = format!("tlang={lang}");
+    parts.push(&tl);
+    format!("{base}?{}", parts.join("&"))
+}
+
 pub fn caption_size_at(frac: f32) -> u32 {
     let frac = frac.clamp(0.0, 1.0);
     if frac <= 0.5 {
@@ -3702,5 +3771,17 @@ mod queue_and_caption_tests {
         assert_eq!(caption_pref("en-orig"), "en");
         assert_eq!(caption_pref("en-nP7-2PuUl7o"), "en");
         assert_eq!(caption_pref("pt-BR"), "pt");
+    }
+}
+
+#[cfg(test)]
+mod caption_translate_tests {
+    use super::with_tlang;
+
+    #[test]
+    fn tlang_is_added_or_replaced() {
+        assert_eq!(with_tlang("https://x/api/timedtext?v=a&lang=en&fmt=vtt", "tr"), "https://x/api/timedtext?v=a&lang=en&fmt=vtt&tlang=tr");
+        assert_eq!(with_tlang("https://x/api/timedtext?v=a&tlang=de&fmt=vtt", "tr"), "https://x/api/timedtext?v=a&fmt=vtt&tlang=tr");
+        assert_eq!(with_tlang("https://x/api/timedtext", "tr"), "https://x/api/timedtext?tlang=tr");
     }
 }

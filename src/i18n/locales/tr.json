@@ -1035,5 +1035,6 @@
   "Your browser session expired, so videos you watch don't reach your YouTube history": "Tarayıcı oturumunuzun süresi doldu, bu yüzden izlediğiniz videolar YouTube geçmişinize eklenmiyor",
   "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}: YouTube bu tarayıcı oturumunu artık kabul etmiyor, bu yüzden burada izlediğiniz videolar YouTube geçmişinize eklenmiyor. Yeniden bağlayın",
   "Start with Windows": "Windows açılışında başlat",
-  "Open Stream Tube in the notification area when you sign in to Windows": "Windows'ta oturum açtığında Stream Tube'u bildirim alanında aç"
+  "Open Stream Tube in the notification area when you sign in to Windows": "Windows'ta oturum açtığında Stream Tube'u bildirim alanında aç",
+  "Auto-translate": "Otomatik çeviri"
 }

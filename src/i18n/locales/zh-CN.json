@@ -1035,5 +1035,6 @@
   "Your browser session expired, so videos you watch don't reach your YouTube history": "浏览器会话已过期，你观看的视频不会记入 YouTube 观看记录",
   "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}：YouTube 不再接受此浏览器会话，在这里观看的视频不会记入 YouTube 观看记录。请重新连接",
   "Start with Windows": "Start with Windows",
-  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows"
+  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
+  "Auto-translate": "自动翻译"
 }
