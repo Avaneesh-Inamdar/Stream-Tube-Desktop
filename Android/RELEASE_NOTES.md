@@ -10,7 +10,7 @@ Download **StreamTube-Android-1.2.4.apk** below and open it to install (Android 
 ### Better
 - **Shorts has a dark bottom bar in the light theme**, and the status bar icons stay readable over Shorts and the open player.
 - **The Shorts buttons sit closer together**, so they cover less of the video (#628, thanks @nsk-47 for the report and @Muryginds for #630).
-- **Shorts behave like the main player:** they stop when you leave the app, pause when headphones are unplugged, and stop other apps' sound while they play. A Short that fails is tried again, then offers "Tap to try again".
+- **Shorts behave like the main player:** they stop when you leave the app, pause when headphones are unplugged, and stop other apps' sound while they play. The mini player steps aside while Shorts is open. A Short that fails is tried again, then offers "Tap to try again".
 - **Blocked channels and keywords** are left out of Shorts too.
 
 ### Fixed

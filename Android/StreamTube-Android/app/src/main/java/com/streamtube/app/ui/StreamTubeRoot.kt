@@ -266,8 +266,11 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             val inShorts = dest != null && (dest.hasRoute<ShortsRoute>() || dest.hasRoute<ShortsViewerRoute>())
             val playerOpen by remember { androidx.compose.runtime.derivedStateOf { sheet.progress.value > 0.5f } }
             StatusBarOverVideo(settings, overVideo = inShorts || (hasPlayer && playerOpen), navBarToo = inShorts && !(hasPlayer && playerOpen))
+            // Shorts has no mini player over it, as on YouTube. It's back on the next page.
+            val minimized by remember { androidx.compose.runtime.derivedStateOf { sheet.progress.targetValue < 0.5f && sheet.progress.value < 0.02f } }
+            val showPlayer = hasPlayer && !(inShorts && minimized)
             // The floating mini player sits over the page, as on YouTube; the docked bar takes its own row.
-            val miniSpace = if (hasPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
+            val miniSpace = if (showPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
 
             val tabs = buildList {
                 add(Tab(HomeRoute, R.string.nav_home, AppIcons.HomeOutlined, AppIcons.Home))
@@ -364,7 +367,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                     }
                 }
 
-                if (hasPlayer) {
+                if (showPlayer) {
                     PlayerSheet(
                         manager, sheet, bottomBarHeight = barHeight,
                         onDownload = { playerState.current?.let { downloadFor = it } },
