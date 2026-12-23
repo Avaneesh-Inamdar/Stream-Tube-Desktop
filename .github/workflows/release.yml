@@ -5,8 +5,9 @@ name: Release
 # for each file. Publishing the draft is left to a maintainer; once published,
 # immutable releases keep the files from being changed.
 #
-# Start it by pushing a version tag (git tag v1.2.0 && git push origin v1.2.0)
-# or from the Actions tab, choosing the tag under "Use workflow from".
+# Start it by pushing a version tag (git tag v1.3.0 && git push origin v1.3.0).
+# This is the only release workflow: the Android versionName in app/build.gradle.kts
+# must match Cargo.toml, and the signed APK is attached to the same release.
 
 on:
   push:
@@ -29,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Tag matches Cargo.toml
+      - name: Tag and app versions match
         id: v
         env:
           TAG: ${{ github.ref_name }}
@@ -39,6 +40,11 @@ jobs:
             exit 1
           fi
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          android_version=$(grep -m1 'versionName = ' Android/StreamTube-Android/app/build.gradle.kts | cut -d'"' -f2)
+          if [ "$android_version" != "$version" ]; then
+            echo "::error::Android versionName ($android_version) does not match Cargo.toml ($version)"
+            exit 1
+          fi
           if [ "$TAG" != "v$version" ]; then
             echo "::error::tag $TAG does not match the version in Cargo.toml ($version)"
             exit 1
