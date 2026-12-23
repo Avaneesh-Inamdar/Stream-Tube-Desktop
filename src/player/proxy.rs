@@ -19,6 +19,20 @@ const FRESH_URL_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
 type PlaylistCache = VecDeque<(String, Arc<str>)>;
 static PLAYLISTS: Mutex<PlaylistCache> = Mutex::new(VecDeque::new());
 
+fn cached_playlist(url: &str) -> Option<Arc<str>> {
+    PLAYLISTS
+        .lock()
+        .iter()
+        .find(|(key, _)| key == url)
+        .map(|(_, text)| text.clone())
+}
+
+pub(crate) fn remember_media_playlist(url: &str, text: Arc<str>) {
+    if text.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
+        remember_vod_playlist(url, text);
+    }
+}
+
 pub(crate) fn remember_vod_playlist(url: &str, text: Arc<str>) {
     const MAX_BYTES: usize = 8 << 20;
     if text.len() > MAX_BYTES / 2 || !text.starts_with("#EXTM3U") {
@@ -517,7 +531,7 @@ pub(super) fn playlist_url(base: &str, uri: &str) -> Option<String> {
 }
 
 fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, audio: Option<&str>, prefer_avc: bool) -> std::io::Result<()> {
-    let mut text = PLAYLISTS.lock().iter().find(|(key, _)| key == url).map(|(_, text)| text.clone());
+    let mut text = cached_playlist(url);
     if text.is_none() {
         text = take_opening(url).and_then(|(body, _)| std::str::from_utf8(&body).ok().map(Arc::from));
     }
@@ -536,9 +550,7 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
             if r.status().as_u16() < 400 {
                 if let Ok(body) = r.body_mut().with_config().limit(16 << 20).read_to_string() {
                     let body: Arc<str> = body.into();
-                    if body.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
-                        remember_vod_playlist(url, body.clone());
-                    }
+                    remember_media_playlist(url, body.clone());
                     text = Some(body);
                     break;
                 }
@@ -1102,7 +1114,7 @@ pub(super) fn prefetch_opening(master_url: &str, max_height: u32, audio: Option<
     let master_url = master_url.to_owned();
     let audio = audio.map(str::to_owned);
     std::thread::spawn(move || {
-        let master = PLAYLISTS.lock().iter().find(|(key, _)| *key == master_url).map(|(_, t)| t.clone()).or_else(|| fetch_text(&master_url));
+        let master = fetch_text(&master_url);
         let Some(master) = master else { return };
         let Some(selected) = select_master(&master, max_height, audio.as_deref(), prefer_avc) else { return };
         for uri in rendition_uris(&selected) {
@@ -1233,11 +1245,12 @@ fn take_opening(url: &str) -> Option<Body> {
 }
 
 fn fetch_text(url: &str) -> Option<Arc<str>> {
+    if let Some(text) = cached_playlist(url) {
+        return Some(text);
+    }
     let (body, _) = fetch_bytes(url)?;
     let text: Arc<str> = std::str::from_utf8(&body).ok()?.into();
-    if text.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
-        remember_vod_playlist(url, text.clone());
-    }
+    remember_media_playlist(url, text.clone());
     Some(text)
 }
 
@@ -1260,7 +1273,7 @@ fn fetch_bytes(url: &str) -> Option<Body> {
 
 #[cfg(test)]
 mod opening_tests {
-    use super::opening_media;
+    use super::*;
 
     const PLAYLIST: &str = "#EXTM3U
 #EXT-X-MAP:URI=\"init.mp4\"
@@ -1276,6 +1289,17 @@ s3.ts
 s4.ts
 #EXT-X-ENDLIST
 ";
+
+    #[test]
+    fn opening_reuses_only_complete_audio_playlists() {
+        let url = "https://example.invalid/audio.m3u8?track=original";
+        remember_media_playlist(url, PLAYLIST.trim_end_matches("#EXT-X-ENDLIST\n").into());
+        assert!(cached_playlist(url).is_none());
+
+        remember_media_playlist(url, PLAYLIST.into());
+        assert_eq!(fetch_text(url).as_deref(), Some(PLAYLIST));
+        assert!(cached_playlist("https://example.invalid/audio.m3u8?track=dub").is_none());
+    }
 
     #[test]
     fn from_the_start_takes_the_init_and_first_segments() {

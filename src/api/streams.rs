@@ -525,10 +525,11 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
             .or(media.first())
             .and_then(|l| l.split("URI=\"").nth(1)?.split('"').next());
         if let Some(uri) = probe {
-            if let Err(e) = http::get_text(uri) {
+            let playlist = http::get_text(uri).map_err(|e| {
                 eprintln!("[streams] {video_id}: HLS audio playlist unusable: {e}");
-                return Err(anyhow!("HLS audio playlist unavailable"));
-            }
+                anyhow!("HLS audio playlist unavailable")
+            })?;
+            crate::player::proxy::remember_media_playlist(uri, playlist.into());
         }
     }
     if audio.len() < 2 {
