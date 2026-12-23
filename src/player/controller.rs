@@ -1414,7 +1414,14 @@ impl Player {
                         p.streams_fetched_at = Some(Instant::now());
                         // default caption
                         let s = store::settings_snapshot();
-                        let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&id)).flatten());
+                        // a live stream starts at the live edge, like youtube.com: never
+                        // where an earlier visit left it, which is minutes or hours behind
+                        let live = p.streams.as_ref().is_some_and(|i| i.is_live);
+                        let resume = if live {
+                            None
+                        } else {
+                            start.or_else(|| s.resume_playback.then(|| store::resume_position(&id)).flatten())
+                        };
                         p.caption = if s.captions_enabled {
                             p.streams.as_ref().and_then(|i| pick_caption(i, &s.captions_lang))
                         } else {
