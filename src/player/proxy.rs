@@ -30,7 +30,7 @@ fn cached_playlist(url: &str) -> Option<Arc<str>> {
 
 pub(crate) fn remember_media_playlist(url: &str, text: Arc<str>) {
     if text.lines().any(|l| l.trim() == "#EXT-X-ENDLIST") {
-        remember_media_playlist(url, text);
+        remember_vod_playlist(url, text);
     }
 }
 
@@ -1759,7 +1759,7 @@ mod range_prefetch_tests {
         let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", upstream.local_addr().unwrap());
         let master = format!("{base}/master.m3u8");
-        remember_media_playlist(
+        remember_vod_playlist(
             &master,
             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvideo.m3u8\n".into(),
         );
