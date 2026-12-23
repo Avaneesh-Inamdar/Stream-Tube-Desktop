@@ -478,12 +478,13 @@ fun PlayerControls(
         }
 
         // Keep the entire inline seek target inside the video.
-        if (!fullscreen && state.current?.isLive != true) {
+        val seekable = visible || scrubMs != null
+        if (!fullscreen && state.current?.isLive != true && (seekable || settings.progressWhenHidden)) {
             Seekbar(
                 positionMs = progress.positionMs, bufferedMs = progress.bufferedMs, durationMs = progress.durationMs,
                 segments = if (settings.sbEnabled) state.segments else emptyList(),
                 chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
-                showThumb = visible || scrubMs != null, scrubMs = scrubMs,
+                showThumb = seekable, scrubMs = scrubMs, resting = !seekable,
                 onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) },
                 modifier = Modifier.align(Alignment.BottomStart),
             )
