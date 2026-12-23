@@ -61,6 +61,56 @@ fn cache_secs(s: &store::Settings) -> &'static str {
     if s.read_ahead { "1200" } else { "40" }
 }
 
+/// Picture presets: (key, label, [brightness, tint hue in degrees, tint strength, unused]).
+/// The look is a layer drawn over the picture, not a video filter: it costs no
+/// CPU and leaves the video itself (and screenshots) untouched.
+pub const PICTURE_PRESETS: &[(&str, &str, [i32; 4])] = &[
+    ("normal", "Normal", [0, 0, 0, 0]),
+    ("brighter", "Brighter", [30, 0, 0, 0]),
+    ("darker", "Darker", [-30, 0, 0, 0]),
+    ("warm", "Warm", [0, 30, 20, 0]),
+    ("cool", "Cool", [0, 210, 20, 0]),
+    ("sepia", "Sepia", [-10, 35, 35, 0]),
+];
+
+/// The adjustments in the Picture panel, in the order of `picture_adjust`.
+pub const PICTURE_ADJUSTMENTS: [&str; 3] = ["Brightness", "Hue", "Tint strength"];
+
+fn picture_values(preset: &str) -> Option<[i32; 4]> {
+    PICTURE_PRESETS.iter().find(|p| p.0 == preset).map(|p| p.2)
+}
+
+/// The adjustment values, as the panel shows them.
+pub fn picture_all(s: &store::Settings) -> [i32; 3] {
+    let a = picture_values(&s.picture_preset).unwrap_or(s.picture_adjust);
+    [a[0].clamp(-100, 100), a[1].rem_euclid(360), a[2].clamp(0, 100)]
+}
+
+fn picture_preset_for(v: [i32; 4]) -> &'static str {
+    PICTURE_PRESETS.iter().find(|p| p.2 == v).map(|p| p.0).unwrap_or("custom")
+}
+
+/// The label of the current picture look, for the Picture row in the settings menu.
+pub fn picture_label(s: &store::Settings) -> &'static str {
+    PICTURE_PRESETS.iter().find(|p| p.0 == s.picture_preset).map(|p| p.1).unwrap_or("Custom")
+}
+
+/// The layers drawn over the picture for the current look: a white or black one
+/// for the brightness, then a coloured one for the tint. Empty for a normal picture.
+pub fn picture_layers(s: &store::Settings) -> Vec<gpui::Hsla> {
+    let [b, hue, strength] = picture_all(s);
+    let mut layers = Vec::new();
+    if b > 0 {
+        layers.push(gpui::hsla(0., 0., 1., b as f32 / 100.0 * 0.5));
+    } else if b < 0 {
+        layers.push(gpui::hsla(0., 0., 0., -b as f32 / 100.0 * 0.75));
+    }
+    if strength > 0 {
+        layers.push(gpui::hsla(hue as f32 / 360.0, 1.0, 0.5, strength as f32 / 100.0 * 0.4));
+    }
+    layers
+}
+
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
 pub const CAPTION_MARGIN: u32 = 40;
 const CAPTION_SIDE_MARGIN: u32 = 48;
@@ -2262,6 +2312,31 @@ impl Player {
         if store::settings_snapshot().volume != value {
             store::update_settings(|s| s.volume = value);
         }
+    }
+
+    /// Picks a picture preset from the Picture menu ("custom" keeps the adjustments).
+    pub fn set_picture_preset(&mut self, preset: &str) {
+        let values = picture_values(preset);
+        store::update_settings(|s| {
+            s.picture_preset = preset.to_string();
+            if let Some(v) = values {
+                s.picture_adjust = v;
+            }
+        });
+    }
+
+    /// Nudges one picture adjustment (an index into PICTURE_ADJUSTMENTS).
+    pub fn adjust_picture(&mut self, which: usize, delta: i32) {
+        store::update_settings(|s| {
+            let mut v = picture_all(s);
+            v[which] = match which {
+                1 => (v[1] + delta).rem_euclid(360),
+                2 => (v[2] + delta).clamp(0, 100),
+                _ => (v[0] + delta).clamp(-100, 100),
+            };
+            s.picture_adjust = [v[0], v[1], v[2], 0];
+            s.picture_preset = picture_preset_for(s.picture_adjust).to_string();
+        });
     }
 
     pub fn set_eq_preset(&mut self, preset: &str) {

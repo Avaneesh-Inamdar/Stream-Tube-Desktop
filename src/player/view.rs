@@ -329,6 +329,10 @@ enum Menu {
     Captions,
     Audio,
     Equalizer,
+    /// brightness, contrast, saturation, gamma, hue and sharpness (the Picture button on the bar)
+    Picture,
+    /// Picture > Preset effects
+    PicturePresets,
     Aspect,
     Rotation,
     AudioOnly,
@@ -638,6 +642,8 @@ impl Render for PlayerView {
         let auto_trim = pl.auto_crop.trim;
         let short_cover = video.as_ref().filter(|_| ui.shorts && !mini && !self.pip && !audio_only && (pl.loading || frame.is_none()) && error.is_none());
         let picture = frame.clone().filter(|_| !audio_only && short_cover.is_none());
+        // the Picture panel's look: layers over the picture, not a video filter
+        let picture_layers = crate::player::controller::picture_layers(&settings);
         let captions = pl.caption.is_some() && !audio_only;
 
         // ── video surface ──
@@ -728,6 +734,9 @@ impl Render for PlayerView {
                             };
                             let clip = snap(clip.intersect(&picture_area));
                             let _ = window.paint_image(clip, image, corners, f, 0, false);
+                            for color in picture_layers {
+                                window.paint_quad(fill(clip, color).corner_radii(corners));
+                            }
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -2011,6 +2020,10 @@ impl PlayerView {
         let chapters = pl.chapters.clone();
         let cache = pl.buffered_ranges();
         let caption_on = pl.caption.is_some();
+        let pl_speed = pl.speed;
+        let pl_audio_only = pl.audio_only;
+        let bar_speed_button = store::settings_snapshot().speed_button;
+        let bar_picture_button = store::settings_snapshot().picture_button;
         let has_captions = pl.streams.as_ref().map(|s| !s.captions.is_empty()).unwrap_or(false);
         let storyboard = pl.storyboard.clone();
         let st = store::settings_snapshot();
@@ -2496,6 +2509,54 @@ impl PlayerView {
                         this.player.update(cx, |p, cx| p.toggle_captions(cx));
                     })),
                 )
+            })
+            .when(!narrow && bar_speed_button, |d| {
+                // like TubeHaus: the speed as a button; the wheel changes it by 0.1x, a click resets it
+                let speed = pl_speed;
+                d.child(
+                    div()
+                        .id("c-speed")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .h(if compact { px(32.) } else { px(40.) })
+                        .min_w(if compact { px(40.) } else { px(48.) })
+                        .px_2()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(hsla(0., 0., 1., 0.15)))
+                        .text_color(white())
+                        .text_size(if compact { px(13.) } else { px(14.) })
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{}x", chip_label(speed).trim_end_matches(".0")))
+                        .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Playback speed: scroll to change, click for normal")).build(window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.player.update(cx, |p, cx| {
+                                p.set_speed(1.0);
+                                p.show_keyboard_feedback(KeyboardFeedback::Speed(p.speed), cx);
+                            });
+                            this.poke(cx);
+                        }))
+                        .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                            cx.stop_propagation();
+                            let Some(dir) = crate::ui::music::wheel_notch(ev) else { return };
+                            this.player.update(cx, |p, cx| {
+                                let next = ((p.speed + dir * 0.1) * 10.0).round() / 10.0;
+                                p.set_speed(next.clamp(0.1, 4.0));
+                                p.show_keyboard_feedback(KeyboardFeedback::Speed(p.speed), cx);
+                            });
+                            this.poke(cx);
+                        })),
+                )
+            })
+            .when(!narrow && !pl_audio_only && bar_picture_button, |d| {
+                d.child(ctl_btn("c-picture", "contrast").when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Picture")).build(window, cx))).on_click(cx.listener(|this, _, _, cx| {
+                    let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                    let open = matches!(this.menu, Some(Menu::Picture | Menu::PicturePresets));
+                    this.menu = if open || just_closed { None } else { Some(Menu::Picture) };
+                    cx.notify();
+                })))
             })
             .child(ctl_btn("c-settings", "settings").when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Settings")).build(window, cx))).on_click(cx.listener(|this, _, _, cx| {
                 // a mouse-down here already closed an open menu (outside click); don't reopen it
@@ -2997,6 +3058,101 @@ impl PlayerView {
                             cx.notify();
                         });
                     })));
+                }
+            }
+            Menu::PicturePresets => {
+                let s = store::settings_snapshot();
+                panel = panel.child(header("Preset effects", Menu::Picture, cx));
+                for &(value, label, _) in crate::player::controller::PICTURE_PRESETS {
+                    panel = panel.child(row(SharedString::from(format!("pic-{value}")), None, translate(label).into(), None, s.picture_preset == value).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = Some(Menu::Picture);
+                        t.player.update(cx, |p, cx| {
+                            p.set_picture_preset(value);
+                            cx.notify();
+                        });
+                        cx.notify();
+                    })));
+                }
+            }
+            Menu::Picture => {
+                let s = store::settings_snapshot();
+                // opened from its own button on the bar, so there is no menu to go back to
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px_4()
+                        .h_10()
+                        .border_b_1()
+                        .border_color(hsla(0., 0., 1., 0.2))
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(white())
+                        .child(translate("Picture").to_string()),
+                );
+                let cur = translate(crate::player::controller::picture_label(&s)).to_string();
+                // no icon column: the adjustment rows below line up with the panel's edge
+                panel = panel.child(div()
+                    .id("pic-presets")
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_4()
+                    .h_10()
+                    .w_full()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(white())
+                    .hover(|s| s.bg(hsla(0., 0., 1., 0.1)))
+                    .child(div().flex_1().child(translate("Preset effects").to_string()))
+                    .child(div().text_color(hsla(0., 0., 1., 0.7)).child(cur))
+                    .child(icon("chevron-right").size_4().text_color(white()))
+                    .on_click(cx.listener(|t, _, _, cx| {
+                    t.menu = Some(Menu::PicturePresets);
+                    cx.notify();
+                })));
+                // fine tuning: each step is 5 on mpv's -100..100 scale
+                let step_btn = |id: SharedString, plus: bool| {
+                    let bar = || div().absolute().rounded_full().bg(white());
+                    div()
+                        .id(id)
+                        .relative()
+                        .size(px(28.))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(hsla(0., 0., 1., 0.15))
+                        .cursor_pointer()
+                        .child(bar().left(px(9.)).top(px(13.)).w(px(10.)).h(px(2.)))
+                        .when(plus, |d| d.child(bar().left(px(13.)).top(px(9.)).w(px(2.)).h(px(10.))))
+                };
+                let values = crate::player::controller::picture_all(&s);
+                for (i, label) in crate::player::controller::PICTURE_ADJUSTMENTS.iter().enumerate() {
+                    let value = values[i];
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_4()
+                            .py_2()
+                            .text_size(px(14.))
+                            .text_color(white())
+                            .child(div().flex_1().child(translate(label)))
+                            .child(step_btn(SharedString::from(format!("pic-dec-{i}")), false).on_click(cx.listener(move |t, _, _, cx| {
+                                t.player.update(cx, |p, cx| { p.adjust_picture(i, -10); cx.notify() });
+                                cx.notify();
+                            })))
+                            .child(div().w(px(40.)).text_center().child(match i {
+                                1 => format!("{value}°"),
+                                2 => value.to_string(),
+                                _ if value > 0 => format!("+{value}"),
+                                _ => value.to_string(),
+                            }))
+                            .child(step_btn(SharedString::from(format!("pic-inc-{i}")), true).on_click(cx.listener(move |t, _, _, cx| {
+                                t.player.update(cx, |p, cx| { p.adjust_picture(i, 10); cx.notify() });
+                                cx.notify();
+                            }))),
+                    );
                 }
             }
             Menu::AudioOnly | Menu::Ambient | Menu::Annotations => {
