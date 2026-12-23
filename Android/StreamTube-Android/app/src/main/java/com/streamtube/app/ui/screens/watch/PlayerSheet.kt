@@ -1,6 +1,7 @@
 package com.streamtube.app.ui.screens.watch
 
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.flow.first
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -593,7 +594,11 @@ fun PlayerSheet(
                             Text(current.channelName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                         }
                         IconButton(onClick = { manager.togglePlay() }) {
-                            Icon(if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (state.isPlaying) "Pause" else "Play")
+                            androidx.compose.animation.AnimatedContent(
+                                state.isPlaying,
+                                transitionSpec = { (androidx.compose.animation.scaleIn(initialScale = 0.6f) + androidx.compose.animation.fadeIn()) togetherWith (androidx.compose.animation.scaleOut(targetScale = 0.6f) + androidx.compose.animation.fadeOut()) },
+                                label = "miniPlay",
+                            ) { playing -> Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play") }
                         }
                         IconButton(onClick = { manager.stop(); onClosed() }) { Icon(Icons.Filled.Close, "Close") }
                     }

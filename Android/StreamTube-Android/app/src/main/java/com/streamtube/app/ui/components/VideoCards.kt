@@ -28,6 +28,10 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.Icon
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -150,10 +154,11 @@ fun VideoCard(
     val branding = rememberBranding(video)
     val rounded = s.roundedThumbnails && !edgeToEdge
     Column(
-        modifier.fillMaxWidth().combinedClickable(
+        modifier.fillMaxWidth().padding(bottom = 14.dp).pressable(
             onClick = { if (video.isShort && !s.shortsInRegularPlayer) actions.openShort(video) else actions.playVideo(video, queue) },
             onLongClick = { actions.showVideoMenu(video) },
-        ).padding(bottom = 20.dp)
+            sink = 0.975f, corner = 16.dp,
+        ).padding(bottom = 6.dp)
     ) {
         VideoThumbnail(
             video,
@@ -233,9 +238,10 @@ fun VideoRow(
     Row(
         modifier.fillMaxWidth()
             .background(if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
-            .combinedClickable(
+            .pressable(
                 onClick = onClick ?: { if (video.isShort && !s.shortsInRegularPlayer && queue == null) actions.openShort(video) else actions.playVideo(video, queue, queueTitle) },
                 onLongClick = { actions.showVideoMenu(video, playlistId, fromHistory) },
+                sink = 0.98f, corner = 10.dp,
             )
             .padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.Top,
@@ -275,9 +281,10 @@ fun ShortCard(video: VideoItem, list: List<VideoItem>, modifier: Modifier = Modi
     val branding = rememberBranding(video)
     Box(
         modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).background(StreamTubeTheme.extra.skeleton)
-            .combinedClickable(
+            .pressable(
                 onClick = { if (s.shortsInRegularPlayer) actions.playVideo(video) else actions.openShort(video, list) },
                 onLongClick = { actions.showVideoMenu(video) },
+                sink = 0.96f, highlight = false,
             )
     ) {
         AsyncImage(
@@ -299,7 +306,7 @@ fun ChannelRow(channel: ChannelItem, modifier: Modifier = Modifier, subscribed: 
     val actions = LocalActions.current
     val s = LocalSettings.current
     Row(
-        modifier.fillMaxWidth().combinedClickable(onClick = { actions.openChannel(channel.url, channel.name) })
+        modifier.fillMaxWidth().pressable(onClick = { actions.openChannel(channel.url, channel.name) }, sink = 0.98f, corner = 10.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -333,7 +340,7 @@ fun VerifiedBadge() {
 fun PlaylistRow(playlist: PlaylistItem, modifier: Modifier = Modifier) {
     val actions = LocalActions.current
     Row(
-        modifier.fillMaxWidth().combinedClickable(onClick = { actions.openPlaylist(playlist.url) }).padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier.fillMaxWidth().pressable(onClick = { actions.openPlaylist(playlist.url) }, sink = 0.98f, corner = 10.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
     ) {
         PlaylistThumb(playlist.thumbnail, playlist.count, Modifier.width(168.dp))
@@ -374,13 +381,37 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean =
     val extra = StreamTubeTheme.extra
     val bg by androidx.compose.animation.animateColorAsState(if (subscribed) extra.chip else extra.subscribe, label = "subBg")
     val fg by androidx.compose.animation.animateColorAsState(if (subscribed) MaterialTheme.colorScheme.onSurface else extra.onSubscribe, label = "subFg")
-    androidx.compose.material3.Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = bg, contentColor = fg) {
-        androidx.compose.animation.AnimatedContent(subscribed, label = "sub") { sub ->
-            Text(
-                if (sub) "Subscribed" else "Subscribe",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(horizontal = if (compact) 14.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),
-            )
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // Subscribing turns the dark pill into a grey one with a bell, and the width follows.
+    androidx.compose.material3.Surface(
+        shape = RoundedCornerShape(18.dp), color = bg, contentColor = fg,
+        modifier = Modifier.pressable(
+            onClick = {
+                if (!subscribed) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                onClick()
+            },
+            sink = 0.94f, corner = 18.dp, highlight = false,
+        ),
+    ) {
+        Row(
+            Modifier.animateContentSize(spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
+                .padding(horizontal = if (compact) 14.dp else 16.dp, vertical = if (compact) 6.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                subscribed,
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.4f),
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)),
+            ) {
+                Icon(Icons.Outlined.NotificationsNone, null, Modifier.padding(end = 6.dp).size(if (compact) 16.dp else 18.dp))
+            }
+            androidx.compose.animation.AnimatedContent(
+                subscribed,
+                transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)).togetherWith(androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))) },
+                label = "sub",
+            ) { sub ->
+                Text(if (sub) "Subscribed" else "Subscribe", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
         }
     }
 }

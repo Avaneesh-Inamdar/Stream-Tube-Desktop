@@ -107,6 +107,9 @@ import com.streamtube.app.ui.components.ErrorState
 import com.streamtube.app.ui.components.Hairline
 import com.streamtube.app.ui.components.OnNearEnd
 import com.streamtube.app.ui.components.SubscribeButton
+import com.streamtube.app.ui.components.pressable
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.mutableStateOf
 import com.streamtube.app.ui.components.VerifiedBadge
 import com.streamtube.app.ui.components.VideoCard
 import com.streamtube.app.ui.components.VideoRow
@@ -284,8 +287,8 @@ private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = fal
     val extra = StreamTubeTheme.extra
     val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primaryContainer else extra.chip, label = "pillBg")
     Row(
-        Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2)).background(bg)
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        Modifier.height(PillHeight).pressable(onClick = onClick, sink = 0.94f, corner = PillHeight / 2)
+            .clip(RoundedCornerShape(PillHeight / 2)).background(bg).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(20.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })
@@ -302,16 +305,44 @@ private fun LikePill(likes: Long, dislikes: Long, percentage: Boolean, rating: R
     // The official app's small pop when a thumb is pressed.
     val likeScale = remember { Animatable(1f) }
     val dislikeScale = remember { Animatable(1f) }
-    LaunchedEffect(liked) { if (liked) { likeScale.animateTo(1.3f, tween(110)); likeScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy)) } }
-    LaunchedEffect(disliked) { if (disliked) { dislikeScale.animateTo(1.3f, tween(110)); dislikeScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy)) } }
+    // Only a change pops: opening a video you already liked doesn't.
+    val wasLiked = remember { mutableStateOf(liked) }
+    val wasDisliked = remember { mutableStateOf(disliked) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    LaunchedEffect(liked) {
+        if (liked && !wasLiked.value) {
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            likeScale.animateTo(1.35f, tween(120)); likeScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy))
+        }
+        wasLiked.value = liked
+    }
+    LaunchedEffect(disliked) {
+        if (disliked && !wasDisliked.value) {
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            dislikeScale.animateTo(1.3f, tween(110)); dislikeScale.animateTo(1f, spring(Spring.DampingRatioMediumBouncy))
+        }
+        wasDisliked.value = disliked
+    }
     val shownLikes = if (likes >= 0) likes + (if (liked) 1 else 0) else -1
     Row(Modifier.height(PillHeight).clip(RoundedCornerShape(PillHeight / 2)).background(extra.chip), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onLike).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxHeight().pressable(onClick = onLike, sink = 0.92f, corner = PillHeight / 2).padding(start = 14.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (liked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp, if (liked) "Remove like" else "Like", Modifier.size(20.dp).scale(likeScale.value))
-            if (shownLikes >= 0) { Spacer(Modifier.width(6.dp)); Text(Format.compact(LocalResources.current, shownLikes), style = MaterialTheme.typography.labelLarge) }
+            if (shownLikes >= 0) {
+                Spacer(Modifier.width(6.dp))
+                // The count rolls up on a like and down on an unlike.
+                androidx.compose.animation.AnimatedContent(
+                    shownLikes,
+                    transitionSpec = {
+                        val up = targetState > initialState
+                        (androidx.compose.animation.slideInVertically(tween(180)) { if (up) it else -it } + androidx.compose.animation.fadeIn(tween(180)))
+                            .togetherWith(androidx.compose.animation.slideOutVertically(tween(180)) { if (up) -it else it } + androidx.compose.animation.fadeOut(tween(120)))
+                    },
+                    label = "likes",
+                ) { n -> Text(Format.compact(LocalResources.current, n), style = MaterialTheme.typography.labelLarge) }
+            }
         }
         Box(Modifier.width(1.dp).height(20.dp).background(extra.divider))
-        Row(Modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onDislike).padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxHeight().pressable(onClick = onDislike, sink = 0.92f, corner = PillHeight / 2).padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (disliked) Icons.Filled.ThumbDown else Icons.Outlined.ThumbDown, if (disliked) "Remove dislike" else "Dislike", Modifier.size(20.dp).scale(dislikeScale.value))
             if (dislikes >= 0) {
                 Spacer(Modifier.width(6.dp))

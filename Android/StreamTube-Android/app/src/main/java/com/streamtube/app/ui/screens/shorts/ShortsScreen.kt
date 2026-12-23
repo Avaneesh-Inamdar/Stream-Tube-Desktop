@@ -359,6 +359,10 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
     var playing by remember { mutableStateOf(true) }
     var holding by remember { mutableStateOf(false) }
     var tapIcon by remember { mutableStateOf<ImageVector?>(null) }
+    // Double-tap to like: a thumb bursts out where the finger was.
+    var burst by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var burstKey by remember { mutableStateOf(0) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var ready by remember(video.id) { mutableStateOf(false) }
     val votes by produceState<Votes?>(null, video.id, settings.rydEnabled, settings.rydShorts) {
         value = if (settings.rydEnabled && settings.rydShorts) runCatching { c.dislikes.votes(video.id) }.getOrNull() else null
@@ -372,6 +376,8 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         val v = details?.toVideoItem()?.copy(isShort = true) ?: video
         scope.launch { c.engagement.rate(v, to)?.let { actions.toast(it) } }
     }
+    val latestRating = androidx.compose.runtime.rememberUpdatedState(rating)
+    val latestRate = androidx.compose.runtime.rememberUpdatedState<(com.streamtube.app.data.Rating) -> Unit>(::rate)
 
     LaunchedEffect(active) {
         if (active) {
@@ -407,7 +413,14 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
                     waitForUpOrCancellation()
                 }
                 if (upOrCancel != null) {
-                    if (shorts.player.isPlaying) { shorts.player.pause(); tapIcon = Icons.Filled.Pause }
+                    val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown(requireUnconsumed = false) }
+                    if (second != null) {
+                        // Double tap: like (never unlike), and show it where the finger is.
+                        if (latestRating.value != com.streamtube.app.data.Rating.Liked) latestRate.value(com.streamtube.app.data.Rating.Liked)
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        burst = second.position; burstKey++
+                        waitForUpOrCancellation()
+                    } else if (shorts.player.isPlaying) { shorts.player.pause(); tapIcon = Icons.Filled.Pause }
                     else { shorts.player.play(); tapIcon = Icons.Filled.PlayArrow }
                 } else if (settings.holdForSpeed &&
                     android.os.SystemClock.uptimeMillis() - startTime >= viewConfiguration.longPressTimeoutMillis - 20L &&
@@ -442,6 +455,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
                 Icon(Icons.Filled.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
+        burst?.let { at -> LikeBurst(at, burstKey) { if (burst == at) burst = null } }
         AnimatedVisibility(tapIcon != null, Modifier.align(Alignment.Center), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
             Box(Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.4f)), contentAlignment = Alignment.Center) {
                 Icon(tapIcon ?: Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(44.dp))
@@ -623,5 +637,34 @@ private fun ShortsDescription(c: AppContainer, video: VideoItem, onDismiss: () -
         com.streamtube.app.ui.screens.watch.DescriptionPanel(
             d, d.likeCount, onLink = { if (!actions.handleLink(it)) actions.openUrl(it) }, onClose = onDismiss,
         )
+    }
+}
+
+/** A thumbs-up that pops at [at], tilts, drifts up and fades: the double-tap like. */
+@Composable
+private fun LikeBurst(at: androidx.compose.ui.geometry.Offset, key: Int, onDone: () -> Unit) {
+    val t = remember(key) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(key) { t.animateTo(1f, androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.LinearEasing)); onDone() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val size = 96.dp
+    val half = with(density) { (size / 2).toPx() }
+    Box(
+        Modifier
+            .graphicsLayer {
+                val v = t.value
+                // pop in with an overshoot, hold, then rise and fade
+                val pop = if (v < 0.25f) androidx.compose.animation.core.FastOutSlowInEasing.transform(v / 0.25f) * 1.15f
+                    else 1.15f - 0.15f * ((v - 0.25f) / 0.15f).coerceIn(0f, 1f)
+                scaleX = pop; scaleY = pop
+                rotationZ = -18f * (1f - (v / 0.3f).coerceIn(0f, 1f)) + 6f * ((v - 0.3f) / 0.7f).coerceIn(0f, 1f)
+                translationX = at.x - half
+                translationY = at.y - half - 90f * ((v - 0.5f) / 0.5f).coerceIn(0f, 1f) * density.density
+                alpha = 1f - ((v - 0.6f) / 0.4f).coerceIn(0f, 1f)
+            }
+            .size(size),
+    ) {
+        // a soft shadow keeps the white thumb visible on a bright video
+        Icon(Icons.Filled.ThumbUp, null, tint = Color.Black.copy(alpha = 0.28f), modifier = Modifier.fillMaxSize().graphicsLayer { translationY = 3.dp.toPx(); scaleX = 1.04f; scaleY = 1.04f })
+        Icon(Icons.Filled.ThumbUp, null, tint = Color.White, modifier = Modifier.fillMaxSize())
     }
 }
