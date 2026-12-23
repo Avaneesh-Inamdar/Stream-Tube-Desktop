@@ -118,7 +118,6 @@ import com.streamtube.app.ui.components.VideoCardSkeleton
 import com.streamtube.app.ui.components.rememberBranding
 import com.streamtube.app.ui.components.rememberRichText
 import com.streamtube.app.ui.components.shimmer
-import com.streamtube.app.ui.focusClickable
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import com.streamtube.app.util.Format
 
