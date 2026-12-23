@@ -247,6 +247,30 @@ class ScreensTest {
         shot("settings_search")
     }
 
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun generalThemePickerStoresTheStableValueInRussian() {
+        runBlocking { c.settings.set(K.theme, "system") }
+        host { SettingsScreen("general") }
+        compose.onNode(hasText("Оформление")).assertExists()
+        compose.onNode(hasText("Как в системе")).assertExists()
+        compose.onNode(hasText("Тема")).performClick()
+        compose.onNode(hasText("Тёмная") and hasClickAction()).performClick()
+        waitFor(10_000, "the theme setting") { c.settings.settings.value.theme == "dark" }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun settingsSearchMatchesTranslatedGroupAndColumnOption() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("компоновка 3 столбца")
+        compose.onNode(hasText("Общие")).assertExists()
+        compose.onNode(hasText("Количество столбцов")).performClick()
+        compose.onNode(hasText("1 столбец") and hasClickAction()).assertExists()
+        compose.onNode(hasText("3 столбца") and hasClickAction()).performClick()
+        waitFor(10_000, "the grid columns setting") { c.settings.settings.value.gridColumns == 3 }
+    }
+
     @Test fun settingsSponsorBlock() { host { SettingsScreen("sponsorblock") }; settle(3000); shot("settings_sponsorblock") }
     @Test fun settingsPlayer() { host { SettingsScreen("player") }; shot("settings_player") }
     @Test fun settingsGeneral() { host { SettingsScreen("general") }; shot("settings_general") }
@@ -411,6 +435,15 @@ class ScreensTest {
         compose.onNode(hasText("Apply")).performClick()
         compose.waitUntil(5_000) { applied != null }
         assert(applied?.date == 3) { "Applying the sheet should request This week, got $applied" }
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun feedCardFormatsEnglishMetadataInRussian() {
+        val video = VideoItem("fixture", "Original title", thumbnail = "", viewCount = 22, uploadedText = "5 days ago")
+        host { com.streamtube.app.ui.components.VideoCard(video) }
+        compose.onNode(hasText("Original title")).assertExists()
+        compose.onNode(hasText("22 просмотра • 5 дней назад")).assertExists()
     }
 
     @Test fun shortsLive() {

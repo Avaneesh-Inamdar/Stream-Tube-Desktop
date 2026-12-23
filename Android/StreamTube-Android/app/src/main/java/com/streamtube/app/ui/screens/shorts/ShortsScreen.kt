@@ -104,6 +104,7 @@ import com.streamtube.app.ui.components.OnNearEnd
 import com.streamtube.app.ui.components.StateMessage
 import com.streamtube.app.ui.components.SubscribeButton
 import com.streamtube.app.ui.screens.watch.VideoSurface
+import androidx.compose.ui.platform.LocalResources
 import com.streamtube.app.util.Format
 import com.streamtube.app.util.speed
 import kotlinx.coroutines.delay
@@ -453,10 +454,10 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ShortRailGap)) {
             val liked = rating == com.streamtube.app.data.Rating.Liked
             val disliked = rating == com.streamtube.app.data.Rating.Disliked
-            RailButton(Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(it + if (liked) 1 else 0) } ?: "Like", active = liked) {
+            RailButton(Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: "Like", active = liked) {
                 rate(if (liked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Liked)
             }
-            RailButton(Icons.Filled.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(it + if (disliked) 1 else 0) } ?: "Dislike", active = disliked) {
+            RailButton(Icons.Filled.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: "Dislike", active = disliked) {
                 rate(if (disliked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Disliked)
             }
             if (!settings.hideComments) RailButton(Icons.AutoMirrored.Filled.Comment, "Comments") { onComments(video) }

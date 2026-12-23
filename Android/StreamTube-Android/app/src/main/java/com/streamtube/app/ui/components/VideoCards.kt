@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.components
 
+import com.streamtube.app.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -94,8 +97,8 @@ fun VideoThumbnail(
         )
         if (showBadges) {
             val badge = when {
-                video.isLive -> "LIVE"
-                video.isUpcoming -> "UPCOMING"
+                video.isLive -> stringResource(R.string.meta_live_badge)
+                video.isUpcoming -> stringResource(R.string.meta_upcoming_badge)
                 video.durationSec > 0 -> Format.duration(video.durationSec)
                 video.isShort -> "SHORTS"
                 else -> null
@@ -124,9 +127,10 @@ fun VideoThumbnail(
     }
 }
 
+@Composable
 private fun metaLine(v: VideoItem, hideViews: Boolean, includeChannel: Boolean): String {
-    val views = if (hideViews) null else if (v.isLive) Format.watching(v.viewCount) else Format.views(v.viewCount)
-    val time = if (v.isLive) null else v.uploadedAt?.let { Format.relative(it) } ?: v.uploadedText
+    val views = if (hideViews) null else if (v.isLive) Format.watching(LocalResources.current, v.viewCount) else Format.views(LocalResources.current, v.viewCount)
+    val time = if (v.isLive) null else Format.uploadTime(LocalResources.current, v.uploadedAt, v.uploadedText)
     return Format.meta(if (includeChannel) v.channelName else null, views, time)
 }
 
@@ -284,7 +288,7 @@ fun ShortCard(video: VideoItem, list: List<VideoItem>, modifier: Modifier = Modi
         Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
             Text(branding.title ?: video.title, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!s.hideViewCounts && video.viewCount >= 0) {
-                Text(Format.views(video.viewCount), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                Text(Format.views(LocalResources.current, video.viewCount), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -307,8 +311,8 @@ fun ChannelRow(channel: ChannelItem, modifier: Modifier = Modifier, subscribed: 
                 if (channel.verified) VerifiedBadge()
             }
             val meta = Format.meta(
-                if (s.hideSubscriberCounts) null else Format.subscribers(channel.subscribers),
-                channel.videoCount.takeIf { it > 0 }?.let { "$it videos" },
+                if (s.hideSubscriberCounts) null else Format.subscribers(LocalResources.current, channel.subscribers),
+                channel.videoCount.takeIf { it > 0 }?.let { Format.videos(LocalResources.current, it.toLong()) },
             )
             if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (subscribed != null && onToggleSubscribe != null) {
