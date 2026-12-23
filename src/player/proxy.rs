@@ -34,7 +34,7 @@ pub(crate) fn remember_media_playlist(url: &str, text: Arc<str>) {
     }
 }
 
-pub(crate) fn remember_media_playlist(url: &str, text: Arc<str>) {
+pub(crate) fn remember_vod_playlist(url: &str, text: Arc<str>) {
     const MAX_BYTES: usize = 8 << 20;
     if text.len() > MAX_BYTES / 2 || !text.starts_with("#EXTM3U") {
         return;
