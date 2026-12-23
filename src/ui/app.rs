@@ -3662,9 +3662,15 @@ impl AppView {
                             .when(!can_forward, |d| d.opacity(0.35))
                             .on_click(cx.listener(|this, _, window, cx| this.forward(window, cx))),
                     )
+                    .when(roomy, |d| d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)))))
+                    // like a browser's home button, after reload: back to the home page
+                    .child(
+                        icon_button("home", "house", cx)
+                            .tooltip(|window, cx| component::tooltip::Tooltip::new(t("Home")).build(window, cx))
+                            .on_click(|_, window, cx| navigate(Route::Home, window, cx)),
+                    )
                     .when(roomy, |d| {
-                        d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
-                            .child(
+                        d.child(
                                 icon_button("new-tab", "plus", cx)
                                     .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
                             )
