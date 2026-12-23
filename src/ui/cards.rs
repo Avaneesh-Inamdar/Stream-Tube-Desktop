@@ -659,11 +659,20 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
 }
 
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
-    shorts_card_from(v, width, |_| {}, cx)
+    shorts_card_inner(v, width, MenuExtra::default(), |_| {}, cx)
 }
 
 /// A Shorts card in a list the Shorts player should follow: `before_open` hands it over.
 pub fn shorts_card_from(v: &VideoItem, width: Pixels, before_open: impl Fn(&mut App) + 'static, cx: &mut App) -> AnyElement {
+    shorts_card_inner(v, width, MenuExtra::default(), before_open, cx)
+}
+
+/// A Shorts card; `extra` items go into its menu.
+pub fn shorts_card_with(v: &VideoItem, width: Pixels, extra: impl Into<MenuExtra>, cx: &mut App) -> AnyElement {
+    shorts_card_inner(v, width, extra.into(), |_| {}, cx)
+}
+
+fn shorts_card_inner(v: &VideoItem, width: Pixels, extra: MenuExtra, before_open: impl Fn(&mut App) + 'static, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let s = store::settings_snapshot();
     let (title, thumb) = branded_with(v, &s, cx);
@@ -683,7 +692,7 @@ pub fn shorts_card_from(v: &VideoItem, width: Pixels, before_open: impl Fn(&mut 
         .cursor_pointer()
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
-        .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
+        .on_mouse_down(MouseButton::Right, right_click_menu(v, extra.clone()))
         .on_click(move |_, window, cx| {
             if has_text_selection(window, cx) {
                 return;
@@ -707,7 +716,7 @@ pub fn shorts_card_from(v: &VideoItem, width: Pixels, before_open: impl Fn(&mut 
                         .child(video_title(SharedString::from(format!("sct-{}", v.id)), title, 2).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
                         .when_some(v.views_text.clone(), |d, vt| d.child(div().text_xs().text_color(p.text2).child(vt))),
                 )
-                .child(more_button(SharedString::from(format!("sm-{}", v.id)), v, cx)),
+                .child(more_button_with(SharedString::from(format!("sm-{}", v.id)), v, extra, cx)),
         )
         .into_any_element()
 }
