@@ -267,12 +267,35 @@ fn solved_cache() -> &'static SolvedCache {
     C.get_or_init(Default::default)
 }
 
+/// The built-in QuickJS has no `structuredClone`, which the solver copies syntax trees with.
+const STRUCTURED_CLONE: &str = r#"
+if (typeof structuredClone === 'undefined') {
+  globalThis.structuredClone = (root) => {
+    const seen = new Map();
+    const copy = (v) => {
+      if (typeof v === 'function' || typeof v === 'symbol') throw new TypeError('value could not be cloned');
+      if (v === null || typeof v !== 'object') return v;
+      if (seen.has(v)) return seen.get(v);
+      if (v instanceof RegExp) return new RegExp(v.source, v.flags);
+      if (v instanceof Date) return new Date(v.getTime());
+      let out;
+      if (v instanceof Map) { seen.set(v, out = new Map()); v.forEach((x, k) => out.set(copy(k), copy(x))); return out; }
+      if (v instanceof Set) { seen.set(v, out = new Set()); v.forEach((x) => out.add(copy(x))); return out; }
+      seen.set(v, out = Array.isArray(v) ? new Array(v.length) : {});
+      for (const k of Object.keys(v)) out[k] = copy(v[k]);
+      return out;
+    };
+    return copy(root);
+  };
+}
+"#;
+
 /// The program handed to a runtime. Current EJS releases resolve `meriyah` and
 /// `astring` through `require` and export `jsc` as `{ default: fn }`; older ones
 /// expose the modules on `globalThis` and export a function directly. The shim
 /// covers both, and the call below accepts either export shape.
 fn solver_program(lib: &str, core: &str, data: &Value) -> Result<String> {
-    let mut program = String::new();
+    let mut program = String::from(STRUCTURED_CLONE);
     program.push_str(lib);
     program.push_str("\nObject.assign(globalThis, lib);\n");
     program.push_str("var require = (name) => (globalThis.lib && globalThis.lib[name]) || globalThis[name];\n");
@@ -488,6 +511,15 @@ mod tests {
         let v: Value = serde_json::from_str(out.trim()).unwrap();
         assert_eq!(v["type"], "result");
         assert_eq!(v["data"], "parsed:1");
+    }
+
+    #[test]
+    fn the_built_in_engine_can_clone_syntax_trees() {
+        let core = "var jsc = () => { const a = { list: [1, , { re: /x/gi }], big: 5n }; a.self = a; const b = structuredClone(a); \
+                    b.list[2].re.lastIndex = 9; b.list[0] = 2; \
+                    return [b.self === b, a.list[0], b.list.length, 1 in b.list, b.list[2].re.flags, a.list[2].re.lastIndex, b.big === 5n]; };";
+        let out = run_embedded(solver_program("var lib = {};", core, &json!({})).unwrap()).unwrap();
+        assert_eq!(out.trim(), r#"[true,1,3,false,"gi",0,true]"#);
     }
 
     #[test]
