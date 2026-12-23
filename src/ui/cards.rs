@@ -841,6 +841,10 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                     let cid = v.channel_id.clone();
                     div()
                         .id(SharedString::from(format!("crc-{}", v.id)))
+                        // only as wide as the name: stretched across the column, a click
+                        // on the empty space after it opened the channel instead of the video
+                        .self_start()
+                        .max_w_full()
                         .text_xs()
                         .text_color(p.text2)
                         .truncate()
