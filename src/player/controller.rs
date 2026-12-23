@@ -577,6 +577,7 @@ impl Player {
             ("sub-font-size", "42"),
             ("sub-border-size", "2.5"),
             ("sub-auto", "no"),
+            ("sub-use-margins", "no"),
             ("osd-level", "0"),
             // software render path: convert colors only, never scale on the CPU
             ("zimg-fast", "yes"),
