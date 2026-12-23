@@ -352,12 +352,12 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .id(id)
         .flex_none()
         .relative()
-        .w(px(40.))
-        .h(px(22.))
+        .w(rems(2.5))
+        .h(rems(1.375))
         .rounded_full()
         .cursor_pointer()
         .bg(if on { p.accent } else { p.hover })
-        .child(div().absolute().top(px(3.)).left(if on { px(21.) } else { px(3.) }).size(px(16.)).rounded_full().bg(white()))
+        .child(div().absolute().top(rems(0.1875)).left(if on { rems(1.3125) } else { rems(0.1875) }).size(rems(1.)).rounded_full().bg(white()))
         .on_click(move |_, window, cx| {
             store::update_settings(|s| set(s, !on));
             after_change(id, window, cx);
@@ -529,7 +529,7 @@ impl SettingsPage {
     fn select<T: Clone + 'static>(&self, id: &'static str, label: String, width: f32, items: Vec<(String, String, bool, T)>, set: fn(&mut Settings, T), cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let open = self.open_dd == Some(id);
-        let mut el = div().relative().flex_none().w(px(width)).child(
+        let mut el = div().relative().flex_none().w(rems(width / 16.)).child(
             div()
                 .id(id)
                 .flex()
@@ -608,7 +608,7 @@ impl SettingsPage {
             // height, so in either case the list sits just beside the button.
             el = el.child(
                 div().absolute().top_0().left_0().w_full().child(
-                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
+                    deferred(anchored().child(div().w(rems(width / 16.)).pt(rems(2.5)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
                         .with_priority(5),
                 ),
             );
@@ -1223,7 +1223,7 @@ impl SettingsPage {
             )
             .child(
                 card(cx)
-                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(px(280.)).child(Input::new(&self.keyword).appearance(false)), cx))
+                    .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(rems(17.5)).child(Input::new(&self.keyword).appearance(false)), cx))
                     .child(div().py_3().child(kw)),
             )
             .child(
@@ -1538,7 +1538,7 @@ impl Render for SettingsPage {
         let p = pal(cx);
         let query = settings_search_text(self.search.read(cx).value().trim());
         QUERY.with(|q| *q.borrow_mut() = query.clone());
-        let mut nav = div().flex().flex_col().gap_1().w(px(240.)).flex_none().child(
+        let mut nav = div().flex().flex_col().gap_1().w(rems(15.)).flex_none().child(
             div()
                 .flex()
                 .items_center()
@@ -1611,7 +1611,7 @@ impl Render for SettingsPage {
             QUERY.with(|q| q.borrow_mut().clear());
             return page_scroll("settings-scroll", &self.scroll).child(
                 div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                    div().flex().flex_col().gap_4().flex_1().max_w(px(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
+                    div().flex().flex_col().gap_4().flex_1().max_w(rems(53.75)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
                 ),
             );
         }
@@ -1636,7 +1636,7 @@ impl Render for SettingsPage {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .flex_1().max_w(px(860.))
+                    .flex_1().max_w(rems(53.75))
                     .min_w_0()
                     .child(section_title(title, cx).text_2xl())
                     .child(content),
