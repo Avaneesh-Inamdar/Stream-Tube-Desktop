@@ -3608,7 +3608,7 @@ impl AppView {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(56.))
+            .h(rems(3.5))
             .pl_4()
             .bg(p.bg)
             .child(
@@ -3690,7 +3690,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .w(px(64.))
+                            .w(rems(4.))
                             .h_10()
                             .rounded_r_full()
                             .border_1()
@@ -3712,9 +3712,9 @@ impl AppView {
                                     .id("suggestions")
                                     .when(cfg!(target_os = "linux"), |d| d.occlude())
                                     .absolute()
-                                    .top(px(44.))
+                                    .top(rems(2.75))
                                     .left_0()
-                                    .right(px(64.))
+                                    .right(rems(4.))
                                     .py_2()
                                     .rounded_xl()
                                     .bg(p.surface2)
@@ -4003,14 +4003,14 @@ impl AppView {
                 .items_center()
                 .gap_5()
                 .px_3()
-                .h(px(38.))
+                .h(rems(2.375))
                 .rounded_lg()
                 .cursor_pointer()
                 .text_sm()
                 .text_color(p.text)
                 .when(active, |d| d.bg(p.chip).font_weight(FontWeight::MEDIUM))
                 .hover(move |s| s.bg(p.hover))
-                .child(div().flex().flex_none().items_center().justify_center().size(px(24.)).child(lead))
+                .child(div().flex().flex_none().items_center().justify_center().size(rems(1.5)).child(lead))
                 .child(div().flex_1().min_w_0().truncate().child(label))
         };
         let ic = |name: &str, active: bool| -> AnyElement {
@@ -4039,7 +4039,7 @@ impl AppView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(232.))
+            .w(rems(16.))
             .h_full()
             .px_2()
             .pt_1()
@@ -4050,7 +4050,7 @@ impl AppView {
             .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
             .child(sep())
             .child(Self::bind_sidebar_nav(
-                heading("You").id("s-you").cursor_pointer().rounded_lg().h(px(38.)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
+                heading("You").id("s-you").cursor_pointer().rounded_lg().h(rems(2.375)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
                 Route::Library,
                 None,
                 cx,
@@ -5140,7 +5140,7 @@ fn drag_gap(id: &'static str) -> Stateful<Div> {
     let gap = div()
         .id(id)
         .relative()
-        .h(px(56.))
+        .h(rems(3.5))
         .window_control_area(WindowControlArea::Drag)
         .child(control_rect(WindowControlArea::Drag));
     #[cfg(target_os = "linux")]
@@ -5164,8 +5164,8 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
             .flex_none()
             .items_center()
             .justify_center()
-            .w(px(46.))
-            .h(px(56.))
+            .w(rems(2.875))
+            .h(rems(3.5))
             .relative()
             .text_color(p.text)
             .window_control_area(area)
