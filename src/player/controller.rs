@@ -2635,13 +2635,19 @@ impl Player {
                 .unwrap_or_else(|| dir.join(format!("{name}.png")));
             match m.command(&["screenshot-to-file", &path.to_string_lossy(), "video"]) {
                 // also on the clipboard, ready to paste into a chat or a document
-                Ok(_) => match std::fs::read(&path) {
-                    Ok(png) => {
-                        cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
-                        toast(cx, tf!("Screenshot saved to {0} and copied", path.display()));
-                    }
-                    Err(_) => toast(cx, tf!("Screenshot saved to {0}", path.display())),
-                },
+                Ok(_) => cx
+                    .spawn(async move |_, cx| {
+                        let file = path.clone();
+                        let png = cx.background_executor().spawn(async move { finished_png(&file, std::time::Duration::from_secs(5)) }).await;
+                        cx.update(|cx| match png {
+                            Some(png) => {
+                                cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, png)));
+                                toast(cx, tf!("Screenshot saved to {0} and copied", path.display()));
+                            }
+                            None => toast(cx, tf!("Couldn't save the screenshot: {0}", path.display())),
+                        });
+                    })
+                    .detach(),
                 Err(e) => toast(cx, tf!("Couldn't save the screenshot: {0}", e)),
             }
         }
@@ -3110,6 +3116,18 @@ pub const CAPTION_FONTS: &[(&str, &str)] = &[("sans", "Sans-serif"), ("serif", "
 pub const CAPTION_SIZE_MIN: u32 = 22;
 pub const CAPTION_SIZE_MAX: u32 = 64;
 const CAPTION_SIZE_REFERENCE: u32 = 40;
+
+/// The PNG mpv is writing to `path`, once it is complete: mpv saves screenshots in the background.
+fn finished_png(path: &std::path::Path, wait: std::time::Duration) -> Option<Vec<u8>> {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        match std::fs::read(path) {
+            Ok(png) if png.ends_with(b"IEND\xaeB`\x82") => return Some(png),
+            _ if std::time::Instant::now() >= until => return None,
+            _ => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+}
 
 /// Languages offered for YouTube's caption auto-translate, as (code, native name).
 pub const TRANSLATE_LANGS: &[(&str, &str)] = &[
@@ -3774,6 +3792,27 @@ mod queue_and_caption_tests {
         assert_eq!(caption_pref("en-orig"), "en");
         assert_eq!(caption_pref("en-nP7-2PuUl7o"), "en");
         assert_eq!(caption_pref("pt-BR"), "pt");
+    }
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::finished_png;
+    use std::time::Duration;
+
+    #[test]
+    fn a_screenshot_is_read_only_once_it_is_complete() {
+        let path = std::env::temp_dir().join(format!("streamtube-shot-{}.png", std::process::id()));
+        std::fs::write(&path, b"\x89PNG half").unwrap();
+        assert_eq!(finished_png(&path, Duration::from_millis(60)), None);
+        let writer = path.clone();
+        let done = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            std::fs::write(writer, b"\x89PNG whole IEND\xaeB`\x82").unwrap();
+        });
+        assert!(finished_png(&path, Duration::from_secs(5)).is_some());
+        done.join().unwrap();
+        let _ = std::fs::remove_file(&path);
     }
 }
 
