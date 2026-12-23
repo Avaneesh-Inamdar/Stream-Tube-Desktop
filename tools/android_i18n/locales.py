@@ -1,7 +1,6 @@
 """Generate and validate the native Android string catalog (stdlib only)."""
 
 import argparse
-from collections import Counter
 from pathlib import Path
 import re
 import subprocess
@@ -11,6 +10,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = Path('Android/StreamTube-Android/app/src/main')
 ANDROID_NAME = '{http://schemas.android.com/apk/res/android}name'
+TEMPLATE_MARKER = 'TRANSLATION TEMPLATE: replace the English text and remove this comment.'
 
 
 def folder(tag):
@@ -47,7 +47,9 @@ def strings(directory):
                 continue
             if node.get('translatable') == 'false' and directory.name == 'values':
                 continue
-            name = node.attrib['name']
+            name = node.get('name')
+            if not name:
+                raise ValueError(f'{path}: <{node.tag}> is missing a name attribute')
             if node.tag == 'plurals':
                 name = 'plurals/' + name
             if name in result:
@@ -61,6 +63,7 @@ def template(res, tag):
         raise ValueError('English is the default in values/')
     dest = res / folder(tag)
     root = ET.Element('resources')
+    root.append(ET.Comment(f' {TEMPLATE_MARKER} '))
     root.extend(strings(res / 'values').values())
     # Indent only between resources; markup inside a string can be significant.
     root.text = '\n    '
@@ -84,7 +87,9 @@ FORMAT = re.compile(r'%(?:([1-9]\d*)\$)?([-#+ 0,(<]*)(?:\d+)?(?:\.\d+)?([tT][a-z
 
 
 def signature(text):
-    args = Counter()
+    # Java Formatter allows an indexed argument to appear more than once, so
+    # compare the distinct (argument, conversion) pairs rather than counts.
+    args = set()
     implicit = 0
     previous = None
     for index, flags, conversion in FORMAT.findall(text):
@@ -95,7 +100,7 @@ def signature(text):
         elif '<' not in flags:
             implicit += 1
             previous = implicit
-        args[previous, conversion] += 1
+        args.add((previous, conversion))
     return args
 
 
@@ -104,7 +109,9 @@ def forms(node):
         return {'': ''.join(node.itertext())}
     result = {}
     for item in node.findall('item'):
-        quantity = item.attrib['quantity']
+        quantity = item.get('quantity')
+        if quantity is None:
+            raise ValueError(f"{node.attrib['name']}: plural item is missing its quantity")
         if quantity in result or quantity not in ('zero', 'one', 'two', 'few', 'many', 'other'):
             raise ValueError(f"{node.attrib['name']}: unexpected or repeated quantity {quantity}")
         result[quantity] = ''.join(item.itertext())
@@ -134,7 +141,19 @@ def check(res):
         if tag == 'en':
             continue  # English is supplied by values/, not values-en/.
         directory = res / folder(tag)
+        if not directory.is_dir():
+            errors.append(f'{directory.name}: directory missing')
+            continue
+        for path in sorted(directory.glob('*.xml')):
+            if TEMPLATE_MARKER in path.read_text(encoding='utf-8'):
+                errors.append(
+                    f'{path.relative_to(res).as_posix()}: translation template marker remains; '
+                    'replace the English text and remove the comment'
+                )
         translated = strings(directory)
+        if not translated:
+            errors.append(f'{directory.name}: no translatable strings')
+            continue
         for name in sorted(base.keys() - translated.keys()):
             errors.append(f'{directory.name}: missing {name}')
         for name in sorted(translated.keys() - base.keys()):
@@ -209,6 +228,16 @@ def ui_errors(diff):
     return errors
 
 
+def added_ui_errors(base):
+    # Compare with the branch point, not the base tip: a stale branch would
+    # otherwise look like it re-added lines that the base has since fixed.
+    merge_base = subprocess.check_output(['git', 'merge-base', base, 'HEAD'], cwd=ROOT, text=True).strip()
+    diff = subprocess.check_output(['git', 'diff', '--no-ext-diff', '--no-color', '--unified=0',
+                                    '--dst-prefix=b/', '--end-of-options', merge_base, '--',
+                                    f'{MAIN}/**/*.kt'], cwd=ROOT, text=True)
+    return ui_errors(diff)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -221,10 +250,7 @@ def main():
         return 0
     errors = check(res)
     if args.base:
-        diff = subprocess.check_output(['git', 'diff', '--no-ext-diff', '--no-color', '--unified=0',
-                                        '--dst-prefix=b/', '--end-of-options', args.base, '--',
-                                        f'{MAIN}/**/*.kt'], cwd=ROOT, text=True)
-        errors.extend(ui_errors(diff))
+        errors.extend(added_ui_errors(args.base))
     for error in errors:
         print(error, file=sys.stderr)
     return bool(errors)

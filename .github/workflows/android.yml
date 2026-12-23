@@ -31,12 +31,15 @@ jobs:
           fi
 
       - name: Test localization tools
-        if: github.event_name == 'pull_request'
         run: python3 -B -m unittest discover -s tools/android_i18n -v
 
       - name: Validate translations and new UI strings
-        if: github.event_name == 'pull_request'
-        run: python3 tools/android_i18n/locales.py check --base HEAD^1
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            python3 tools/android_i18n/locales.py check --base HEAD^1
+          else
+            python3 tools/android_i18n/locales.py check
+          fi
 
       - uses: actions/setup-java@v6
         if: steps.changes.outputs.tools_only != 'true'

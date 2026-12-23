@@ -51,12 +51,13 @@ matches translations by resource name, not by XML filename.
 To add a locale (for example `de`), from the repository root:
 
 1. Run `python3 tools/android_i18n/locales.py template de`. Edit the printed
-   `values-de/strings.xml`, replacing the English text with your translation.
-   The template collects `<string>` and `<plurals>` entries from every default `values/*.xml`
-   except `translatable="false"` (e.g. the app name). It won't overwrite an
-   existing locale directory. Keep names, XML markup, escapes and format
-   arguments intact; indexed arguments like `%1$s` and `%2$d` may be reordered. Adapt plural quantities for your language and keep
-   the `other` form.
+   `values-de/strings.xml`, replacing the English text with your translation
+   and removing the generated template marker comment. The template collects
+   `<string>` and `<plurals>` entries from every default `values/*.xml` except
+   `translatable="false"` (e.g. the app name). It won't overwrite an existing
+   locale directory. Keep names, XML markup, escapes and format arguments
+   intact; indexed arguments like `%1$s` and `%2$d` may be reordered or
+   repeated. Adapt plural quantities for your language and keep the `other` form.
 2. In `Android/StreamTube-Android/app/src/main/res/xml/locales_config.xml`, add
    `<locale android:name="de" />` so Android's app language picker offers it.
    Use the same language tag you passed to `template` (e.g. `pt-BR` generates
@@ -64,11 +65,11 @@ To add a locale (for example `de`), from the repository root:
    currently has no locale resource filter; if one is introduced, include the
    new locale there too or it won't ship in the APK.
 3. Run `python3 tools/android_i18n/locales.py check --base origin/main` with
-   Python 3.9+ (stage new Kotlin files first). The check rejects unregistered
-   locale directories and `values-en` overrides, and compares each locale's
-   catalog keys and format arguments. It requires `other` for plurals but does
-   not check whether every CLDR category for the language is present. Verify
-   translation quality and Gradle packaging separately.
+   Python 3.9+ and Git 2.24+ (stage new Kotlin files first). The check rejects
+   unregistered locale directories and `values-en` overrides, and compares each
+   locale's catalog keys and format arguments. It requires `other` for plurals
+   but does not check whether every CLDR category for the language is present.
+   Verify translation quality and Gradle packaging separately.
    Added Kotlin lines are checked for direct literals in `Text` labels,
    `PrefItem` titles, named `contentDescription` and positional `Icon` descriptions. Use `stringResource`
    in composables or `context.getString` elsewhere. This is a same-line guard,
