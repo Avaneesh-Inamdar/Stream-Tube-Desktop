@@ -1088,7 +1088,7 @@ mod watch_page_live {
     #[ignore = "starts a native window and plays a public YouTube video"]
     fn scrolling_past_the_video_shows_the_mini_player() {
         use crate::ui::slot::{MiniSlot, dismiss_scroll_mini, scroll_mini};
-        run_app(size(px(1280.), px(800.)), |s| s.auto_pip = false, async move |window, app, cx| {
+        run_app(size(px(1280.), px(800.)), |s| { s.auto_pip = false; s.scroll_mini_player = true; }, async move |window, app, cx| {
             window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.go(Route::Watch { id: "dQw4w9WgXcQ".into(), playlist: None, start: Some(5.) }, w, cx)))?;
             let p = cx.update(|cx| player(cx));
             for _ in 0..100 {
