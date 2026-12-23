@@ -109,7 +109,7 @@ data class AppSettings(
     val rotateToFullscreen: Boolean = true,
     val controlsTimeoutSec: Int = 3,
     val showTitleInPlayer: Boolean = true,
-    val miniPlayerStyle: String = "classic",
+    val miniPlayerStyle: String = "youtube",
     // Swipe controls
     val swipeBrightness: Boolean = true,
     val swipeVolume: Boolean = true,
