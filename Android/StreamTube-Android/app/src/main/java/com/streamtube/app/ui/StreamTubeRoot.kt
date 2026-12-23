@@ -127,7 +127,8 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
     StreamTubeTheme(settings) {
         val context = LocalContext.current
         val nav = rememberNavController()
-        val sheet = remember { PlayerSheetState() }
+        val screenWidth = LocalConfiguration.current.screenWidthDp
+        val sheet = remember { PlayerSheetState(screenWidth) }
         val snackbar = remember { SnackbarHostState() }
         val scope = rememberCoroutineScope()
         var menuFor by remember { mutableStateOf<MenuTarget?>(null) }

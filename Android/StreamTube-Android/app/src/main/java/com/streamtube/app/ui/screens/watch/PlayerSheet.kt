@@ -96,7 +96,7 @@ import kotlinx.coroutines.launch
 
 /** Where the player sheet is: 1 = full watch page, 0 = mini player above the bottom bar. */
 @Stable
-class PlayerSheetState {
+class PlayerSheetState(screenWidthDp: Int) {
     val progress = SheetProgress(1f)
     var fullscreen by mutableStateOf(false)
     var panel by mutableStateOf<WatchPanel?>(null)
@@ -110,8 +110,9 @@ class PlayerSheetState {
     // The floating mini player (YouTube's style): where it is, in px, and how big.
     var floatX by mutableFloatStateOf(Float.NaN)
     var floatY by mutableFloatStateOf(Float.NaN)
-    /** The floating player's width as a share of the screen's. */
-    var floatScale by mutableFloatStateOf(0.5f)
+    /** The floating player's width as a share of the screen's: half a phone's, 320 dp on a tablet. */
+    var floatScale by mutableFloatStateOf((320f / screenWidthDp).coerceAtMost(0.5f))
+    val minFloatScale = floatScale.coerceAtMost(0.38f)
     /** -1 / 1 while the floating player is tucked into the left / right edge, else 0. */
     var tucked by mutableIntStateOf(0)
 
@@ -375,7 +376,7 @@ fun PlayerSheet(
                         }
                         if (moved) {
                             val oldW = with(density) { (fullW * sheet.floatScale).coerceIn(150.dp, fullW - floatMargin * 2).toPx() }
-                            if (zoom != 1f) sheet.floatScale = (sheet.floatScale * zoom).coerceIn(0.38f, 0.9f)
+                            if (zoom != 1f) sheet.floatScale = (sheet.floatScale * zoom).coerceIn(sheet.minFloatScale, 0.9f)
                             val newW = with(density) { (fullW * sheet.floatScale).coerceIn(150.dp, fullW - floatMargin * 2).toPx() }
                             val x0 = if (sheet.floatX.isNaN()) fullWPx - oldW - marginPx else sheet.floatX
                             val y0 = if (sheet.floatY.isNaN()) maxYPx else sheet.floatY
