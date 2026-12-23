@@ -58,6 +58,7 @@ import com.streamtube.app.data.model.ContentItem
 import com.streamtube.app.data.model.PlaylistItem
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.services.Branding
+import com.streamtube.app.ui.FocusSurface
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalSettings

@@ -100,6 +100,7 @@ import com.streamtube.app.data.model.VideoDetails
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
+import com.streamtube.app.ui.FocusSurface
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.components.Avatar
@@ -117,6 +118,7 @@ import com.streamtube.app.ui.components.VideoCardSkeleton
 import com.streamtube.app.ui.components.rememberBranding
 import com.streamtube.app.ui.components.rememberRichText
 import com.streamtube.app.ui.components.shimmer
+import com.streamtube.app.ui.focusClickable
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import com.streamtube.app.util.Format
 
@@ -369,7 +371,7 @@ private fun GlowBox(active: Boolean, shape: androidx.compose.ui.graphics.Shape, 
 
 @Composable
 private fun CommentsTeaser(count: String?, first: com.streamtube.app.data.innertube.WebComment?, loading: Boolean, disabled: Boolean, onClick: () -> Unit) {
-    Surface(
+    FocusSurface(
         onClick = onClick, enabled = !disabled, shape = RoundedCornerShape(12.dp), color = StreamTubeTheme.extra.chip,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
