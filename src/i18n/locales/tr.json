@@ -173,6 +173,8 @@
   "Autoplay next video": "Sonraki videoyu otomatik oynat",
   "Resume where you left off": "Kaldığım yerden devam et",
   "Loop videos by default": "Videoları varsayılan olarak döngüye al",
+  "Read further ahead": "Daha ileriyi oku",
+  "Buffer about 20 minutes of the video instead of 40 seconds, so it keeps playing through a slow connection. Uses more memory; applies from the next video": "Videonun 40 saniye yerine yaklaşık 20 dakikasını önceden yükler, böylece yavaş bağlantıda da oynamaya devam eder. Daha çok bellek kullanır; bir sonraki videodan itibaren geçerli olur",
   "Audio only mode": "Yalnızca ses modu",
   "Normalize volume": "Sesi normalleştir",
   "Turn loud videos down to YouTube's level. Works with the equalizer": "Yüksek sesli videoları YouTube seviyesine düşür. Ekolayzer ile birlikte çalışır",

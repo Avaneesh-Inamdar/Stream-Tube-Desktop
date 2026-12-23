@@ -173,6 +173,8 @@
   "Autoplay next video": "Automatycznie odtwarzaj następny film",
   "Resume where you left off": "Wznawiaj od miejsca przerwania",
   "Loop videos by default": "Domyślnie zapętlaj filmy",
+  "Read further ahead": "Read further ahead",
+  "Buffer about 20 minutes of the video instead of 40 seconds, so it keeps playing through a slow connection. Uses more memory; applies from the next video": "Buffer about 20 minutes of the video instead of 40 seconds, so it keeps playing through a slow connection. Uses more memory; applies from the next video",
   "Audio only mode": "Tryb tylko audio",
   "Normalize volume": "Normalizuj głośność",
   "Turn loud videos down to YouTube's level. Works with the equalizer": "Ścisz głośne filmy do poziomu YouTube. Działa z korektorem",

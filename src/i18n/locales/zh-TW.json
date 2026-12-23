@@ -173,6 +173,8 @@
   "Autoplay next video": "自動播放下一段影片",
   "Resume where you left off": "從上次停止的位置繼續播放",
   "Loop videos by default": "預設循環播放影片",
+  "Read further ahead": "Read further ahead",
+  "Buffer about 20 minutes of the video instead of 40 seconds, so it keeps playing through a slow connection. Uses more memory; applies from the next video": "Buffer about 20 minutes of the video instead of 40 seconds, so it keeps playing through a slow connection. Uses more memory; applies from the next video",
   "Audio only mode": "只聽音頻模式",
   "Normalize volume": "音量標準化",
   "Turn loud videos down to YouTube's level. Works with the equalizer": "將大聲的影片降低到 YouTube 的音量水準。可與等化器同時使用",

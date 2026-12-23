@@ -52,6 +52,15 @@ pub enum KeyboardFeedback {
 const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
 const BACK_CACHE_SIZE: &str = "12MiB";
 
+/// Forward cache: "Read further ahead" keeps about 20 minutes of a 1080p video.
+fn cache_bytes(s: &store::Settings) -> &'static str {
+    if s.read_ahead { "400MiB" } else { "48MiB" }
+}
+
+fn cache_secs(s: &store::Settings) -> &'static str {
+    if s.read_ahead { "1200" } else { "40" }
+}
+
 /// The caption margin (mpv's 720-line scale) while the controls are hidden.
 pub const CAPTION_MARGIN: u32 = 40;
 const CAPTION_SIDE_MARGIN: u32 = 48;
@@ -588,9 +597,9 @@ impl Player {
             ("input-vo-keyboard", "no"),
             ("osc", "no"),
             ("cache", "yes"),
-            ("demuxer-max-bytes", "48MiB"),
+            ("demuxer-max-bytes", cache_bytes(&s)),
             ("demuxer-max-back-bytes", BACK_CACHE_SIZE),
-            ("demuxer-readahead-secs", "40"),
+            ("demuxer-readahead-secs", cache_secs(&s)),
             ("network-timeout", "20"),
             ("user-agent", ua),
             ("volume", &vol),
@@ -1803,6 +1812,11 @@ impl Player {
                 "af",
                 &audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
             );
+        }
+        if let Some(m) = &self.mpv {
+            // the demuxer reads these when a video opens, so they apply from the next one
+            m.set("demuxer-max-bytes", cache_bytes(&s));
+            m.set("demuxer-readahead-secs", cache_secs(&s));
         }
         self.apply_caption_style();
         if self.video.is_some() {
