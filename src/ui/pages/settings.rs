@@ -932,7 +932,22 @@ impl SettingsPage {
                 switch("yt-pl-only", s.only_youtube_playlists_in_save, |s, v| s.only_youtube_playlists_in_save = v, cx),
                 cx,
             ))
-            .child(row("Hardware decoding", "Takes effect after restart", switch("hw", s.hwdec, |s, v| s.hwdec = v, cx), cx))
+            .child(row(
+                "Hardware decoding",
+                "Takes effect after restart. Direct may avoid a decoder copy, but frames still reach the CPU for rendering",
+                self.choice(
+                    "hwdec",
+                    &[
+                        ("auto".to_string(), "Auto (direct)"),
+                        ("auto-copy".to_string(), "Auto (copy)"),
+                        ("no".to_string(), "Off"),
+                    ],
+                    s.hwdec.clone(),
+                    |s, v| s.hwdec = v,
+                    cx,
+                ),
+                cx,
+            ))
             .child(row(
                 "Full-resolution rendering",
                 "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU",

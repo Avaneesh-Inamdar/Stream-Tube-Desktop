@@ -79,7 +79,9 @@ pub struct Settings {
     pub autoplay_next: bool,
     pub resume_playback: bool,
     pub volume: f64,
-    pub hwdec: bool,
+    /// libmpv `hwdec`: "auto" (direct where supported), "auto-copy" or "no"
+    #[serde(default = "default_hwdec", deserialize_with = "deserialize_hwdec")]
+    pub hwdec: String,
     /// render video at its native size instead of downscaling it to the player
     pub full_resolution: bool,
     pub audio_only: bool,
@@ -215,6 +217,39 @@ pub struct Settings {
     pub delete_installer_after_update: bool,
 }
 
+fn default_hwdec() -> String {
+    "auto-copy".into()
+}
+
+/// The value passed to mpv's `hwdec`; an unknown stored value falls back to
+/// auto-copy, the mode that worked on the widest range of GPUs.
+pub(crate) fn hwdec_value(mode: &str) -> &str {
+    match mode {
+        "auto" | "auto-copy" | "no" => mode,
+        _ => "auto-copy",
+    }
+}
+
+/// Older settings stored a boolean (`true` = auto-copy, `false` = no). Accept both
+/// so an update keeps the choice instead of resetting it (#593).
+fn deserialize_hwdec<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Enabled(bool),
+        Mode(String),
+    }
+    Ok(match Stored::deserialize(deserializer)? {
+        Stored::Enabled(true) => "auto-copy".into(),
+        Stored::Enabled(false) => "no".into(),
+        Stored::Mode(mode) if matches!(mode.as_str(), "auto" | "auto-copy" | "no") => mode,
+        Stored::Mode(_) => default_hwdec(),
+    })
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let mut sb = HashMap::new();
@@ -255,7 +290,7 @@ impl Default for Settings {
             autoplay_next: true,
             resume_playback: true,
             volume: 80.0,
-            hwdec: true,
+            hwdec: default_hwdec(),
             full_resolution: false,
             audio_only: false,
             captions_enabled: false,
@@ -442,6 +477,9 @@ fn normalize_settings(s: &mut Settings) {
     s.ui_scale = s.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
     if let Some(sp) = &mut s.last_speed {
         *sp = sp.clamp(0.1, 5.0);
+    }
+    if !matches!(s.hwdec.as_str(), "auto" | "auto-copy" | "no") {
+        s.hwdec = default_hwdec();
     }
 }
 
@@ -1856,6 +1894,18 @@ mod settings_tests {
         let off = Settings { miniplayer_on_leave: false, ..old };
         let restored = settings_from_value(serde_json::to_value(off).unwrap());
         assert!(!restored.miniplayer_on_leave);
+    }
+
+    #[test]
+    fn hardware_decoding_keeps_the_old_boolean_and_new_modes() {
+        assert_eq!(settings_from_value(serde_json::json!({})).hwdec, "auto-copy");
+        assert_eq!(settings_from_value(serde_json::json!({"hwdec": true})).hwdec, "auto-copy");
+        assert_eq!(settings_from_value(serde_json::json!({"hwdec": false})).hwdec, "no");
+        assert_eq!(settings_from_value(serde_json::json!({"hwdec": "auto"})).hwdec, "auto");
+        assert_eq!(settings_from_value(serde_json::json!({"hwdec": "bogus"})).hwdec, "auto-copy");
+        assert_eq!(hwdec_value("auto"), "auto");
+        assert_eq!(hwdec_value("no"), "no");
+        assert_eq!(hwdec_value("bogus"), "auto-copy");
     }
 
     #[test]
