@@ -420,9 +420,6 @@ pub enum MpvEvent {
 pub enum PropValue {
     Double(f64),
     Flag(bool),
-    /// A string property (for example `hwdec-current`). Nothing reads it yet,
-    /// but the event is kept instead of being silently dropped.
-    #[allow(dead_code)]
     Str(String),
     Cache { ranges: Vec<(f64, f64)>, disk_bytes: u64 },
 }
@@ -443,6 +440,7 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("dheight", MPV_FORMAT_DOUBLE),
     ("container-fps", MPV_FORMAT_DOUBLE),
     ("core-idle", MPV_FORMAT_FLAG),
+    ("audio-device-list", MPV_FORMAT_STRING),
 ];
 
 #[cfg(windows)]

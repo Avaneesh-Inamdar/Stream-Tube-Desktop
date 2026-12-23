@@ -659,6 +659,11 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
 }
 
 pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
+    shorts_card_from(v, width, |_| {}, cx)
+}
+
+/// A Shorts card in a list the Shorts player should follow: `before_open` hands it over.
+pub fn shorts_card_from(v: &VideoItem, width: Pixels, before_open: impl Fn(&mut App) + 'static, cx: &mut App) -> AnyElement {
     let p = pal(cx);
     let s = store::settings_snapshot();
     let (title, thumb) = branded_with(v, &s, cx);
@@ -683,6 +688,7 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
             if has_text_selection(window, cx) {
                 return;
             }
+            before_open(cx);
             navigate(route.clone(), window, cx)
         })
         .child(hover_backdrop(cx))

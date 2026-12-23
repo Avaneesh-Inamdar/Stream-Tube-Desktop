@@ -468,6 +468,8 @@ fn parse_lockup(l: &Value) -> Option<Item> {
     }
     let avatar = meta
         .pointer("/image/decoratedAvatarViewModel/avatar/avatarViewModel/image")
+        // a video by several channels has a stack of avatars (#673)
+        .or_else(|| find(meta.get("image")?, "avatarStackViewModel")?.pointer("/avatars/0/avatarViewModel/image"))
         .and_then(small_thumb);
     if channel_id.is_none() {
         // TV lockups keep the channel link in the long-press menu

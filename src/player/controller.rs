@@ -56,6 +56,10 @@ const BACK_CACHE_SIZE: &str = "12MiB";
 pub const CAPTION_MARGIN: u32 = 40;
 const CAPTION_SIDE_MARGIN: u32 = 48;
 
+/// How long a hidden window or background tab keeps decoding: turning video back on
+/// makes mpv fetch and buffer again, which also interrupts the sound (#427, #707).
+const STOP_VIDEO_AFTER: Duration = Duration::from_secs(60);
+
 pub struct Player {
     /// where captions sit above the bottom edge (see [`Player::set_caption_margin`])
     caption_margin: std::cell::Cell<u32>,
@@ -64,6 +68,9 @@ pub struct Player {
     mpv: Option<Arc<Mpv>>,
     engine_generation: u64,
     foreground: bool,
+    /// This player's tab has been in the background for a while, so its video is off.
+    tab_parked: bool,
+    park_generation: u64,
     in_pip: bool,
     /// the main window is minimized or hidden in the tray (see `set_window_hidden`)
     window_hidden: bool,
@@ -328,6 +335,8 @@ impl Player {
             mpv: None,
             engine_generation: 0,
             foreground: true,
+            tab_parked: false,
+            park_generation: 0,
             in_pip: false,
             window_hidden: false,
             hide_generation: 0,
@@ -438,6 +447,22 @@ impl Player {
             crate::idle_inhibit::set_playing(cx, Some(false), None);
         }
         self.foreground = active;
+        self.park_generation = self.park_generation.wrapping_add(1);
+        if active {
+            self.tab_parked = false;
+        } else if !self.tab_parked {
+            let generation = self.park_generation;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(STOP_VIDEO_AFTER).await;
+                let _ = this.update(cx, |p, cx| {
+                    if p.park_generation == generation {
+                        p.tab_parked = true;
+                        p.update_video_output(cx);
+                    }
+                });
+            })
+            .detach();
+        }
         self.update_video_output(cx);
     }
 
@@ -465,7 +490,7 @@ impl Player {
     /// The picture is on screen somewhere: decoding and converting frames nobody
     /// sees (a background tab, a minimized or tray-hidden window) only costs CPU and GPU.
     fn video_visible(&self) -> bool {
-        (self.foreground && !self.window_hidden) || self.in_pip
+        (!self.tab_parked && !self.window_hidden) || self.in_pip
     }
 
     /// Background play with the window minimized or in the tray: audio goes on,
@@ -474,7 +499,6 @@ impl Player {
     /// turning video back on makes mpv refetch and rebuffer it, so a quick
     /// minimize and restore would otherwise stall on a black picture (#427).
     pub(crate) fn set_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        const STOP_VIDEO_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
         self.hide_generation = self.hide_generation.wrapping_add(1);
         if !hidden {
             if self.window_hidden {
@@ -851,6 +875,7 @@ impl Player {
                     ("speed", PropValue::Double(s)) => self.speed = s,
                     ("volume", PropValue::Double(v)) => self.volume = v,
                     ("container-fps", PropValue::Double(f)) => self.fps = f,
+                    ("audio-device-list", PropValue::Str(_)) if self.video.is_some() => self.recover_audio(cx),
                     // a SponsorBlock mute segment isn't the user muting: keep `muted` the
                     // user's own choice, or leaving the segment never unmutes (#322)
                     ("mute", PropValue::Flag(m)) if !self.muted_by_sb => self.muted = m,
@@ -918,6 +943,39 @@ impl Player {
         }
         cx.emit(PlayerEvent::Ended);
         self.sync_idle(cx);
+    }
+
+    /// A removed or private video doesn't hold up the rest of the queue: its message
+    /// shows for a moment, then the next one plays.
+    fn skip_unavailable(&mut self, cx: &mut Context<Self>) {
+        let Some(pos) = self.queue_pos.filter(|p| p + 1 < self.queue.len()) else { return };
+        let serial = self.load_serial;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.load_serial == serial && p.queue_pos == Some(pos) && p.error.is_some() {
+                    p.play_queue_index(pos + 1, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// mpv gives up on sound once the last output device is gone (headphones pulled
+    /// out of a PC without speakers). Start it again when a device is back (#507).
+    fn recover_audio(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            // a device is listed a little before it can be opened
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update(cx, |p, _| {
+                let Some(mpv) = p.mpv.as_ref().filter(|_| p.video.is_some() && !p.loading) else { return };
+                if mpv.get_string("current-ao").is_none_or(|ao| ao.is_empty()) {
+                    mpv.set("aid", "auto");
+                    let _ = mpv.command(&["ao-reload"]);
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn play_queue_index(&mut self, idx: usize, cx: &mut Context<Self>) {
@@ -1067,12 +1125,7 @@ impl Player {
     }
 
     pub fn shuffle_queue(&mut self, cx: &mut Context<Self>) {
-        use rand::seq::SliceRandom;
-        let cur = self.queue_pos.and_then(|i| self.queue.get(i).cloned());
-        self.queue.shuffle(&mut rand::rng());
-        if let Some(c) = cur {
-            self.queue_pos = self.queue.iter().position(|v| v.id == c.id);
-        }
+        self.queue_pos = shuffle_from(&mut self.queue, self.queue_pos);
         self.queue_shuffle = true;
         self.queue_scroll_y = None;
         cx.emit(PlayerEvent::QueueChanged);
@@ -1303,6 +1356,9 @@ impl Player {
         let serial = self.load_serial;
         self.video = Some(video.clone());
         self.loading = true;
+        // a new video starts playing; pausing it while it loads is kept
+        mpv.set_flag("pause", false);
+        self.update_paused(false);
         self.error = None;
         self.time = 0.0;
         self.last_progress_save = 0.0;
@@ -1436,11 +1492,15 @@ impl Player {
                             .or_else(|| s.last_speed.filter(|_| s.remember_speed))
                             .unwrap_or(s.default_speed);
                         p.speed = speed;
-                        p.load_current(resume, false, cx);
+                        p.load_current(resume, true, cx);
                     }
                     Err(e) => {
+                        let e = e.to_string();
                         p.loading = false;
-                        p.error = Some(e.to_string());
+                        if streams::is_unavailable(&e) {
+                            p.skip_unavailable(cx);
+                        }
+                        p.error = Some(e);
                     }
                 }
                 p.sync_idle(cx);
@@ -1788,7 +1848,7 @@ impl Player {
         self.apply_caption();
         if let Some(i) = idx {
             if let Some(c) = self.streams.as_ref().and_then(|s| s.captions.get(i)) {
-                let lang = strip_orig_suffix(&c.lang).split('-').next().unwrap_or("en").to_string();
+                let lang = caption_pref(&c.lang);
                 store::update_settings(|s| {
                     s.captions_enabled = true;
                     s.captions_lang = lang;
@@ -2472,14 +2532,17 @@ impl Player {
         if let Some(m) = &self.mpv {
             let dir = dirs::picture_dir().unwrap_or_else(std::env::temp_dir).join("Stream Tube");
             let _ = std::fs::create_dir_all(&dir);
-            let name = format!(
-                "{}-{}.png",
-                self.video.as_ref().map(|v| v.id.as_str()).unwrap_or("frame"),
-                self.time as u64
-            );
-            let path = dir.join(name);
-            let _ = m.command(&["screenshot-to-file", &path.to_string_lossy(), "video"]);
-            toast(cx, tf!("Screenshot saved to {0}", path.display()));
+            let name = format!("{}-{}", self.video.as_ref().map(|v| v.id.as_str()).unwrap_or("frame"), self.time as u64);
+            // several shots within one second each keep their own file
+            let path = std::iter::once(format!("{name}.png"))
+                .chain((2..).map(|n| format!("{name}-{n}.png")))
+                .map(|n| dir.join(n))
+                .find(|p| !p.exists())
+                .unwrap_or_else(|| dir.join(format!("{name}.png")));
+            match m.command(&["screenshot-to-file", &path.to_string_lossy(), "video"]) {
+                Ok(_) => toast(cx, tf!("Screenshot saved to {0}", path.display())),
+                Err(e) => toast(cx, tf!("Couldn't save the screenshot: {0}", e)),
+            }
         }
     }
 
@@ -2570,6 +2633,32 @@ fn average_color(data: &[u8], w: u32, h: u32) -> Option<Rgba> {
     }
     let f = |v: u64| ((v as f32 / n as f32) / 255.0 * 1.25).min(1.0);
     Some(Rgba { r: f(r), g: f(g), b: f(b), a: 1.0 })
+}
+
+/// Shuffles a queue with the playing item moved to the front, so everything else
+/// is still ahead of it. Returns where the playing item is now.
+fn shuffle_from<T>(queue: &mut [T], playing: Option<usize>) -> Option<usize> {
+    use rand::seq::SliceRandom;
+    let playing = playing.filter(|i| *i < queue.len());
+    if let Some(i) = playing {
+        queue.swap(0, i);
+    }
+    queue[usize::from(playing.is_some())..].shuffle(&mut rand::rng());
+    playing.map(|_| 0)
+}
+
+/// The language to remember when a caption track is chosen: the regional one when
+/// Settings offers it (Traditional Chinese isn't Simplified), else its base language.
+fn caption_pref(track: &str) -> String {
+    let code = strip_orig_suffix(track);
+    let known = |c: &str| crate::locale::CAPTION_LANGUAGES.iter().find(|(l, _)| l.eq_ignore_ascii_case(c)).map(|(l, _)| l.to_string());
+    known(code)
+        .or_else(|| match code.to_ascii_lowercase().as_str() {
+            "zh-hant" => known("zh-TW"),
+            "zh-hans" => known("zh-CN"),
+            _ => None,
+        })
+        .unwrap_or_else(|| code.split('-').next().filter(|b| !b.is_empty()).unwrap_or("en").to_string())
 }
 
 fn strip_orig_suffix(code: &str) -> &str {
@@ -3489,5 +3578,33 @@ mod caption_align_tests {
         assert_eq!(Settings::default().caption_align, "center");
         let old: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(old.caption_align, "center");
+    }
+}
+
+#[cfg(test)]
+mod queue_and_caption_tests {
+    use super::{caption_pref, shuffle_from};
+
+    #[test]
+    fn shuffling_leaves_every_other_video_ahead_of_the_playing_one() {
+        for playing in 0..6 {
+            let mut q: Vec<u32> = (0..6).collect();
+            assert_eq!(shuffle_from(&mut q, Some(playing)), Some(0));
+            assert_eq!(q[0] as usize, playing);
+            q.sort();
+            assert_eq!(q, (0..6).collect::<Vec<_>>());
+        }
+        assert_eq!(shuffle_from(&mut Vec::<u32>::new(), Some(3)), None);
+        assert_eq!(shuffle_from(&mut [1, 2], None), None);
+    }
+
+    #[test]
+    fn a_chosen_caption_track_keeps_its_region() {
+        assert_eq!(caption_pref("zh-TW"), "zh-TW");
+        assert_eq!(caption_pref("zh-Hant"), "zh-TW");
+        assert_eq!(caption_pref("pt-pt"), "pt-PT");
+        assert_eq!(caption_pref("en-orig"), "en");
+        assert_eq!(caption_pref("en-nP7-2PuUl7o"), "en");
+        assert_eq!(caption_pref("pt-BR"), "pt");
     }
 }

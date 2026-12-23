@@ -1295,10 +1295,13 @@ impl SettingsPage {
                 store::search_history_clear();
                 toast(cx, t("Search history cleared"));
             }), cx))
-            .child(row("Clear watch history", "", pill("cwh", Some("trash-2"), "Clear", cx).on_click(|_, _, cx| {
-                store::history_clear();
-                cx.default_global::<crate::ui::cards::Watched>().0.clear();
-                toast(cx, t("Watch history cleared"));
+            .child(row("Clear watch history", "", pill("cwh", Some("trash-2"), "Clear", cx).on_click(|_, window, cx| {
+                crate::ui::app::confirm("Clear watch history?", "All watch history on this device and resume positions will be deleted.", "Clear", window, cx, |_, cx| {
+                    store::history_clear();
+                    cx.default_global::<crate::ui::cards::Watched>().0.clear();
+                    crate::ui::app::refresh_all_pages(cx);
+                    toast(cx, t("Watch history cleared"));
+                });
             }), cx))
     }
 
