@@ -1821,6 +1821,13 @@ impl AppView {
         }).detach();
         crate::perf::mark("start page");
         crate::updater::check_on_startup(cx);
+        #[cfg(windows)]
+        if store::started_by_autostart() {
+            // started at sign-in: go straight to the notification area
+            window.on_next_frame(|window, _| {
+                window.on_next_frame(|window, _| { crate::tray::hide_now(window); });
+            });
+        }
         if let Route::Search(q) = &start {
             let q = q.clone();
             search.update(cx, |st, cx| st.set_value(q, window, cx));

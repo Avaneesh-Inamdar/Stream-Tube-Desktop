@@ -1033,5 +1033,7 @@
   "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "離開影片頁面或關閉其分頁後繼續在迷你播放器中播放。關閉：停止播放。",
   "No comments yet": "還沒有留言",
   "Your browser session expired, so videos you watch don't reach your YouTube history": "瀏覽器工作階段已過期，你觀看的影片不會記入 YouTube 觀看記錄",
-  "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}：YouTube 不再接受這個瀏覽器工作階段，在這裡觀看的影片不會記入 YouTube 觀看記錄。請重新連結"
+  "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}：YouTube 不再接受這個瀏覽器工作階段，在這裡觀看的影片不會記入 YouTube 觀看記錄。請重新連結",
+  "Start with Windows": "Start with Windows",
+  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows"
 }

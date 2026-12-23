@@ -196,6 +196,9 @@ impl SettingsPage {
 
 /// Applies a changed setting to the running app (theme, palette, current playback).
 fn after_change(id: &str, window: &mut Window, cx: &mut App) {
+    if id == "autostart" {
+        store::sync_autostart();
+    }
     if id == "app-language" {
         crate::i18n::apply_component_locale();
         window.set_window_title(&format!("{} - Stream Tube", t("Settings")));
@@ -853,6 +856,12 @@ impl SettingsPage {
                 "Minimize to tray",
                 "Keep Stream Tube open in the Windows notification area when you minimize or close it",
                 switch("minimize-to-tray", s.minimize_to_tray, |s, v| s.minimize_to_tray = v, cx),
+                cx,
+            )))
+            .when(cfg!(windows), |card| card.child(row(
+                "Start with Windows",
+                "Open Stream Tube in the notification area when you sign in to Windows",
+                switch("autostart", s.start_with_windows, |s, v| s.start_with_windows = v, cx),
                 cx,
             )))
             .child(row("Density", "", self.choice("density", &[("compact".to_string(), "Compact"), ("default".to_string(), "Default"), ("comfortable".to_string(), "Comfortable")], s.density.clone(), |s, v| s.density = v, cx), cx))

@@ -1033,5 +1033,7 @@
   "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Продолжать воспроизведение в мини-плеере после ухода со страницы видео или закрытия вкладки. Выкл.: остановить воспроизведение.",
   "No comments yet": "Комментариев пока нет",
   "Your browser session expired, so videos you watch don't reach your YouTube history": "Сеанс браузера истёк, поэтому просмотренные видео не попадают в историю YouTube",
-  "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}: YouTube больше не принимает этот сеанс браузера, поэтому просмотренные здесь видео не попадают в историю YouTube. Подключите его снова"
+  "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}: YouTube больше не принимает этот сеанс браузера, поэтому просмотренные здесь видео не попадают в историю YouTube. Подключите его снова",
+  "Start with Windows": "Start with Windows",
+  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows"
 }

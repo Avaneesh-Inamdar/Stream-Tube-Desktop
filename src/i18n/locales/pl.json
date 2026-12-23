@@ -1033,5 +1033,7 @@
   "Keep playing in the mini player after you leave a video page or close its tab. Off: stop playback.": "Kontynuuj odtwarzanie w miniodtwarzaczu po opuszczeniu strony filmu lub zamknięciu karty. Wył.: zatrzymaj odtwarzanie.",
   "No comments yet": "Brak komentarzy",
   "Your browser session expired, so videos you watch don't reach your YouTube history": "Sesja przeglądarki wygasła, więc oglądane filmy nie trafiają do historii YouTube",
-  "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}: YouTube nie akceptuje już tej sesji przeglądarki, więc filmy oglądane tutaj nie trafiają do historii YouTube. Połącz ją ponownie"
+  "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}: YouTube nie akceptuje już tej sesji przeglądarki, więc filmy oglądane tutaj nie trafiają do historii YouTube. Połącz ją ponownie",
+  "Start with Windows": "Start with Windows",
+  "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows"
 }
