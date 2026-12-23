@@ -350,7 +350,13 @@ fn caption_body(key: &str, url: &str, auto: bool, srv3_url: Option<&str>) -> Opt
         // YouTube limits how often it translates (HTTP 429): show the original captions then.
         let original = without_translation(url)?;
         let body = caption_body(&format!("{key}#original"), &original, auto, srv3_url.and_then(without_translation).as_deref())?;
-        TRANSLATION_REFUSED.store(true, Ordering::Relaxed);
+        // mpv opens a track more than once: report it once.
+        static REPORTED: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+        let mut reported = REPORTED.lock();
+        if !reported.as_ref().is_some_and(|(k, at)| k == key && at.elapsed().as_secs() < 10) {
+            *reported = Some((key.to_string(), std::time::Instant::now()));
+            TRANSLATION_REFUSED.store(true, Ordering::Relaxed);
+        }
         return Some(body);
     };
     let (bytes, mime, cache) = std::str::from_utf8(&raw)
