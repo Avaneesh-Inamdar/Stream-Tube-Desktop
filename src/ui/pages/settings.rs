@@ -882,6 +882,12 @@ impl SettingsPage {
                 cx,
             ))
             .child(row(
+                "Mini player while scrolling",
+                "Show the mini player when you scroll past the video on the watch page",
+                switch("scroll-mini-player", s.scroll_mini_player, |s, v| s.scroll_mini_player = v, cx),
+                cx,
+            ))
+            .child(row(
                 "Picture-in-picture above other apps",
                 "",
                 switch("pip-always-on-top", s.pip_always_on_top, |s, v| s.pip_always_on_top = v, cx),

@@ -67,6 +67,8 @@ pub struct Settings {
     /// open picture-in-picture when the main window loses focus while a video plays,
     /// and close it again when the window gets it back (like Chrome)
     pub auto_pip: bool,
+    /// show the mini player when the watch page's video is scrolled off screen
+    pub scroll_mini_player: bool,
     pub default_quality: u32,
     pub codec_pref: String,
     pub default_speed: f64,
@@ -243,6 +245,7 @@ impl Default for Settings {
             theater_full_height: false,
             pip_always_on_top: false,
             auto_pip: false,
+            scroll_mini_player: true,
             default_quality: 1080,
             codec_pref: "vp9".into(),
             default_speed: 1.0,

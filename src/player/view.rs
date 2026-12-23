@@ -605,7 +605,10 @@ impl Render for PlayerView {
         let video = pl.video.clone();
         let mpv = pl.mpv();
         let vsize = pl.video_size;
-        let show = self.controls_visible(paused) || mini && self.hovering;
+        // a mini player that went away from under the pointer never hears it leave,
+        // so ask where the pointer is too
+        let pointed = self.hovering && self.root_bounds.get().contains(&window.mouse_position());
+        let show = self.controls_visible(paused) || mini && pointed;
         // like youtube.com, captions move up over the controls while they show
         // and back down when they hide
         let caption_margin = {
@@ -1972,7 +1975,10 @@ impl PlayerView {
                                 .child(icon("x").size_5().text_color(white()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.player.update(cx, |p, cx| p.stop(cx));
+                                    // on the watch page it only closes; the video plays on
+                                    if !crate::ui::slot::dismiss_scroll_mini(cx) {
+                                        this.player.update(cx, |p, cx| p.stop(cx));
+                                    }
                                 })),
                         ),
                     )
