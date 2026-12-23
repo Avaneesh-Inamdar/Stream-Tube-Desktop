@@ -64,9 +64,12 @@ fn resolve(video_id: &str) -> Result<StreamInfo> {
     }
 }
 
-/// "Sign in to confirm you're not a bot": YouTube flagged this network's address.
-/// Innertube keeps the machine-readable status next to a localized reason, so
-/// match `LOGIN_REQUIRED` too and localized bot checks still retry the family.
+/// YouTube's sign-in gate for an anonymous caller, usually the per-address bot
+/// check "Sign in to confirm you're not a bot". Innertube keeps the
+/// machine-readable status next to a localized reason, so match
+/// `LOGIN_REQUIRED` too and localized bot checks still retry the family. It
+/// also fires for age or members-only refusals; those retry the other family
+/// once before the sign-in fallback.
 fn bot_check(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     error.contains("not a bot") || error.contains("login_required")
