@@ -30,6 +30,7 @@ struct LiveChat {
 }
 
 const CHAT_KEEP: usize = 250;
+const MAX_RELATED_PAGES: u8 = 12;
 
 /// A comment or reply being written (the Shorts panel uses it too).
 pub(crate) struct CommentDraft {
@@ -71,6 +72,8 @@ pub struct WatchPage {
     timed_shown: usize,
     replies: HashMap<String, Load<(Vec<Comment>, Option<String>)>>,
     related_more_loading: bool,
+    related_pages: u8,
+    last_auto_load_offset: Option<f32>,
     scroll: ScrollHandle,
     local_playlist: Option<(i64, String, Vec<VideoItem>)>,
     /// the queue list; it opens scrolled to the video playing (each video is a
@@ -254,6 +257,8 @@ impl WatchPage {
             timed_shown: 0,
             replies: HashMap::new(),
             related_more_loading: false,
+            related_pages: 0,
+            last_auto_load_offset: None,
             scroll: ScrollHandle::new(),
             local_playlist,
             queue_scroll,
@@ -2212,20 +2217,29 @@ impl Render for WatchPage {
         let settings = store::settings_snapshot();
         let theater = settings.theater_mode;
         // infinite scroll: comments, then related
-        if near_bottom(&self.scroll, 600.0) {
+        let offset: f32 = self.scroll.offset().y.into();
+        let scrolled_since_load = self.last_auto_load_offset.is_none_or(|y| (offset - y).abs() > 80.0);
+        if scrolled_since_load && near_bottom(&self.scroll, 600.0) {
             // folded comments don't load more: Up Next is what's at the bottom then
             let comments_shown = !self.narrow || self.comments_open;
+            let mut started = false;
             if let (Some(Load::Ready(c)), true) = (&self.comments, comments_shown) {
                 if let (Some(tok), false) = (c.continuation.clone(), self.comments_more_loading) {
                     self.comments_more_loading = true;
+                    started = true;
                     let t = tok.clone();
                     cx.defer_in_entity(move |this, cx| this.load_comments(t, true, cx));
                 }
             }
             let has_rel = self.info.ready().map(|w| w.related_continuation.is_some()).unwrap_or(false);
-            if has_rel && !self.related_more_loading {
+            if has_rel && !self.related_more_loading && self.related_pages < MAX_RELATED_PAGES {
                 self.related_more_loading = true;
+                self.related_pages += 1;
+                started = true;
                 cx.defer_in_entity(|this, cx| this.load_more_related(cx));
+            }
+            if started {
+                self.last_auto_load_offset = Some(offset);
             }
         }
         if ui.fullscreen {
