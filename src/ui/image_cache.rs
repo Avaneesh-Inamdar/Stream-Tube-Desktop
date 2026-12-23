@@ -198,6 +198,10 @@ const BUDGET_BYTES: usize = 48 * 1024 * 1024;
 /// scrolled off screen (everything on screen is drawn in the same frame).
 const OFF_SCREEN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// How many times a scroll trim retries while the cache stays over budget (what
+/// is on screen alone may be over it, e.g. on a very large window).
+const TRIM_ATTEMPTS: u32 = 5;
+
 struct Entry {
     item: Slot,
     /// navigation generation in which it was last drawn
@@ -300,17 +304,33 @@ impl LruImageCache {
             if let Some(images) = cx.try_global::<Images>().map(|i| i.0.clone()) {
                 self.trim_pending = true;
                 cx.spawn(async move |cx| {
-                    cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-                    let _ = cx.update(|cx| {
-                        let freed = images.update(cx, |c, cx| {
-                            c.trim_pending = false;
-                            c.trim_off_screen(cx)
+                    let mut wait = std::time::Duration::from_millis(500);
+                    // A quick flick can draw past the budget in less than
+                    // OFF_SCREEN_AFTER, so nothing is off screen yet when the first
+                    // trim runs. Then redraw (so what's on screen gets a newer draw
+                    // time) and try again, a few times, until within budget.
+                    for attempt in 0..TRIM_ATTEMPTS {
+                        cx.background_executor().timer(wait).await;
+                        wait = OFF_SCREEN_AFTER + std::time::Duration::from_millis(100);
+                        let (freed, over) = cx.update(|cx| {
+                            images.update(cx, |c, cx| {
+                                let freed = c.trim_off_screen(cx);
+                                (freed, c.total > BUDGET_BYTES)
+                            })
                         });
-                        // a view that wasn't redrawn may still show a freed picture
-                        if freed {
-                            crate::ui::app::refresh_all_pages(cx);
+                        cx.update(|cx| {
+                            // a view that wasn't redrawn may still show a freed picture
+                            if freed {
+                                crate::ui::app::refresh_all_pages(cx);
+                            } else if over {
+                                cx.refresh_windows();
+                            }
+                        });
+                        if !over || attempt + 1 == TRIM_ATTEMPTS {
+                            break;
                         }
-                    });
+                    }
+                    cx.update(|cx| images.update(cx, |c, _| c.trim_pending = false));
                 })
                 .detach();
             }
