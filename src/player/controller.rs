@@ -870,6 +870,9 @@ impl Player {
                 cx.notify();
             }
             MpvEvent::Prop(name, val) => {
+                if crate::player::proxy::take_translation_refused() {
+                    toast(cx, translate("YouTube isn't translating captions right now, so these are the original ones"));
+                }
                 // While frames are flowing, the frame event already redraws the player;
                 // only redraw for clock/cache updates when no video frames arrive.
                 // A hidden window shows no clock either: a couple of updates a second do.

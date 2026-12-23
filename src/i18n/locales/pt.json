@@ -1036,5 +1036,6 @@
   "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}: o YouTube não aceita mais esta sessão do navegador, então os vídeos que você assiste aqui não chegam ao seu histórico do YouTube. Conecte-a novamente",
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
-  "Auto-translate": "Traduzir automaticamente"
+  "Auto-translate": "Traduzir automaticamente",
+  "YouTube isn't translating captions right now, so these are the original ones": "O YouTube não está traduzindo legendas no momento; estas são as originais"
 }

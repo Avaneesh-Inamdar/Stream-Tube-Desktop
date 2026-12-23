@@ -1036,5 +1036,6 @@
   "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}: YouTube bu tarayıcı oturumunu artık kabul etmiyor, bu yüzden burada izlediğiniz videolar YouTube geçmişinize eklenmiyor. Yeniden bağlayın",
   "Start with Windows": "Windows açılışında başlat",
   "Open Stream Tube in the notification area when you sign in to Windows": "Windows'ta oturum açtığında Stream Tube'u bildirim alanında aç",
-  "Auto-translate": "Otomatik çeviri"
+  "Auto-translate": "Otomatik çeviri",
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube şu anda altyazıları çevirmiyor, bu yüzden özgün altyazılar gösteriliyor"
 }

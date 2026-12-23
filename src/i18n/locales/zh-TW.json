@@ -1036,5 +1036,6 @@
   "{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again": "{0}：YouTube 不再接受這個瀏覽器工作階段，在這裡觀看的影片不會記入 YouTube 觀看記錄。請重新連結",
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
-  "Auto-translate": "自動翻譯"
+  "Auto-translate": "自動翻譯",
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones"
 }
