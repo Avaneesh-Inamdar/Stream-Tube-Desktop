@@ -155,6 +155,7 @@ pub struct Player {
     seek_cache_target: Option<(f64, f64)>,
     seek_disk_bytes: u64,
     preloaded_until: f64,
+    opening: Option<super::proxy::OpeningGuard>,
     pub volume: f64,
     pub muted: bool,
     pub rotation: u16,
@@ -417,6 +418,7 @@ impl Player {
             seek_cache_target: None,
             seek_disk_bytes: 0,
             preloaded_until: 0.0,
+            opening: None,
             volume: s.volume,
             muted: false,
             rotation: 0,
@@ -1398,6 +1400,7 @@ impl Player {
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
         self.keyboard_feedback = None;
         self.preloaded_until = 0.0;
+        self.opening = None;
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
@@ -1641,6 +1644,7 @@ impl Player {
     /// The built-in streams failed to open: fetch them again through yt-dlp.
     fn fallback_to_ytdlp(&mut self, cx: &mut Context<Self>) {
         self.preloaded_until = 0.0;
+        self.opening = None;
         self.fallback_tried = true;
         let Some(id) = self.video.as_ref().map(|v| v.id.clone()) else { return };
         streams::invalidate(&id);
@@ -1680,6 +1684,7 @@ impl Player {
         self.cache_ranges = None;
         self.cache_time = 0.0;
         self.preloaded_until = 0.0;
+        self.opening = None;
         self.frame_progress = None;
         self.fps = 0.0;
         self.set_playback_ready(false, cx);
@@ -1708,7 +1713,13 @@ impl Player {
                 let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
                 let source = super::proxy::playback_hls(url, self.quality, audio.as_deref(), self.recovering_picture);
                 if !is_short && !info.is_live && source != url {
-                    super::proxy::prefetch_opening(url, self.quality, audio.as_deref(), self.recovering_picture, start.unwrap_or(0.0));
+                    self.opening = Some(super::proxy::prefetch_opening(
+                        url,
+                        self.quality,
+                        audio.as_deref(),
+                        self.recovering_picture,
+                        start.unwrap_or(0.0),
+                    ));
                 }
                 if is_short && !self.recovering_picture && source != url && start.unwrap_or(0.0) == 0.0 {
                     opening = super::shorts_preload::hls_opening_seconds(
@@ -2185,6 +2196,7 @@ impl Player {
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("seek", Instant::now()));
         self.frame_progress = None;
         self.preloaded_until = 0.0;
+        self.opening = None;
         let t = clamp_seek(t, self.duration);
         if (t < self.time || self.seek_cache_target.is_some()) && !self.loading
             && self.seek_disk_bytes < SEEK_DISK_CACHE_LIMIT && self.streams.as_ref().is_some_and(|s| !s.is_live)
@@ -2657,6 +2669,7 @@ impl Player {
         self.playback_timing = None;
         self.keyboard_feedback = None;
         self.preloaded_until = 0.0;
+        self.opening = None;
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
