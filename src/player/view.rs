@@ -329,7 +329,7 @@ enum Menu {
     Captions,
     Audio,
     Equalizer,
-    /// brightness, contrast, saturation, gamma, hue and sharpness (the Picture button on the bar)
+    /// brightness and tint (the Picture button on the bar)
     Picture,
     /// Picture > Preset effects
     PicturePresets,

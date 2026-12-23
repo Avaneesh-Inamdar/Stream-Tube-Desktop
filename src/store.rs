@@ -214,7 +214,7 @@ pub struct Settings {
     pub read_ahead: bool,
     /// picture look from the player's Picture panel ("normal", a preset, or "custom")
     pub picture_preset: String,
-    /// brightness, contrast, saturation, gamma (-100..100), used when custom
+    /// brightness, tint hue, tint strength and an unused slot, used when custom
     pub picture_adjust: [i32; 4],
     /// the speed button on the player bar
     pub speed_button: bool,
