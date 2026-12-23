@@ -1171,21 +1171,46 @@ impl Render for PlayerView {
         if show {
             if !self.mini && !self.pip && store::settings_snapshot().show_player_title {
                 if let Some(v) = &self.player.read(cx).video {
+                    // youtube.com's top bar: a shade fading down from the top edge,
+                    // the title and the channel under it
+                    let big = ui.fullscreen || ui.windowed;
                     root = root.child(
                         div()
                             .absolute()
-                            .top_3()
-                            .left_3()
-                            .max_w(relative(0.65))
-                            .px_3()
-                            .py_1()
-                            .rounded_md()
-                            .bg(hsla(0., 0., 0., 0.55))
-                            .text_color(white())
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(v.title.clone()),
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .when(!ui.fullscreen && !ui.windowed && !store::settings_snapshot().theater_mode, |d| d.rounded_t_xl())
+                            .px(if big { px(24.) } else { px(16.) })
+                            .pt(if big { px(18.) } else { px(12.) })
+                            .pb(px(36.))
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(hsla(0., 0., 0., 0.6), 0.),
+                                linear_color_stop(hsla(0., 0., 0., 0.), 1.),
+                            ))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .max_w(relative(0.8))
+                                    .text_color(white())
+                                    .text_size(if big { px(22.) } else { px(17.) })
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(v.title.clone()),
+                            )
+                            .when(!v.channel_name.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .max_w(relative(0.8))
+                                        .text_color(hsla(0., 0., 1., 0.8))
+                                        .text_size(if big { px(15.) } else { px(13.) })
+                                        .truncate()
+                                        .child(v.channel_name.clone()),
+                                )
+                            }),
                     );
                 }
             }
