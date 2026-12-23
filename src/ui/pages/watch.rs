@@ -2308,7 +2308,7 @@ impl Render for WatchPage {
         }
         let vp = ui.viewport;
         let avail = vp.width - px(48.);
-        let side_w = px(402.);
+        let side_w = px((settings.up_next_thumbnail_width as f32 + 260.).max(402.));
         let two_col = avail > px(1000.);
         self.narrow = !two_col;
         // the main column grows with the window, as long as the player still fits
