@@ -486,6 +486,8 @@
   "Video ID": "ID video",
   "YouTube requested verification again when opening this video with your account.": "YouTube lại yêu cầu xác minh khi mở video này bằng tài khoản của bạn.",
   "YouTube requested verification before providing a video stream.": "YouTube yêu cầu xác minh trước khi cung cấp luồng video.",
+  "YouTube blocked anonymous playback for this video after trying {0}. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube đã chặn phát ẩn danh video này sau khi thử {0}. Hãy thử mạng hoặc máy chủ VPN khác, đổi ứng dụng phát trong Cài đặt, cài đặt hoặc cập nhật yt-dlp, hoặc kết nối “Nhật ký xem YouTube” để phát video bằng tài khoản của bạn.",
+  "YouTube blocked anonymous playback for this video. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube đã chặn phát ẩn danh video này. Hãy thử mạng hoặc máy chủ VPN khác, đổi ứng dụng phát trong Cài đặt, cài đặt hoặc cập nhật yt-dlp, hoặc kết nối “Nhật ký xem YouTube” để phát video bằng tài khoản của bạn.",
   "Resolution": "Độ phân giải",
   "Frames": "Khung hình",
   "Video codec": "Codec video",

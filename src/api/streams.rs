@@ -65,8 +65,11 @@ fn resolve(video_id: &str) -> Result<StreamInfo> {
 }
 
 /// "Sign in to confirm you're not a bot": YouTube flagged this network's address.
+/// Innertube keeps the machine-readable status next to a localized reason, so
+/// match `LOGIN_REQUIRED` too and localized bot checks still retry the family.
 fn bot_check(error: &str) -> bool {
-    error.to_ascii_lowercase().contains("not a bot")
+    let error = error.to_ascii_lowercase();
+    error.contains("not a bot") || error.contains("login_required")
 }
 
 /// YouTube's bot check is per address: on some networks it refuses a video over
@@ -119,7 +122,7 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
 fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
     let mode = crate::store::settings_snapshot().stream_backend.clone();
     match mode.as_str() {
-        "ytdlp" => ytdlp_streams(video_id),
+        "ytdlp" => ytdlp_streams(video_id).map_err(|e| anyhow!("yt-dlp: {e}")),
         "tv" => tv(video_id)
             .or_else(|e| visionos(video_id).map_err(|e2| anyhow!("{e}\n{e2}")))
             .or_else(|e| ios(video_id).map_err(|e2| anyhow!("{e}\n{e2}"))),
@@ -214,7 +217,7 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
                 // without yt-dlp, Innertube formats are the best we have
                 (Err(_), Ok(v)) if !v.video.is_empty() || v.hls_url.is_some() => Ok(v),
                 (Err(e1), Ok(_)) => Err(anyhow!("{vision_err}\nyt-dlp: {e1}")),
-                (Err(e1), Err(e2)) => Err(anyhow!("{vision_err}\nyt-dlp: {e1}\nInnertube: {e2}")),
+                (Err(e1), Err(e2)) => Err(anyhow!("{vision_err}\nyt-dlp: {e1}\n{e2}")),
             }
             .or_else(|e| android_low.ok_or(e))
         }
@@ -586,7 +589,7 @@ fn android_vr(video_id: &str) -> Result<StreamInfo> {
         &body,
         &[("User-Agent", VR_UA), ("X-YouTube-Client-Name", "28"), ("X-YouTube-Client-Version", VR_VERSION), ("X-Goog-Visitor-Id", &vd)],
     )?;
-    if let Some(err) = playability_error(&r, None) {
+    if let Some(err) = playability_error(&r, Some("Android VR")) {
         return Err(err);
     }
     let mut info = parse_player(&r);
@@ -1239,6 +1242,32 @@ pub(crate) fn verification_requested(error: &str) -> bool {
         || e.contains("age_check_required")
 }
 
+/// Which playback clients an aggregated resolution error came from, in error
+/// order. Used to explain what was attempted when YouTube refuses every
+/// anonymous client.
+pub(crate) fn attempted_clients(error: &str) -> Vec<&'static str> {
+    const PREFIXES: &[(&str, &str)] = &[
+        ("visionOS: ", "visionOS"),
+        ("iOS: ", "iOS"),
+        ("Android: ", "Android"),
+        ("Android VR: ", "Android VR"),
+        ("TV: ", "TV"),
+        ("TV (signed in): ", "TV"),
+        ("yt-dlp: ", "yt-dlp"),
+        ("yt-dlp (signed in): ", "yt-dlp"),
+    ];
+    let mut clients = Vec::new();
+    for line in error.lines() {
+        let Some(&(_, client)) = PREFIXES.iter().find(|(prefix, _)| line.starts_with(prefix)) else {
+            continue;
+        };
+        if !clients.contains(&client) {
+            clients.push(client);
+        }
+    }
+    clients
+}
+
 /// Whether the video itself can't be played (removed, private, blocked), as opposed
 /// to a connection problem or a bot check, which the next video would hit too.
 pub(crate) fn is_unavailable(error: &str) -> bool {
@@ -1851,11 +1880,11 @@ mod kids_tests {
 
 #[cfg(test)]
 mod playability_tests {
-    use super::{needs_sign_in, playability_error};
+    use super::{attempted_clients, bot_check, needs_sign_in, playability_error};
     use serde_json::json;
 
     #[test]
-    fn localized_login_required_triggers_sign_in_fallback() {
+    fn localized_login_required_triggers_sign_in_fallback_and_family_retry() {
         let ru = json!({
             "playabilityStatus": {
                 "status": "LOGIN_REQUIRED",
@@ -1865,6 +1894,7 @@ mod playability_tests {
         let err = playability_error(&ru, Some("visionOS")).unwrap().to_string();
         assert!(err.contains("Войдите в аккаунт"), "keeps localized reason: {err}");
         assert!(needs_sign_in(&err), "must match LOGIN_REQUIRED: {err}");
+        assert!(bot_check(&err), "localized bot check must still retry the other family: {err}");
 
         let age = json!({
             "playabilityStatus": {
@@ -1874,11 +1904,28 @@ mod playability_tests {
         });
         let err = playability_error(&age, None).unwrap().to_string();
         assert!(needs_sign_in(&err), "must match AGE_CHECK_REQUIRED: {err}");
+        assert!(!bot_check(&err), "an age check is not a network bot check: {err}");
     }
 
     #[test]
     fn ok_playability_has_no_error() {
         let ok = json!({ "playabilityStatus": { "status": "OK" } });
         assert!(playability_error(&ok, Some("visionOS")).is_none());
+    }
+
+    #[test]
+    fn lists_the_clients_an_error_tried_in_order() {
+        let err = "visionOS: Sign in to confirm you’re not a bot (LOGIN_REQUIRED)\n\
+                   iOS: Sign in to confirm you’re not a bot (LOGIN_REQUIRED)\n\
+                   Android: Sign in to confirm you’re not a bot (LOGIN_REQUIRED)\n\
+                   TV: Sign in to confirm you’re not a bot (LOGIN_REQUIRED)\n\
+                   yt-dlp: ERROR: [youtube] Sign in to confirm you’re not a bot\n\
+                   Android VR: Sign in to confirm you’re not a bot (LOGIN_REQUIRED)";
+        assert_eq!(
+            attempted_clients(err),
+            vec!["visionOS", "iOS", "Android", "TV", "yt-dlp", "Android VR"]
+        );
+        assert_eq!(attempted_clients("yt-dlp: yt-dlp not found"), vec!["yt-dlp"]);
+        assert!(attempted_clients("connection refused").is_empty());
     }
 }

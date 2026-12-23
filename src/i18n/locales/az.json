@@ -491,6 +491,8 @@
   "Video ID": "Video ID",
   "YouTube requested verification again when opening this video with your account.": "Bu video hesabınızla açılarkən YouTube yenidən təsdiqləmə istədi.",
   "YouTube requested verification before providing a video stream.": "YouTube video axınını təqdim etməzdən əvvəl təsdiqləmə istədi.",
+  "YouTube blocked anonymous playback for this video after trying {0}. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube {0} cəhdindən sonra bu video üçün anonim oxutmanı blokladı. Başqa şəbəkə və ya VPN serveri yoxlayın, Ayarlarda oyunçunu dəyişin, yt-dlp proqramını quraşdırın və ya yeniləyin, yaxud hesabınızla oxutmaq üçün “YouTube izləmə tarixçəsi”ni qoşun.",
+  "YouTube blocked anonymous playback for this video. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube bu video üçün anonim oxutmanı blokladı. Başqa şəbəkə və ya VPN serveri yoxlayın, Ayarlarda oyunçunu dəyişin, yt-dlp proqramını quraşdırın və ya yeniləyin, yaxud hesabınızla oxutmaq üçün “YouTube izləmə tarixçəsi”ni qoşun.",
   "Resolution": "Ayırdetmə qabiliyyəti",
   "Frames": "Çərçivə",
   "Video codec": "Video kodeki",
