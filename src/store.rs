@@ -179,6 +179,12 @@ pub struct Settings {
     pub ui_scale_auto: bool,
     /// Entries of the player's settings menu turned off in Settings (ids from `PLAYER_MENU_ITEMS`)
     pub player_menu_hidden: Vec<String>,
+    /// Keys the user changed: (action id, key) - see `keymap::ACTIONS`; "none" turns an action off
+    pub shortcuts: Vec<(String, String)>,
+    /// Game controller input on or off
+    pub gamepad_enabled: bool,
+    /// Controller buttons the user changed: (button id, action id)
+    pub gamepad_map: Vec<(String, String)>,
     pub density: String,
     pub thumb_radius: f32,
     pub caption_size: u32,
@@ -356,6 +362,9 @@ impl Default for Settings {
             ui_scale: UI_SCALE_DEFAULT,
             ui_scale_auto: true,
             player_menu_hidden: Vec::new(),
+            shortcuts: Vec::new(),
+            gamepad_enabled: true,
+            gamepad_map: Vec::new(),
             density: "default".into(),
             thumb_radius: 12.0,
             caption_size: 40,

@@ -10,6 +10,7 @@ enum Section {
     General,
     Player,
     PlayerMenu,
+    Shortcuts,
     Premium,
     Tweaks,
     SponsorBlock,
@@ -27,6 +28,7 @@ const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::General, "General", "palette"),
     (Section::Player, "Player", "circle-play"),
     (Section::PlayerMenu, "Player menu", "list-checks"),
+    (Section::Shortcuts, "Shortcuts", "keyboard"),
     (Section::Premium, "Premium features", "sparkles"),
     (Section::Tweaks, "Tweaks", "sliders-horizontal"),
     (Section::SponsorBlock, "SponsorBlock", "shield-check"),
@@ -60,8 +62,14 @@ pub struct SettingsPage {
     /// SponsorBlock contribution stats for the private ID (None while loading)
     sb_stats: Option<Result<crate::api::services::SbUserInfo, String>>,
     sb_serial: u64,
+    /// the shortcut waiting for its new key (Settings > Shortcuts)
+    capture_for: Option<&'static str>,
     _subs: Vec<Subscription>,
 }
+
+const GAMEPAD_IDS: [&str; 16] = [
+    "gp-a", "gp-b", "gp-x", "gp-y", "gp-lb", "gp-rb", "gp-lt", "gp-rt", "gp-up", "gp-down", "gp-left", "gp-right", "gp-start", "gp-back", "gp-l3", "gp-r3",
+];
 
 type Setter = fn(&mut Settings, String);
 
@@ -136,6 +144,7 @@ impl SettingsPage {
             open_dd: None,
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
+            capture_for: None,
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
             search,
             sb_stats: None,
@@ -212,7 +221,7 @@ fn after_change(id: &str, window: &mut Window, cx: &mut App) {
 
 fn card(cx: &App) -> Div {
     let p = pal(cx);
-    div().flex().flex_col().rounded_xl().bg(p.surface).border_1().border_color(p.border).px_5().py_2()
+    div().flex().flex_col().rounded_xl().bg(p.surface).border_1().border_color(p.border).px_5().py_0().overflow_hidden()
 }
 
 /// A small heading over a card ("Account", "Appearance"...).
@@ -331,7 +340,8 @@ fn row_text_i(lead: Option<&str>, title: &str, desc: &str, control: impl IntoEle
         .gap_y_2()
         .min_w_0()
         .py_3()
-        .border_b_1()
+        .mt(px(-1.))
+        .border_t_1()
         .border_color(p.border)
         .child(
             div()
@@ -383,7 +393,8 @@ fn stacked_row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> 
         .flex_col()
         .gap_2()
         .py_3()
-        .border_b_1()
+        .mt(px(-1.))
+        .border_t_1()
         .border_color(p.border)
         .child(
             div()
@@ -1177,6 +1188,109 @@ impl SettingsPage {
         )
     }
 
+    /// Keyboard shortcuts and controller buttons: each one can be changed.
+    fn shortcuts(&self, cx: &mut Context<Self>) -> Div {
+        let p = pal(cx);
+        let s = store::settings_snapshot();
+        let mut page = div().flex().flex_col().gap_6().child(
+            div().text_sm().text_color(p.text2).child(t("Click a shortcut, then press the new key. Esc cancels.").to_string()),
+        );
+
+        let before = HITS.with(|h| h.get());
+        let mut kb = card(cx);
+        for a in crate::keymap::ACTIONS {
+            let id = a.id;
+            let chord = crate::keymap::effective(id, &s.shortcuts);
+            let changed = chord != a.default;
+            let waiting = self.capture_for == Some(id);
+            let key_btn = div()
+                .id(SharedString::from(format!("kb-{id}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w(sc(110.))
+                .h(sc(32.))
+                .px_3()
+                .rounded(rems(0.5))
+                .border_1()
+                .border_color(if waiting { p.accent } else { p.border })
+                .bg(if waiting { p.accent.opacity(0.14) } else { p.bg })
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text)
+                .hover(move |s| s.bg(p.hover))
+                .child(if waiting { t("Press a key…").to_string() } else { crate::keymap::display(&chord) })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.capture_for = Some(id);
+                    crate::keymap::set_capturing(true);
+                    cx.notify();
+                }));
+            let reset = icon_button(SharedString::from(format!("kb-reset-{id}")), "rotate-cw", cx).size_8().on_click(move |_, window, cx| {
+                crate::keymap::reset_binding(id);
+                after_change("shortcuts", window, cx);
+            });
+            let ctl = div().flex().items_center().gap_2().when(changed, |d| d.child(reset)).child(key_btn);
+            kb = kb.child(row_i(a.icon, a.label, "", ctl, cx));
+        }
+        page = group(page, "Keyboard", before, kb, cx);
+
+        let before = HITS.with(|h| h.get());
+        let mut gp = card(cx).child(row_i(
+            "gamepad",
+            "Enable controller",
+            if crate::gamepad::SUPPORTED {
+                "Xbox and other XInput controllers. PlayStation controllers work through Steam Input or DS4Windows"
+            } else {
+                "Controllers are only supported on Windows"
+            },
+            switch("gp-on", s.gamepad_enabled, |s, v| s.gamepad_enabled = v, cx),
+            cx,
+        ));
+        if crate::gamepad::SUPPORTED {
+            for (n, (button, label)) in crate::gamepad::BUTTONS.iter().enumerate() {
+                let current = crate::gamepad::action_for(button, &s.gamepad_map);
+                let mut items: Vec<(String, String, bool, (String, String))> =
+                    vec![(t("Do nothing").to_string(), String::new(), current == "none", (button.to_string(), "none".to_string()))];
+                for a in crate::keymap::ACTIONS {
+                    items.push((t(a.label).to_string(), String::new(), current == a.id, (button.to_string(), a.id.to_string())));
+                }
+                let shown = crate::keymap::ACTIONS
+                    .iter()
+                    .find(|a| a.id == current)
+                    .map(|a| t(a.label).to_string())
+                    .unwrap_or_else(|| t("Do nothing").to_string());
+                let ctl = self.select(
+                    GAMEPAD_IDS[n],
+                    shown,
+                    240.,
+                    items,
+                    |s, (b, a): (String, String)| {
+                        s.gamepad_map.retain(|(x, _)| *x != b);
+                        if crate::gamepad::default_action(&b) != a {
+                            s.gamepad_map.push((b, a));
+                        }
+                    },
+                    cx,
+                );
+                gp = gp.child(row_i("gamepad", label, "", ctl, cx));
+            }
+        }
+        page = group(page, "Controller", before, gp, cx);
+
+        page.child(card(cx).child(row_i(
+            "rotate-cw",
+            "Restore defaults",
+            "Every shortcut and controller button goes back to how it came",
+            pill("kb-reset-all", Some("rotate-cw"), "Restore", cx).on_click(|_, window, cx| {
+                crate::keymap::reset_all();
+                store::update_settings(|s| s.gamepad_map.clear());
+                after_change("shortcuts", window, cx);
+            }),
+            cx,
+        )))
+    }
+
     /// Which entries the gear menu of the video player shows.
     fn player_menu(&self, cx: &mut Context<Self>) -> Div {
         let p = pal(cx);
@@ -1665,6 +1779,19 @@ fn export_button(id: &'static str, name: &'static str, kind: ExportKind, cx: &Ap
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // a key was pressed while a shortcut waited for its new key (Esc cancels)
+        if let Some(chord) = crate::keymap::take_captured() {
+            if let Some(id) = self.capture_for.take() {
+                if chord != "escape" {
+                    crate::keymap::set_binding(id, &chord);
+                }
+            }
+            crate::keymap::set_capturing(false);
+        }
+        if self.capture_for.is_some() && (!crate::keymap::capturing() || !matches!(self.section, Section::Shortcuts)) {
+            self.capture_for = None;
+            crate::keymap::set_capturing(false);
+        }
         localize_placeholder(&self.search, "Search settings", window, cx);
         localize_placeholder(&self.keyword, "Add a keyword and press Enter", window, cx);
         for (_, source, input) in &self.inputs {
@@ -1723,6 +1850,7 @@ impl Render for SettingsPage {
             Section::General => this.general(cx),
             Section::Player => this.player(cx),
             Section::PlayerMenu => this.player_menu(cx),
+            Section::Shortcuts => this.shortcuts(cx),
             Section::Premium => this.premium(cx),
             Section::Tweaks => this.tweaks(cx),
             Section::SponsorBlock => this.sponsorblock(cx),
@@ -1752,16 +1880,15 @@ impl Render for SettingsPage {
                 all = all.child(div().text_sm().text_color(p.text2).child(t("No settings match your search")));
             }
             QUERY.with(|q| q.borrow_mut().clear());
-            return page_scroll("settings-scroll", &self.scroll).child(
-                div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                    div().flex().flex_col().gap_4().flex_1().max_w(sc(860.)).min_w_0().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
-                ),
-            );
+            return settings_layout(nav, page_scroll("settings-scroll", &self.scroll).child(
+                div().flex().flex_col().gap_4().pb_24().child(section_title(tf!("Results for “{0}”", query), cx).text_2xl()).child(all),
+            ));
         }
         let content = match self.section {
             Section::General => self.general(cx),
             Section::Player => self.player(cx),
             Section::PlayerMenu => self.player_menu(cx),
+            Section::Shortcuts => self.shortcuts(cx),
             Section::Premium => self.premium(cx),
             Section::Tweaks => self.tweaks(cx),
             Section::SponsorBlock => self.sponsorblock(cx),
@@ -1775,19 +1902,24 @@ impl Render for SettingsPage {
             Section::About => self.about(cx),
         };
         let title = SECTIONS.iter().find(|s| s.0 == self.section).map(|s| t(s.1)).unwrap_or("");
-        page_scroll("settings-scroll", &self.scroll).child(
-            div().flex().justify_center().gap_8().px_6().pt_6().pb_24().child(nav).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .flex_1().max_w(sc(860.))
-                    .min_w_0()
-                    .child(section_title(title, cx).text_2xl())
-                    .child(content),
-            ),
-        )
+        settings_layout(nav, page_scroll("settings-scroll", &self.scroll).child(
+            div().flex().flex_col().gap_4().pb_24().child(section_title(title, cx).text_2xl()).child(content),
+        ))
     }
+}
+
+/// The settings page: the menu on the left and the options on the right, each scrolling on
+/// its own (scrolling one never moves the other).
+fn settings_layout(nav: Div, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .justify_center()
+        .gap_8()
+        .px_6()
+        .pt_6()
+        .size_full()
+        .child(div().id("settings-nav").flex_none().h_full().overflow_y_scroll().pb_6().child(nav))
+        .child(div().flex_1().max_w(sc(860.)).min_w_0().h_full().child(content))
 }
 
 /// "Downloading… 42%" with a bar, shown in place of a tool's Get button.
