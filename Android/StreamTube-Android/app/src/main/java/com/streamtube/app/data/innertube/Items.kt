@@ -19,20 +19,24 @@ class Shelf(val title: String, val items: List<ContentItem>, val shorts: Boolean
 internal object Items {
     fun channelUrl(id: String) = "https://www.youtube.com/channel/$id"
 
-    fun collect(v: JsonElement?): ItemPage {
+    fun collect(v: JsonElement?, onVideo: ((VideoItem, JsonElement) -> VideoItem)? = null): ItemPage {
         val out = ArrayList<ContentItem>()
         var cont: String? = null
+        fun add(item: ContentItem?, renderer: JsonElement) {
+            if (item == null) return
+            out += if (onVideo != null && item is VideoItem) onVideo(item, renderer) else item
+        }
         fun walk(e: JsonElement?) {
             when (e) {
                 is JsonObject -> for ((k, c) in e) {
                     if (k in J.AD_RENDERERS) continue
                     when (k) {
                         "videoRenderer", "compactVideoRenderer", "gridVideoRenderer", "playlistVideoRenderer",
-                        "playlistPanelVideoRenderer", "videoWithContextRenderer" -> videoRenderer(c)?.let(out::add)
+                        "playlistPanelVideoRenderer", "videoWithContextRenderer" -> add(videoRenderer(c), c)
                         "reelItemRenderer" -> reelItem(c)?.let(out::add)
                         "shortsLockupViewModel" -> shortsLockup(c)?.let(out::add)
-                        "tileRenderer" -> tile(c)?.let(out::add)
-                        "lockupViewModel" -> lockup(c)?.let(out::add)
+                        "tileRenderer" -> add(tile(c), c)
+                        "lockupViewModel" -> add(lockup(c), c)
                         "channelRenderer", "gridChannelRenderer" -> channelRenderer(c)?.let(out::add)
                         "playlistRenderer", "gridPlaylistRenderer", "radioRenderer", "compactPlaylistRenderer", "gridShowRenderer" ->
                             playlistRenderer(c)?.let(out::add)

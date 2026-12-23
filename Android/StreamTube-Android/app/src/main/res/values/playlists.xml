@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watch_later">Watch later</string>
+    <string name="watch_later_device">Watch later on this device</string>
+    <string name="watch_later_youtube">Watch later on YouTube</string>
+    <string name="liked_videos">Liked videos</string>
+    <string name="playlist_private_auto">Private • Auto</string>
+    <string name="playlist_private">Private</string>
+    <plurals name="playlist_video_count">
+        <item quantity="one">%1$d video</item>
+        <item quantity="other">%1$d videos</item>
+    </plurals>
+
+    <string name="watch_later_sign_in">Sign in to see Watch later on YouTube</string>
+    <string name="playlist_empty">No videos yet</string>
+    <string name="watch_later_empty">Videos you save to Watch later on YouTube will appear here.</string>
+    <string name="watch_later_checking">Checking…</string>
+    <string name="watch_later_updating">Updating…</string>
+    <string name="watch_later_saved">Saved</string>
+    <string name="watch_later_menu_checking">Checking Watch later…</string>
+    <string name="watch_later_menu_updating">Updating Watch later…</string>
+    <string name="watch_later_menu_retry">Retry Watch later</string>
+    <string name="watch_later_menu_save">Save to Watch later on YouTube</string>
+    <string name="watch_later_menu_remove">Remove from Watch later on YouTube</string>
+    <string name="playlist_picker">Save video to...</string>
+    <string name="playlist_save_to">Save to %1$s</string>
+    <string name="playlist_saved_to">Saved to %1$s</string>
+    <string name="playlist_remove">Remove from playlist</string>
+    <string name="playlist_remove_from">Remove from %1$s</string>
+    <string name="playlist_removed_from">Removed from %1$s</string>
+    <string name="playlist_removed">Removed</string>
+    <string name="playlist_undo">Undo</string>
+
+    <string name="action_retry">Retry</string>
+    <string name="watch_later_load_failed">YouTube couldn\'t load Watch later. Check your connection and try again.</string>
+    <string name="watch_later_update_failed">YouTube couldn\'t update Watch later.</string>
+</resources>

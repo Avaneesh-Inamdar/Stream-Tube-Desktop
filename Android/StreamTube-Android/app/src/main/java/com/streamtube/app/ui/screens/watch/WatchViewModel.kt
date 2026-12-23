@@ -63,7 +63,7 @@ class WatchViewModel(private val c: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, Rating.None)
 
     val inWatchLater = videoId.flatMapLatest { id -> if (id == null) flowOf(false) else c.library.inPlaylist(AppDatabase.WATCH_LATER, id) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), false)
 
     init {
         viewModelScope.launch {
@@ -122,9 +122,5 @@ class WatchViewModel(private val c: AppContainer) : ViewModel() {
     private fun rate(to: Rating) {
         val d = c.player.state.value.details ?: return
         viewModelScope.launch { c.engagement.rate(d.toVideoItem(), to)?.let { _messages.tryEmit(it) } }
-    }
-
-    fun toggleWatchLater(v: com.streamtube.app.data.model.VideoItem) {
-        viewModelScope.launch { c.library.toggleWatchLater(v) }
     }
 }

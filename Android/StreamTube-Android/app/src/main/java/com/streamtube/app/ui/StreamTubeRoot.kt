@@ -81,6 +81,7 @@ import com.streamtube.app.player.PlayerEvent
 import com.streamtube.app.ui.components.DownloadDialog
 import com.streamtube.app.ui.components.SaveToPlaylistSheet
 import com.streamtube.app.ui.components.VideoMenuSheet
+import com.streamtube.app.ui.components.rememberWatchLaterAction
 import com.streamtube.app.ui.icons.AppIcons
 import com.streamtube.app.ui.screens.channel.ChannelScreen
 import com.streamtube.app.ui.screens.downloads.DownloadsScreen
@@ -245,7 +246,8 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             }
         }
 
-        CompositionLocalProvider(LocalContainer provides container, LocalSettings provides settings, LocalActions provides actions, LocalTabReselect provides reselect) {
+        val account by container.account.account.collectAsState(null)
+        CompositionLocalProvider(LocalContainer provides container, LocalAccount provides account, LocalSettings provides settings, LocalActions provides actions, LocalTabReselect provides reselect) {
             if (hooks.isInPictureInPicture && hasPlayer) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     VideoSurface(manager.player, Modifier.fillMaxSize(), captionScale = settings.captionScale * 0.8f, captionBackground = settings.captionBackground)
@@ -380,10 +382,19 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 }
             }
 
-            menuFor?.let { (v, pid, fromHistory) ->
-                VideoMenuSheet(v, pid, fromHistory = fromHistory, onDismiss = { menuFor = null }, onSave = { saveFor = v }, onDownload = { downloadFor = v })
+            val menu = menuFor
+            val selected = menu?.video ?: saveFor
+            if (selected != null) {
+                val watchLater = rememberWatchLaterAction(videoId = selected.id)
+                if (menu != null) {
+                    VideoMenuSheet(
+                        video = selected, playlistId = menu.playlistId, fromHistory = menu.fromHistory, watchLater = watchLater,
+                        onDismiss = { menuFor = null }, onSave = { saveFor = selected }, onDownload = { downloadFor = selected },
+                    )
+                } else {
+                    SaveToPlaylistSheet(video = selected, watchLater = watchLater, onDismiss = { saveFor = null })
+                }
             }
-            saveFor?.let { v -> SaveToPlaylistSheet(v) { saveFor = null } }
             downloadFor?.let { v -> DownloadDialog(v) { downloadFor = null } }
 
             if (showUpdateDialog) {

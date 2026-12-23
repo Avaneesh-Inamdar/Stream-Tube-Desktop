@@ -1,6 +1,8 @@
 package com.streamtube.app
 
 import com.streamtube.app.data.ContentFilter
+import com.streamtube.app.data.ResolvedLink
+import com.streamtube.app.data.YouTubeRepository
 import com.streamtube.app.data.backup.SubscriptionFormats
 import com.streamtube.app.data.db.Subscription
 import com.streamtube.app.data.model.VideoItem
@@ -12,6 +14,7 @@ import com.streamtube.app.data.prefs.encodeSbActions
 import com.streamtube.app.ui.components.parseTimestamp
 import com.streamtube.app.ui.screens.library.dayLabel
 import com.streamtube.app.util.Format
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,6 +29,14 @@ import java.time.ZoneId
 class LogicTest {
     private val id1 = "UCXuqSBlHAE6Xw-yeJA0Tunw"
     private val id2 = "UC-lHJZR3Gqxm24_Vd_AJ5Yw"
+
+    @Test fun watchLaterLinksOpenThePlaylistButKeepVideoTimestamps() = runBlocking {
+        val youtube = YouTubeRepository()
+        val playlist = "https://m.youtube.com/playlist?app=desktop&list=WL"
+        assertEquals(ResolvedLink.Playlist(playlist), youtube.resolveLink(playlist))
+        assertEquals(ResolvedLink.Video("jNQXAC9IVRw", 12), youtube.resolveLink("https://www.youtube.com/watch?v=jNQXAC9IVRw&list=WL&t=12"))
+        assertFalse(YouTubeRepository.isWatchLaterUrl("https://youtube.com.example.org/playlist?list=WL"))
+    }
 
     @Test fun formatting() {
         assertEquals("1.2M", Format.compact(1_234_567))
