@@ -104,11 +104,12 @@ data class AppSettings(
     val captionScale: Float = 1f,
     val captionBackground: Boolean = true,
     val seekbarThumbnails: Boolean = true,
+    val progressWhenHidden: Boolean = true,
     val seekbarChapters: Boolean = true,
     val rotateToFullscreen: Boolean = true,
     val controlsTimeoutSec: Int = 3,
     val showTitleInPlayer: Boolean = true,
-    val miniPlayerStyle: String = "classic",
+    val miniPlayerStyle: String = "youtube",
     // Swipe controls
     val swipeBrightness: Boolean = true,
     val swipeVolume: Boolean = true,
@@ -204,6 +205,7 @@ object K {
     val captionScale = floatPreferencesKey("caption_scale")
     val captionBackground = booleanPreferencesKey("caption_background")
     val seekbarThumbnails = booleanPreferencesKey("seekbar_thumbnails")
+    val progressWhenHidden = booleanPreferencesKey("progress_when_hidden")
     val seekbarChapters = booleanPreferencesKey("seekbar_chapters")
     val rotateToFullscreen = booleanPreferencesKey("rotate_fullscreen")
     val controlsTimeoutSec = intPreferencesKey("controls_timeout")
@@ -308,6 +310,7 @@ fun Preferences.toSettings(): AppSettings {
         captionScale = this[K.captionScale] ?: d.captionScale,
         captionBackground = this[K.captionBackground] ?: d.captionBackground,
         seekbarThumbnails = this[K.seekbarThumbnails] ?: d.seekbarThumbnails,
+        progressWhenHidden = this[K.progressWhenHidden] ?: d.progressWhenHidden,
         seekbarChapters = this[K.seekbarChapters] ?: d.seekbarChapters,
         rotateToFullscreen = this[K.rotateToFullscreen] ?: d.rotateToFullscreen,
         controlsTimeoutSec = this[K.controlsTimeoutSec] ?: d.controlsTimeoutSec,

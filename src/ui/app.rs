@@ -896,6 +896,10 @@ mod tab_playback_smoke {
         anyhow::bail!("The test video did not reach {at}s");
     }
 
+    fn video_off(playback: &Entity<Player>, cx: &App) -> bool {
+        playback.read(cx).mpv().and_then(|p| p.get_string("vid")).as_deref() == Some("no")
+    }
+
     #[::core::prelude::v1::test]
     #[ignore = "starts native windows and plays public YouTube videos"]
     fn tabs_keep_playing_and_pip_stays_with_its_tab() {
@@ -933,9 +937,20 @@ mod tab_playback_smoke {
                     });
                     wait_for_playback(&second, 0.5, cx).await?;
                     wait_for_playback(&first, first_time + 0.5, cx).await?;
-                    cx.update(|cx| anyhow::Result::<()>::Ok({
+                    cx.update(|cx| {
                         anyhow::ensure!(first != second, "tabs reused one player");
-                        anyhow::ensure!(first.read(cx).mpv().and_then(|p| p.get_string("vid")).as_deref() == Some("no"), "background player still decodes video");
+                        anyhow::ensure!(!video_off(&first, cx), "the background tab lost its picture at once (#707)");
+                        Ok(())
+                    })?;
+                    // The picture is dropped once the tab has been in the background for a minute.
+                    let mut dropped = false;
+                    for _ in 0..75 {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        dropped = cx.update(|cx| video_off(&first, cx));
+                        if dropped { break; }
+                    }
+                    anyhow::ensure!(dropped, "background player still decodes video");
+                    cx.update(|cx| anyhow::Result::<()>::Ok({
                         window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.switch_tab(0, w, cx)))?;
                         crate::ui::pip::open(cx);
                         window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.switch_tab(1, w, cx)))?;

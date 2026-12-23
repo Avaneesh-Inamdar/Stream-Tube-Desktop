@@ -122,7 +122,10 @@ fun LocalPlaylistScreen(id: Long) {
             if (f in order.indices && t in order.indices) order.add(t, order.removeAt(f))
         }
     }
-    LaunchedEffect(videos) { if (reorder.draggingKey == null) videos?.let { order.clear(); order.addAll(it) } }
+    LaunchedEffect(videos) { if (reorder.draggingKey == null) videos?.let {
+        // in one step: the list must never be laid out while it is half replaced
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { order.clear(); order.addAll(it) }
+    } }
     val haptics = LocalHapticFeedback.current
     val system = playlist?.system != 0
     val name = playlist?.name ?: when (id) { AppDatabase.WATCH_LATER -> "Watch later"; AppDatabase.LIKED -> "Liked videos"; else -> "" }
