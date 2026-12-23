@@ -13,6 +13,7 @@ import com.streamtube.app.download.DownloadRepository
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.ui.components.parseTimestamp
 import com.streamtube.app.ui.screens.library.dayLabel
+import com.streamtube.app.ui.youTubeReason
 import com.streamtube.app.util.Format
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +35,11 @@ class LogicTest {
         assertEquals("1:01:01", Format.duration(3661))
         assertEquals("0:00", Format.position(0))
         assertEquals("a • b", Format.meta("a", null, "", "b"))
+    }
+
+    @Test fun playbackErrorsShowOnlyYouTubesReason() {
+        assertEquals("This video is not available", youTubeReason("Got error UNPLAYABLE: \"This video is not available\""))
+        assertEquals("Video unavailable", youTubeReason("Video unavailable"))
     }
 
     @Test fun timestamps() {

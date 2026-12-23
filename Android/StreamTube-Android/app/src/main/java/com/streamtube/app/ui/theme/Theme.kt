@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -166,8 +165,9 @@ fun StreamTubeTheme(settings: AppSettings, content: @Composable () -> Unit) {
     // have to follow the app.
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val window = view.context.findActivity()?.window ?: return@SideEffect
+        // Only when the theme changes: StatusBarOverVideo has the say after that.
+        LaunchedEffect(view, dark) {
+            val window = view.context.findActivity()?.window ?: return@LaunchedEffect
             // `enableEdgeToEdge()` in onCreate() follows the system theme. Follow the
             // app theme instead, so a dark app on a light system doesn't get a light
             // navigation bar scrim behind its light icons (and the reverse). The
@@ -196,8 +196,7 @@ fun StatusBarOverVideo(settings: AppSettings, overVideo: Boolean, navBarToo: Boo
     val dark = isAppDark(settings)
     val view = LocalView.current
     if (view.isInEditMode) return
-    // Keyed on the settings as well: the theme sets the icons again when they change.
-    LaunchedEffect(overVideo, navBarToo, dark, settings) {
+    LaunchedEffect(view, overVideo, navBarToo, dark) {
         val window = view.context.findActivity()?.window ?: return@LaunchedEffect
         @Suppress("DEPRECATION")
         window.navigationBarColor = if (dark || navBarToo) NavBarDarkScrim else NavBarLightScrim

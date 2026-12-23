@@ -31,6 +31,7 @@ import com.streamtube.app.data.prefs.SegmentAction
 import com.streamtube.app.data.prefs.SettingsRepository
 import com.streamtube.app.data.services.Segment
 import com.streamtube.app.data.services.SponsorBlock
+import com.streamtube.app.ui.youTubeReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -441,7 +442,7 @@ class PlayerManager(
             name.contains("Private") -> "This video is private."
             name.contains("Geographic") -> "This video isn't available in your country."
             name.contains("ReCaptcha") || msg.contains("bot", true) -> "YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks."
-            name.contains("ContentNotAvailable") -> msg.ifBlank { "This video is unavailable." }
+            name.contains("ContentNotAvailable") -> youTubeReason(msg).ifBlank { "This video is unavailable." }
             e is java.io.IOException -> "Couldn't reach YouTube. Check your connection."
             else -> msg.ifBlank { "Something went wrong loading this video." }
         }
