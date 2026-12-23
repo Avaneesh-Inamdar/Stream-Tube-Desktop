@@ -863,7 +863,7 @@ impl WatchPage {
                                                     .text_color(p.text)
                                                     .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("w-chan-name-{}", w.id)), w.channel.name.clone())),
                                             )
-                                            .when_some(w.channel.subscribers_text.clone().filter(|_| !store::settings_snapshot().hide_subscriber_counts), |d, t| d.child(div().text_xs().text_color(p.text2).child(t))),
+                                            .when_some(w.channel.subscribers_text.clone().filter(|_| !s.hide_subscriber_counts), |d, t| d.child(div().text_xs().text_color(p.text2).child(t))),
                                     ),
                             )
                             .child(div().ml_3().child(subscribe_button("w-sub".into(), &channel, subscribed, cx))),
