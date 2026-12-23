@@ -21,7 +21,7 @@
 
 <p align="center">
   The same ad-free, private YouTube experience on your phone, with your Home, subscriptions and history synced from your Google account.<br>
-  <a href="https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/tag/v1.3.0"><b>Download StreamTube-Android-1.3.0.apk</b></a> · <a href="#stream-tube-for-android">See what it can do</a>
+  <a href="https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/latest"><b>Download StreamTube-Android-1.3.0.apk</b></a> · <a href="#stream-tube-for-android">See what it can do</a>
 </p>
 
 <p align="center">
