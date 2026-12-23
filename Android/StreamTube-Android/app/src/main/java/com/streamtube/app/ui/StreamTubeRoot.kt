@@ -99,6 +99,8 @@ import com.streamtube.app.ui.screens.subscriptions.SubscriptionsScreen
 import com.streamtube.app.ui.screens.watch.PlayerSheet
 import com.streamtube.app.ui.screens.watch.PlayerSheetState
 import com.streamtube.app.ui.screens.watch.VideoSurface
+import com.streamtube.app.ui.theme.OverVideoTheme
+import com.streamtube.app.ui.theme.StatusBarOverVideo
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -260,6 +262,10 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val barHeight = if (showBottomBar) 56.dp + navInset else navInset
             val p = if (hasPlayer) sheet.progress.value else 0f
+            // Shorts is dark with its bottom bar in either theme, and the open player has black behind the status bar.
+            val inShorts = dest != null && (dest.hasRoute<ShortsRoute>() || dest.hasRoute<ShortsViewerRoute>())
+            val playerOpen by remember { androidx.compose.runtime.derivedStateOf { sheet.progress.value > 0.5f } }
+            StatusBarOverVideo(settings, overVideo = inShorts || (hasPlayer && playerOpen), navBarToo = inShorts && !(hasPlayer && playerOpen))
             // The floating mini player sits over the page, as on YouTube; the docked bar takes its own row.
             val miniSpace = if (hasPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
 
@@ -318,7 +324,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                 }
 
                 // Bottom navigation slides away as the player opens.
-                if (showBottomBar && !sheet.fullscreen) {
+                if (showBottomBar && !sheet.fullscreen) OverVideoTheme(settings, active = inShorts) {
                     Column(
                         Modifier.align(Alignment.BottomStart).fillMaxWidth().offset(y = barHeight * p)
                             .background(MaterialTheme.colorScheme.background)
@@ -430,7 +436,7 @@ private fun AppUpdateDialog(
                     if (release.notes.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            release.notes.take(400),
+                            com.streamtube.app.data.update.AppUpdater.plainNotes(release.notes),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 8,

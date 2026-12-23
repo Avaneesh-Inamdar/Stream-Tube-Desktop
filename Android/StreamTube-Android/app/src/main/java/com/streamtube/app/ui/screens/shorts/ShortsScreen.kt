@@ -109,6 +109,7 @@ import com.streamtube.app.ui.components.StateMessage
 import com.streamtube.app.ui.components.SubscribeButton
 import com.streamtube.app.ui.screens.watch.VideoSurface
 import androidx.compose.ui.platform.LocalResources
+import com.streamtube.app.ui.theme.OverVideoTheme
 import com.streamtube.app.util.Format
 import com.streamtube.app.util.speed
 import kotlinx.coroutines.delay
@@ -385,7 +386,9 @@ fun ShortsScreen(session: ShortsSession?) {
                     onDispose { shorts.player.removeListener(l) }
                 }
                 VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { items[it].id }) { page ->
-                    ShortPage(items[page], active = pager.currentPage == page, shorts = shorts, onComments = { commentsFor = it }, onDescription = { descriptionFor = it }, onDetails = vm::dropIfBlocked)
+                    OverVideoTheme(settings) {
+                        ShortPage(items[page], active = pager.currentPage == page, shorts = shorts, onComments = { commentsFor = it }, onDescription = { descriptionFor = it }, onDetails = vm::dropIfBlocked)
+                    }
                 }
             }
         }
