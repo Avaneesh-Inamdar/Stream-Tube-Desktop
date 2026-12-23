@@ -1896,7 +1896,7 @@ impl PlayerView {
                                             if let Some(i) = p.queue_pos.filter(|i| *i > 0) {
                                                 p.play_queue_index(i - 1, cx);
                                             } else {
-                                                p.seek_to(0.0);
+                                                p.seek_to_start();
                                             }
                                         })
                                     }),

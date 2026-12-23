@@ -104,7 +104,7 @@ pub struct Player {
     old_frames: Vec<Arc<RenderImage>>,
     pub video_size: (f64, f64),
     pub segments: Vec<Segment>,
-    skipped: HashSet<String>,
+    skipped: SbSkips,
     pub sb_prompt: Option<Segment>,
     muted_by_sb: bool,
     /// when the ambient colour last changed (see `MpvEvent::Frame`)
@@ -194,6 +194,27 @@ pub(crate) fn tab_players(cx: &App) -> Vec<Entity<Player>> {
 /// How many videos back "previous" can go.
 const PLAYED_BEFORE_LIMIT: usize = 50;
 
+/// SponsorBlock segments that were already auto-skipped in this playthrough.
+/// Seeking back into one must not skip it again: that is how the "Unskip"
+/// toast lets the viewer watch what was cut. A loop or a replay starts a new
+/// playthrough and re-arms every segment (#607). An A-B repeat deliberately
+/// keeps the state: re-arming inside a section the viewer chose to repeat
+/// would skip it again on every pass and fight the loop.
+#[derive(Default)]
+struct SbSkips(HashSet<String>);
+
+impl SbSkips {
+    fn begin_playthrough(&mut self) {
+        self.0.clear();
+    }
+
+    /// Claims the segment for this playthrough, returning whether it should be
+    /// skipped now. A segment already claimed stays playable on later seeks.
+    fn claim(&mut self, uuid: &str) -> bool {
+        self.0.insert(uuid.to_string())
+    }
+}
+
 pub fn enqueue(v: VideoItem, cx: &mut App) {
     player(cx).update(cx, |p, cx| {
         if p.video.is_none() {
@@ -250,6 +271,22 @@ fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>) -> String {
         (false, None) => eq.to_string(),
         (true, Some(v)) => v,
         (false, Some(v)) => format!("{eq},{v}"),
+    }
+}
+
+#[cfg(test)]
+mod sponsorblock_skip_tests {
+    use super::SbSkips;
+
+    #[test]
+    fn a_new_playthrough_rearms_segments_that_were_skipped() {
+        let mut skips = SbSkips::default();
+        assert!(skips.claim("intro"));
+        // seeking back into the segment keeps it playable through "Unskip"
+        assert!(!skips.claim("intro"));
+        skips.begin_playthrough();
+        assert!(skips.claim("intro"));
+        assert!(!skips.claim("intro"));
     }
 }
 
@@ -325,7 +362,7 @@ impl Player {
             old_frames: Vec::new(),
             video_size: (16.0, 9.0),
             segments: Vec::new(),
-            skipped: HashSet::new(),
+            skipped: SbSkips::default(),
             sb_prompt: None,
             muted_by_sb: false,
             ambient_at: std::time::Instant::now(),
@@ -863,7 +900,7 @@ impl Player {
             if let Some(report) = &self.history_report {
                 report.progress(self.time, true, true);
             }
-            self.seek_to(0.0);
+            self.seek_to_start();
             self.set_paused(false, cx);
             return;
         }
@@ -1144,8 +1181,7 @@ impl Player {
                 continue;
             }
             match action {
-                "skip" if !self.skipped.contains(&seg.uuid) => {
-                    self.skipped.insert(seg.uuid.clone());
+                "skip" if self.skipped.claim(&seg.uuid) => {
                     let back_to = seg.start;
                     self.seek_to(seg.end);
                     let server = s.sponsorblock_server.clone();
@@ -1274,7 +1310,7 @@ impl Player {
         self.ab_a = None;
         self.ab_b = None;
         self.segments.clear();
-        self.skipped.clear();
+        self.skipped.begin_playthrough();
         self.sb_prompt = None;
         self.streams = None;
         self.storyboard = None;
@@ -1932,7 +1968,7 @@ impl Player {
             if let Some(video) = &self.video {
                 self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), self.load_serial);
             }
-            self.seek_to(0.0);
+            self.seek_to_start();
             self.set_paused(false, cx);
             return;
         }
@@ -1987,6 +2023,13 @@ impl Player {
 
     pub fn seek_to(&mut self, t: f64) {
         self.seek(t, "absolute+exact");
+    }
+
+    /// Replays the current video from the start as a new playthrough, so
+    /// SponsorBlock segments may auto-skip again. Plain seeks deliberately do not.
+    pub(crate) fn seek_to_start(&mut self) {
+        self.skipped.begin_playthrough();
+        self.seek_to(0.0);
     }
 
     pub fn seek_interactive(&mut self, t: f64) {
