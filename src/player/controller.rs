@@ -2915,13 +2915,23 @@ pub const CAPTION_SIZE_MAX: u32 = 64;
 const CAPTION_SIZE_REFERENCE: u32 = 40;
 
 pub fn caption_size_at(frac: f32) -> u32 {
-    let span = (CAPTION_SIZE_MAX - CAPTION_SIZE_MIN) as f32;
-    CAPTION_SIZE_MIN + (frac.clamp(0.0, 1.0) * span).round() as u32
+    let frac = frac.clamp(0.0, 1.0);
+    if frac <= 0.5 {
+        let span = (CAPTION_SIZE_REFERENCE - CAPTION_SIZE_MIN) as f32;
+        CAPTION_SIZE_MIN + (frac * 2.0 * span).round() as u32
+    } else {
+        let span = (CAPTION_SIZE_MAX - CAPTION_SIZE_REFERENCE) as f32;
+        CAPTION_SIZE_REFERENCE + ((frac - 0.5) * 2.0 * span).round() as u32
+    }
 }
 
 pub fn caption_size_frac(size: u32) -> f32 {
     let size = size.clamp(CAPTION_SIZE_MIN, CAPTION_SIZE_MAX);
-    (size - CAPTION_SIZE_MIN) as f32 / (CAPTION_SIZE_MAX - CAPTION_SIZE_MIN) as f32
+    if size <= CAPTION_SIZE_REFERENCE {
+        (size - CAPTION_SIZE_MIN) as f32 / (2.0 * (CAPTION_SIZE_REFERENCE - CAPTION_SIZE_MIN) as f32)
+    } else {
+        0.5 + (size - CAPTION_SIZE_REFERENCE) as f32 / (2.0 * (CAPTION_SIZE_MAX - CAPTION_SIZE_REFERENCE) as f32)
+    }
 }
 
 pub fn caption_size_percent(size: u32) -> u32 {
