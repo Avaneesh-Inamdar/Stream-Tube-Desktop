@@ -2454,19 +2454,15 @@ impl PlayerView {
                 d.child(
                     div().id("c-cc-none").flex().flex_none().items_center().justify_center().size(if compact { px(32.) } else { px(40.) })
                         .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Subtitles/closed captions unavailable")).build(window, cx))
-                        .child(icon("captions-off").size(if compact { px(20.) } else { px(24.) }).text_color(hsla(0., 0., 1., 0.4))),
+                        .child(icon("cc-outline").size(if compact { px(20.) } else { px(24.) }).text_color(hsla(0., 0., 1., 0.4))),
                 )
             })
             .when(has_captions, |d| {
                 d.child(
-                    ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).tooltip(control_tip("Subtitles/CC", "c")).on_click(cx.listener(|this, _, _, cx| {
-                        let caption = this.player.read(cx).caption;
-                        if caption.is_some() {
-                            this.player.update(cx, |p, cx| p.set_caption(None, cx));
-                        } else {
-                            this.menu = Some(Menu::Captions);
-                            cx.notify();
-                        }
+                    // like youtube.com: the button only turns captions on and off (the
+                    // track and the look are picked in Settings > Subtitles/CC)
+                    ctl_btn("c-cc", if caption_on { "cc-fill" } else { "cc-outline" }).tooltip(control_tip("Subtitles/CC", "c")).on_click(cx.listener(|this, _, _, cx| {
+                        this.player.update(cx, |p, cx| p.toggle_captions(cx));
                     })),
                 )
             })
