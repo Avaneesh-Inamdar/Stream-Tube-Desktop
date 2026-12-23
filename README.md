@@ -282,7 +282,7 @@ The `Android/StreamTube-Android/` directory contains the native Android app (ver
 You need:
 
 - **Rust 1.92 or newer** (some dependencies need it). Get it from [rustup.rs](https://rustup.rs).
-- **libmpv** — download a `mpv-dev-x86_64` archive from
+- **libmpv** — download an `mpv-dev-x86_64` archive from
   [shinchiro's mpv builds](https://github.com/shinchiro/mpv-winbuild-cmake/releases)
   and put `libmpv-2.dll` in `third_party/mpv/`. It isn't in the repo because it's over 100 MB.
 - **yt-dlp** (optional, recommended) — on your `PATH`, or point to it in
