@@ -84,7 +84,7 @@ impl ChannelPage {
                         this.tab_items = Load::Ready(cp.page.items);
                         this.continuation = cp.page.continuation;
                         this.sort_chips = cp.sort_chips;
-                        crate::ui::app::remember_title(&cp.info.id, &cp.info.name);
+                        crate::ui::app::notify_title(&cp.info.id, &cp.info.name, cx);
                         if !crate::incognito::active() && store::is_subscribed(&cp.info.id) {
                             store::subscribe(&cp.info.id, &cp.info.name, cp.info.avatar.as_deref());
                         }

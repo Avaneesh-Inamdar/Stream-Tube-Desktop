@@ -57,6 +57,7 @@ impl PlaylistPage {
                     Ok((p, authed)) => {
                         this.authed = authed;
                         this.title = p.info.title.clone();
+                        crate::ui::app::notify_title(&p.info.id, &p.info.title, cx);
                         this.owner = p.info.channel_name.clone().map(|n| (n, p.info.channel_id.clone()));
                         this.count_text = p.info.video_count_text.clone();
                         this.description = p.description.clone();
