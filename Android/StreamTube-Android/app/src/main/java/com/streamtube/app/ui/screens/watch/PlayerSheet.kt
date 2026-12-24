@@ -93,6 +93,8 @@ import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.components.rememberBranding
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** Where the player sheet is: 1 = full watch page, 0 = mini player above the bottom bar. */
 @Stable
@@ -599,9 +601,9 @@ fun PlayerSheet(
                                 state.isPlaying,
                                 transitionSpec = { (androidx.compose.animation.scaleIn(initialScale = 0.6f) + androidx.compose.animation.fadeIn()) togetherWith (androidx.compose.animation.scaleOut(targetScale = 0.6f) + androidx.compose.animation.fadeOut()) },
                                 label = "miniPlay",
-                            ) { playing -> Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play") }
+                            ) { playing -> Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(if (playing) R.string.action_pause else R.string.action_play)) }
                         }
-                        IconButton(onClick = { manager.stop(); onClosed() }) { Icon(Icons.Filled.Close, "Close") }
+                        IconButton(onClick = { manager.stop(); onClosed() }) { Icon(Icons.Filled.Close, stringResource(R.string.action_close)) }
                     }
                     val frac = if (progress.durationMs > 0) progress.positionMs.toFloat() / progress.durationMs else 0f
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(frac.coerceIn(0f, 1f)).height(2.dp).background(MaterialTheme.colorScheme.primary))
@@ -673,13 +675,13 @@ private fun FloatingOverlay(manager: PlayerManager, playing: Boolean, controls: 
         androidx.compose.animation.AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f))) {
                 IconButton(onClick = onExpand, modifier = Modifier.align(Alignment.TopStart).size(36.dp)) {
-                    Icon(Icons.Filled.OpenInFull, "Expand", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.OpenInFull, stringResource(R.string.action_expand), tint = Color.White, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).size(36.dp)) {
-                    Icon(Icons.Filled.Close, "Close", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.Close, stringResource(R.string.action_close), tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = { manager.togglePlay() }, modifier = Modifier.align(Alignment.Center).size(44.dp)) {
-                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(32.dp))
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, stringResource(if (playing) R.string.action_pause else R.string.action_play), tint = Color.White, modifier = Modifier.size(32.dp))
                 }
             }
         }

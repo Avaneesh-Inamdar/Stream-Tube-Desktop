@@ -65,6 +65,8 @@ import com.streamtube.app.ui.components.SectionHeader
 import com.streamtube.app.ui.components.VideoThumbnail
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 /** The "You" tab: history, playlists, downloads and subscriptions. */
@@ -194,7 +196,7 @@ private fun AccountHeader(account: com.streamtube.app.data.account.AccountInfo?,
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(account?.name ?: "You're not signed in", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(account?.name ?: stringResource(R.string.library_not_signed_in), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 account?.let { listOfNotNull(it.handle, "Manage account").joinToString(" · ") } ?: "Sign in to like, subscribe and comment ›",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -209,7 +211,7 @@ private fun LocalPlaylistTile(p: PlaylistSummary, onClick: () -> Unit) {
         PlaylistThumb(p.thumbnail, p.count.toLong(), Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
         Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (p.system != 0) "Private • Auto" else "Private", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (p.system != 0) stringResource(R.string.library_private_auto) else "Private", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -231,7 +233,7 @@ private fun NewPlaylistTile(onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Outlined.Add, null, Modifier.size(32.dp)) }
         Spacer(Modifier.height(6.dp))
-        Text("New playlist", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+        Text(stringResource(R.string.library_new_playlist), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
     }
 }
 

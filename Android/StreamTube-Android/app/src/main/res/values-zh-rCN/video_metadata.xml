@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="meta_views_compact">%1$s 次观看</string>
+    <string name="meta_subscribers_compact">%1$s 位订阅者</string>
+    <plurals name="meta_views">
+        <item quantity="other">%1$s 次观看</item>
+    </plurals>
+    <plurals name="meta_subscribers">
+        <item quantity="other">%1$s 位订阅者</item>
+    </plurals>
+    <plurals name="meta_videos">
+        <item quantity="other">%1$s 个视频</item>
+    </plurals>
+    <plurals name="meta_second">
+        <item quantity="other">%1$s 秒前</item>
+    </plurals>
+    <plurals name="meta_minute">
+        <item quantity="other">%1$s 分钟前</item>
+    </plurals>
+    <plurals name="meta_hour">
+        <item quantity="other">%1$s 小时前</item>
+    </plurals>
+    <plurals name="meta_day">
+        <item quantity="other">%1$s 天前</item>
+    </plurals>
+    <plurals name="meta_week">
+        <item quantity="other">%1$s 周前</item>
+    </plurals>
+    <plurals name="meta_month">
+        <item quantity="other">%1$s 个月前</item>
+    </plurals>
+    <plurals name="meta_year">
+        <item quantity="other">%1$s 年前</item>
+    </plurals>
+    <string name="meta_watching">%1$s 人正在观看</string>
+    <string name="meta_now">刚刚</string>
+    <string name="meta_upcoming">即将播出</string>
+    <string name="meta_live_badge">直播中</string>
+    <string name="meta_upcoming_badge">即将播出</string>
+    <string name="meta_views_label">观看次数</string>
+    <string name="meta_watching_label">正在观看</string>
+    <string name="meta_likes_label">赞</string>
+    <string name="meta_uploaded_label">上传时间</string>
+</resources>

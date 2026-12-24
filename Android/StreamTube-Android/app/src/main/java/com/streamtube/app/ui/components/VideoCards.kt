@@ -64,6 +64,8 @@ import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import com.streamtube.app.util.Format
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** DeArrow's community title and thumbnail for [video], when turned on in Settings. */
 @Composable
@@ -410,7 +412,7 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean =
                 transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)).togetherWith(androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))) },
                 label = "sub",
             ) { sub ->
-                Text(if (sub) "Subscribed" else "Subscribe", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text(stringResource(if (sub) R.string.subscribed else R.string.subscribe), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             }
         }
     }
