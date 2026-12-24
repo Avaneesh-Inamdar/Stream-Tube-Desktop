@@ -60,6 +60,8 @@ import com.streamtube.app.ui.components.VideoRow
 import com.streamtube.app.ui.components.VideoThumbnail
 import com.streamtube.app.ui.components.shimmer
 import com.streamtube.app.util.Format
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** A channel's Home tab, as the channel arranged it: the featured video, then its shelves. */
 @Composable
@@ -74,7 +76,7 @@ internal fun HomeTab(vm: ChannelViewModel, d: ChannelDetails) {
     when {
         home == null && state.error != null -> ErrorState(state.error!!, onRetry = { vm.loadHome(d.id, force = true) })
         home == null -> Column { repeat(3) { VideoCardSkeleton() }; ShelfSkeleton() }
-        home.featured == null && home.shelves.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, "No Home page", "This channel hasn't arranged a Home page. Its videos are in the Videos tab.")
+        home.featured == null && home.shelves.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, stringResource(R.string.channel_no_home), "This channel hasn't arranged a Home page. Its videos are in the Videos tab.")
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             home.featured?.let { f ->
                 item(key = "featured") {

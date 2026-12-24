@@ -48,6 +48,8 @@ import com.streamtube.app.ui.components.StateMessage
 import com.streamtube.app.ui.components.SubscribeButton
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** Every subscribed channel, with search, sort and unsubscribe. */
 @Composable
@@ -59,7 +61,7 @@ fun ChannelsScreen() {
     var sort by rememberSaveable { mutableStateOf(0) }
     var sortMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val sorts = listOf("A–Z", "Most recently subscribed", "Oldest first")
+    val sorts = listOf(stringResource(R.string.channels_sort_az), stringResource(R.string.channels_sort_newest), stringResource(R.string.channels_sort_oldest))
 
     Column(Modifier.fillMaxSize()) {
         BackTopBar("Subscriptions", subs?.let { "${it.size} channels" }) {
@@ -80,7 +82,7 @@ fun ChannelsScreen() {
             Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(10.dp))
             Box(Modifier.weight(1f)) {
-                if (query.isEmpty()) Text("Search subscriptions", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (query.isEmpty()) Text(stringResource(R.string.channels_search_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 BasicTextField(
                     query, { query = it }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
