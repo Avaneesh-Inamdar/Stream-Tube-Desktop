@@ -1037,5 +1037,7 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "Traduction automatique",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube ne traduit pas les sous-titres pour le moment, voici donc les sous-titres d'origine"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube ne traduit pas les sous-titres pour le moment, voici donc les sous-titres d'origine",
+  "Hide Home page": "Masquer la page d’accueil",
+  "Remove Home from the navigation and open Subscriptions instead": "Retirer Accueil de la navigation et ouvrir Abonnements à la place"
 }

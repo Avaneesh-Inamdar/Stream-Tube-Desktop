@@ -105,6 +105,8 @@ pub struct Settings {
     pub ryd: bool,
     // Distraction-free / content filtering
     pub hide_home_feed: bool,
+    /// remove Home from navigation and avoid opening it as the start page
+    pub hide_home: bool,
     pub hide_shorts: bool,
     pub hide_live: bool,
     pub hide_upcoming: bool,
@@ -327,6 +329,7 @@ impl Default for Settings {
             dearrow_thumbnails: false,
             ryd: true,
             hide_home_feed: false,
+            hide_home: false,
             hide_shorts: false,
             hide_live: false,
             hide_upcoming: false,
@@ -502,6 +505,13 @@ fn normalize_settings(s: &mut Settings) {
     if !matches!(s.hwdec.as_str(), "auto" | "auto-copy" | "no") {
         s.hwdec = default_hwdec();
     }
+    normalize_hide_home(s);
+}
+
+fn normalize_hide_home(s: &mut Settings) {
+    if s.hide_home && s.start_page == "home" {
+        s.start_page = "subscriptions".into();
+    }
 }
 
 pub fn settings_snapshot() -> Arc<Settings> {
@@ -529,6 +539,7 @@ pub fn update_settings(f: impl FnOnce(&mut Settings)) {
     let _w = WRITE.lock();
     let mut s = (*settings_snapshot()).clone();
     f(&mut s);
+    normalize_hide_home(&mut s);
     let _ = write_settings_file(&s);
     let _ = save_setting_json("settings", &s);
     let mut current = settings_lock().write();
@@ -1857,6 +1868,31 @@ mod settings_tests {
         assert!(!settings_from_value(serde_json::json!({})).hide_home_feed);
         let settings = Settings { hide_home_feed: true, ..Settings::default() };
         assert!(settings_from_value(serde_json::to_value(settings).unwrap()).hide_home_feed);
+    }
+
+    #[test]
+    fn hide_home_is_opt_in() {
+        assert!(!settings_from_value(serde_json::json!({})).hide_home);
+        let settings = Settings { hide_home: true, ..Settings::default() };
+        assert!(settings_from_value(serde_json::to_value(settings).unwrap()).hide_home);
+    }
+
+    #[test]
+    fn hiding_home_moves_a_home_start_page_to_subscriptions() {
+        let mut hidden = Settings { hide_home: true, start_page: "home".into(), ..Default::default() };
+        normalize_settings(&mut hidden);
+        assert_eq!(hidden.start_page, "subscriptions");
+        let mut updated = Settings { hide_home: true, start_page: "home".into(), ..Default::default() };
+        normalize_hide_home(&mut updated);
+        assert_eq!(updated.start_page, "subscriptions");
+
+        let mut history = Settings { hide_home: true, start_page: "history".into(), ..Default::default() };
+        normalize_settings(&mut history);
+        assert_eq!(history.start_page, "history");
+
+        let mut visible = Settings { hide_home: false, start_page: "home".into(), ..Default::default() };
+        normalize_settings(&mut visible);
+        assert_eq!(visible.start_page, "home");
     }
 
     use super::*;
