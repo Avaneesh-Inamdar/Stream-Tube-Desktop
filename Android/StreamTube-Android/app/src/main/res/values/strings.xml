@@ -379,7 +379,7 @@
     <string name="player_autoplay_off">Autoplay is off</string>
     <string name="player_no_captions">Captions aren\'t available for this video</string>
     <string name="player_live">LIVE</string>
-    <string name="player_up_next_in">%1$d 秒后播放下一个</string>
+    <string name="player_up_next_in">Up next in %1$d</string>
     <string name="player_more_videos">More videos</string>
     <string name="chat_title">Live chat</string>
     <string name="chat_top">Top chat</string>
