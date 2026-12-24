@@ -29,6 +29,7 @@ class LiveInnerTubeTest {
     }
 
     @Test fun filteredSearch() = runBlocking {
+        assumeLiveScreens()
         val all = YouTubeWeb.search("lofi hip hop", SearchFilters())
         assertTrue("results", all.items.size >= 10)
         assertNotNull("continuation", all.continuation)
@@ -43,6 +44,7 @@ class LiveInnerTubeTest {
     }
 
     @Test fun shortsFeed() = runBlocking {
+        assumeLiveScreens()
         val (first, token) = YouTubeWeb.shortsFeed(null, null)
         assertTrue("shorts: $first", first.size >= 3)
         assertTrue(first.all { it.isShort && it.id.length == 11 })
@@ -54,12 +56,14 @@ class LiveInnerTubeTest {
     }
 
     @Test fun channelHome() = runBlocking {
+        assumeLiveScreens()
         val home = YouTubeWeb.channelHome("UCBJycsmduvYEL83R_U4JriQ")
         assertTrue("shelves: ${home.shelves.map { it.title }}", home.shelves.size >= 2)
         assertTrue(home.shelves.all { it.title.isNotBlank() && it.items.isNotEmpty() })
     }
 
     @Test fun commentsSortAndImages() = runBlocking {
+        assumeLiveScreens()
         val entry = YouTubeWeb.commentsEntry("q6fgVVmdpgY")
         assertNotNull(entry.token)
         val top = YouTubeWeb.comments(entry.token!!)
@@ -80,6 +84,7 @@ class LiveInnerTubeTest {
     }
 
     @Test fun tvSignInCode() = runBlocking {
+        assumeLiveScreens()
         val repo = AccountRepository(MemorySecureStore())
         val code = repo.startTvSignIn()
         assertTrue("user code ${code.userCode}", Regex("[A-Z0-9]{3,4}(-[A-Z0-9]{3,4}){2}").matches(code.userCode))
