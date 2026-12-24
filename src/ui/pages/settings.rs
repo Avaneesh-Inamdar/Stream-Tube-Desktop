@@ -797,7 +797,14 @@ impl SettingsPage {
             ))
             .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
             .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
-            .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
+            .child({
+                let options: Vec<(String, &str)> = if s.hide_home {
+                    vec![("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")]
+                } else {
+                    vec![("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")]
+                };
+                row("Start page", "", self.choice("start", &options, s.start_page.clone(), |s, v| s.start_page = v, cx), cx)
+            })
             .child(row(
                 "Cast over LAN",
                 crate::lan_cast::url(cx).unwrap_or("Send a YouTube link from your phone"),
@@ -1244,7 +1251,8 @@ impl SettingsPage {
             .gap_6()
             .child(
                 card(cx)
-                    .child(row("Hide Home feed", "Keep recommendations off Home until you select a category", switch("hhf", s.hide_home_feed, |s, v| s.hide_home_feed = v, cx), cx))
+                    .child(row("Hide Home page", "Remove Home from the navigation and open Subscriptions instead", switch("hh", s.hide_home, |s, v| s.hide_home = v, cx), cx))
+                    .when(!s.hide_home, |d| d.child(row("Hide Home feed", "Keep recommendations off Home until you select a category", switch("hhf", s.hide_home_feed, |s, v| s.hide_home_feed = v, cx), cx)))
                     .child(row("Hide Shorts", "", switch("hs", s.hide_shorts, |s, v| s.hide_shorts = v, cx), cx))
                     .child(row("Hide live streams", "", switch("hl", s.hide_live, |s, v| s.hide_live = v, cx), cx))
                     .child(row("Hide upcoming / premieres", "", switch("hu", s.hide_upcoming, |s, v| s.hide_upcoming = v, cx), cx))

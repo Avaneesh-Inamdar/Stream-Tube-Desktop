@@ -49,6 +49,16 @@ impl Route {
     }
 }
 
+/// Start page for a new window or tab, skipping Home while it is hidden.
+fn start_route(s: &store::Settings) -> Route {
+    match s.start_page.as_str() {
+        "subscriptions" => Route::Subscriptions,
+        "history" => Route::History,
+        _ if s.hide_home => Route::Subscriptions,
+        _ => Route::Home,
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct UiState {
     pub fullscreen: bool,
@@ -240,6 +250,18 @@ mod miniplayer_tests {
         assert!(stop_on_leave_needed(false, false, false, false, &watch, &Route::Home));
         assert!(!stop_on_leave_needed(true, false, false, false, &watch, &Route::Home));
         assert!(!stop_on_leave_needed(false, false, false, false, &Route::Home, &watch));
+    }
+
+    #[test]
+    fn hidden_home_falls_back_to_another_start_page() {
+        let home = crate::store::Settings { start_page: "home".into(), ..Default::default() };
+        assert_eq!(super::start_route(&home), Route::Home);
+        let hidden = crate::store::Settings { hide_home: true, ..home.clone() };
+        assert_eq!(super::start_route(&hidden), Route::Subscriptions);
+        let history = crate::store::Settings { hide_home: true, start_page: "history".into(), ..Default::default() };
+        assert_eq!(super::start_route(&history), Route::History);
+        let subscriptions = crate::store::Settings { start_page: "subscriptions".into(), ..Default::default() };
+        assert_eq!(super::start_route(&subscriptions), Route::Subscriptions);
     }
 }
 
@@ -1521,7 +1543,8 @@ impl AppView {
             self.history.pop();
         }
         if self.history.is_empty() {
-            self.go_inner(Route::Home, true, window, cx);
+            let route = start_route(&store::settings_snapshot());
+            self.go_inner(route, true, window, cx);
         } else {
             self.back_inner(true, window, cx);
         }
@@ -1805,11 +1828,7 @@ impl AppView {
         cx.set_global(crate::ui::slot::PageClip::default());
         // a YouTube link passed on the command line opens directly
         let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
-        let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
-            "subscriptions" => Route::Subscriptions,
-            "history" => Route::History,
-            _ => Route::Home,
-        });
+        let start = arg_route.unwrap_or_else(|| start_route(&store::settings_snapshot()));
         crate::perf::mark("app shell");
         let page = build_page(&start, window, cx);
         super::history::refresh_current(cx, false);
@@ -2323,17 +2342,18 @@ impl AppView {
         self.yt_saved.clear();
         self.favorite_membership = None;
         self.sidebar_cache = None;
+        let landing = start_route(&store::settings_snapshot());
         for tab in &mut self.tabs {
             tab.page = None;
             tab.history.clear();
             tab.forward.clear();
             tab.playback = None;
             if matches!(tab.route, Route::Watch { .. } | Route::Shorts(_) | Route::LocalPlaylist(_)) {
-                tab.route = Route::Home;
+                tab.route = landing.clone();
             }
         }
         if matches!(self.route, Route::Watch { .. } | Route::Shorts(_) | Route::LocalPlaylist(_)) {
-            self.route = Route::Home;
+            self.route = landing;
         }
         self.rebuild_page = true;
         super::history::refresh_current(cx, false);
@@ -2748,6 +2768,7 @@ impl AppView {
             return None;
         }
         let p = pal(cx);
+        let home = start_route(&store::settings_snapshot());
         let mut strip = div()
             .id("tabs")
             .flex()
@@ -2884,7 +2905,7 @@ impl AppView {
                 .cursor_pointer()
                 .hover(|d| d.bg(p.hover))
                 .child(icon("plus").size_4().text_color(p.text2))
-                .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                .on_click(cx.listener(move |this, _, window, cx| this.new_tab(home.clone(), true, window, cx))),
         );
         Some(strip.into_any_element())
     }
@@ -3399,7 +3420,8 @@ impl AppView {
             }
             match k {
                 "t" if !m.shift => {
-                    self.new_tab(Route::Home, true, window, cx);
+                    let route = start_route(&store::settings_snapshot());
+                    self.new_tab(route, true, window, cx);
                     return;
                 }
                 "w" if !m.shift && self.tabs.len() > 1 => {
@@ -3686,6 +3708,8 @@ impl AppView {
     fn render_topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         localize_placeholder(&self.search, "Search or paste a YouTube link", window, cx);
         let p = pal(cx);
+        let settings = store::settings_snapshot();
+        let home = start_route(&settings);
         let can_back = !self.history.is_empty();
         let can_forward = !self.forward.is_empty();
         let suggestions = if self.show_suggestions { self.all_suggestions() } else { Vec::new() };
@@ -3733,15 +3757,18 @@ impl AppView {
                     )
                     .when(roomy, |d| d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx)))))
                     // like a browser's home button, after reload: back to the home page
-                    .child(
-                        icon_button("home", "house", cx)
-                            .tooltip(|window, cx| component::tooltip::Tooltip::new(t("Home")).build(window, cx))
-                            .on_click(|_, window, cx| navigate(Route::Home, window, cx)),
-                    )
+                    .when(!settings.hide_home, |d| {
+                        d.child(
+                            icon_button("home", "house", cx)
+                                .tooltip(|window, cx| component::tooltip::Tooltip::new(t("Home")).build(window, cx))
+                                .on_click(|_, window, cx| navigate(Route::Home, window, cx)),
+                        )
+                    })
                     .when(roomy, |d| {
+                        let new_tab_route = home.clone();
                         d.child(
                                 icon_button("new-tab", "plus", cx)
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                                    .on_click(cx.listener(move |this, _, window, cx| this.new_tab(new_tab_route.clone(), true, window, cx))),
                             )
                     })
                     .child(
@@ -3752,8 +3779,8 @@ impl AppView {
                             .gap_1()
                             .ml_2()
                             .cursor_pointer()
-                            .on_click(Self::open_route_click(Route::Home, cx))
-                            .on_aux_click(Self::middle_click_new_tab(Route::Home, cx))
+                            .on_click(Self::open_route_click(home.clone(), cx))
+                            .on_aux_click(Self::middle_click_new_tab(home.clone(), cx))
                             .child(crate::ui::logo(px(28.)))
                             .when(wide, |d| d.child(crate::ui::wordmark(cx))),
                     ),
@@ -4088,7 +4115,7 @@ impl AppView {
                 .w(px(COLLAPSED_SIDEBAR_WIDTH))
                 .px_1()
                 .pt_1()
-                .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
+                .when(!s.hide_home, |d| d.child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx)))
                 .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
                 .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
                 .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
@@ -4146,7 +4173,7 @@ impl AppView {
             .pt_1()
             .pb_4()
             .overflow_y_scroll()
-            .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
+            .when(!s.hide_home, |d| d.child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx)))
             .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
             .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
             .child(sep())
