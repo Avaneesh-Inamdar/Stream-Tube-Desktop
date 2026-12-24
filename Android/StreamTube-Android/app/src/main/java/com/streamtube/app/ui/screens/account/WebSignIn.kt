@@ -57,6 +57,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.streamtube.app.data.account.AccountRepository
 import com.streamtube.app.ui.LocalContainer
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** Pages the sign-in may show. Everything else opens in the user's browser instead. */
 internal fun isSignInHost(url: Uri?): Boolean {
@@ -143,7 +145,7 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onDone(null) }) { Icon(Icons.Filled.Close, "Cancel") }
             Column(Modifier.weight(1f)) {
-                Text("Sign in to YouTube", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(stringResource(R.string.account_web_title), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Filled.Lock, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -208,7 +210,7 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(16.dp))
-                        Text("Connecting your account…", style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.account_connecting), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

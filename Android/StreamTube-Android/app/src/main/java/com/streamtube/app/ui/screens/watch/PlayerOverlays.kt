@@ -63,6 +63,8 @@ import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.util.Format
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** The creator's end screen cards, placed over the picture where YouTube places them. */
 @Composable
@@ -107,7 +109,7 @@ fun UpNextOverlay(state: PlayerState, manager: PlayerManager, fullscreen: Boolea
         val v = next ?: return@AnimatedVisibility
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)).clickable(enabled = false) {}, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
-                Text("Up next in ${state.autoplayIn}", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
+                Text(stringResource(R.string.player_up_next_in, state.autoplayIn), color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
                 Spacer(Modifier.height(if (fullscreen) 12.dp else 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { manager.playUpNext() }) {
                     AsyncImage(v.thumbnail, null, contentScale = ContentScale.Crop, modifier = Modifier.width(if (fullscreen) 200.dp else 120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
@@ -119,13 +121,13 @@ fun UpNextOverlay(state: PlayerState, manager: PlayerManager, fullscreen: Boolea
                 }
                 Spacer(Modifier.height(if (fullscreen) 16.dp else 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    TextButton(onClick = { manager.cancelAutoplay() }) { Text("Cancel", color = Color.White, fontWeight = FontWeight.SemiBold) }
+                    TextButton(onClick = { manager.cancelAutoplay() }) { Text(stringResource(R.string.action_cancel), color = Color.White, fontWeight = FontWeight.SemiBold) }
                     Box(Modifier.size(52.dp).clip(CircleShape).clickable { manager.playUpNext() }, contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(
                             progress = { 1f - (state.autoplayIn - 1) / 5f }, color = Color.White, trackColor = Color.White.copy(alpha = 0.25f),
                             strokeWidth = 3.dp, modifier = Modifier.size(52.dp),
                         )
-                        Icon(Icons.Filled.PlayArrow, "Play now", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Icon(Icons.Filled.PlayArrow, stringResource(R.string.action_play_now), tint = Color.White, modifier = Modifier.size(30.dp))
                     }
                 }
             }
@@ -145,8 +147,8 @@ fun MoreVideosShelf(related: List<VideoItem>, onPlay: (VideoItem) -> Unit, onClo
             .padding(top = 28.dp, bottom = 16.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("More videos", color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
+            Text(stringResource(R.string.player_more_videos), color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, stringResource(R.string.action_close), tint = Color.White) }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(related, key = { it.id }) { v ->
