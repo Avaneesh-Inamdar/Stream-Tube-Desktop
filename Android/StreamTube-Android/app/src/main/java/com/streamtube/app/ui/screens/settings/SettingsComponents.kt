@@ -52,6 +52,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.streamtube.app.ui.theme.StreamTubeTheme
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** One row of a settings page. [search] is the text the settings search matches. */
 sealed class PrefItem(val title: String, val search: String) {
@@ -254,8 +256,8 @@ private fun InputRow(p: PrefItem.Input) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
-            confirmButton = { TextButton(onClick = { p.onSave(text.trim()); open = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { p.onSave(text.trim()); open = false }) { Text(stringResource(R.string.action_save)) } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.action_cancel)) } },
         )
     }
 }
@@ -274,7 +276,7 @@ private fun ActionRow(p: PrefItem.Action) {
         title = { Text(p.title) },
         text = { Text(p.confirm.orEmpty()) },
         confirmButton = { TextButton(onClick = { confirming = false; p.onClick() }) { Text(if (p.destructive) "Delete" else "OK") } },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.action_cancel)) } },
     )
 }
 
