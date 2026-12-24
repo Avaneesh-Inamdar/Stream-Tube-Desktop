@@ -61,6 +61,8 @@ import com.streamtube.app.ui.components.Avatar
 import com.streamtube.app.ui.components.ChipRow
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 /** The watch page's entry to a live stream's chat: the newest message. */
 @Composable
@@ -74,7 +76,7 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(Color(0xFFFF0033), RoundedCornerShape(4.dp)))
                 Spacer(Modifier.width(8.dp))
-                Text("Live chat", style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.chat_title), style = MaterialTheme.typography.titleSmall)
             }
             Spacer(Modifier.height(8.dp))
             val last = st.messages.lastOrNull()
@@ -84,9 +86,9 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(line(last), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, inlineContent = emojiContent(last))
                 }
-                st.unavailable -> Text("Chat is turned off for this stream.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                st.unavailable -> Text(stringResource(R.string.chat_off), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 st.error != null -> Text(st.error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> Text("Waiting for messages…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Text(stringResource(R.string.chat_waiting), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -96,7 +98,7 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
 fun LiveChatPanel(vm: WatchViewModel, onClose: () -> Unit) {
     val ctrl by vm.liveChat.collectAsState()
     val chat = ctrl ?: return
-    PanelScaffold("Live chat", onClose = onClose) { LiveChatContent(chat) }
+    PanelScaffold(stringResource(R.string.chat_title), onClose = onClose) { LiveChatContent(chat) }
 }
 
 @Composable
@@ -114,7 +116,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
     LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0) }
 
     Column(modifier.fillMaxSize()) {
-        ChipRow(listOf("Top chat", "Live chat"), if (st.top) 0 else 1, { chat.setTop(it == 0) }, Modifier.padding(vertical = 6.dp))
+        ChipRow(listOf(stringResource(R.string.chat_top), stringResource(R.string.chat_title)), if (st.top) 0 else 1, { chat.setTop(it == 0) }, Modifier.padding(vertical = 6.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 st.messages.isEmpty() && st.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -136,7 +138,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (signedIn == null) {
-                OutlinedButton(onClick = { actions.openAccount() }, modifier = Modifier.fillMaxWidth()) { Text("Sign in to chat") }
+                OutlinedButton(onClick = { actions.openAccount() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.chat_sign_in)) }
             } else {
                 val send = {
                     val text = draft.trim()
@@ -151,7 +153,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
                 }
                 TextField(
                     value = draft, onValueChange = { if (it.length <= 200) draft = it },
-                    placeholder = { Text("Chat…") }, singleLine = true, shape = RoundedCornerShape(24.dp),
+                    placeholder = { Text(stringResource(R.string.chat_placeholder)) }, singleLine = true, shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
                     modifier = Modifier.weight(1f),
