@@ -113,6 +113,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 
 class ChannelViewModel(private val c: AppContainer, private val url: String) : ViewModel() {
     private val _details = MutableStateFlow<ChannelDetails?>(null)
@@ -227,14 +229,14 @@ fun ChannelScreen(url: String, name: String?) {
             Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Share") }, { menu = false; actions.share(title, details?.url ?: url) }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
-                    DropdownMenuItem({ Text("Open in browser") }, { menu = false; actions.openUrl(details?.url ?: url) }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null) })
-                    DropdownMenuItem({ Text("Copy RSS feed link") }, {
+                    DropdownMenuItem({ Text(stringResource(R.string.action_share)) }, { menu = false; actions.share(title, details?.url ?: url) }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
+                    DropdownMenuItem({ Text(stringResource(R.string.channel_open_browser)) }, { menu = false; actions.openUrl(details?.url ?: url) }, leadingIcon = { Icon(Icons.Outlined.OpenInBrowser, null) })
+                    DropdownMenuItem({ Text(stringResource(R.string.channel_copy_rss)) }, {
                         menu = false
                         val id = details?.id ?: url.substringAfterLast('/')
                         actions.share("$title RSS", "https://www.youtube.com/feeds/videos.xml?channel_id=$id")
                     }, leadingIcon = { Icon(Icons.Outlined.RssFeed, null) })
-                    DropdownMenuItem({ Text(if (isBlocked) "Unblock channel" else "Block channel") }, {
+                    DropdownMenuItem({ Text(if (isBlocked) stringResource(R.string.channel_unblock) else "Block channel") }, {
                         menu = false
                         vm.toggleBlock(title)
                         actions.toast(if (isBlocked) "$title unblocked" else "Videos from $title won't be shown")
@@ -341,7 +343,7 @@ private fun SubscribeButtonWide(subscribed: Boolean, onClick: () -> Unit) {
     FocusSurface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = bg, contentColor = fg, modifier = Modifier.fillMaxWidth().height(40.dp)) {
         Box(contentAlignment = Alignment.Center) {
             androidx.compose.animation.AnimatedContent(subscribed, label = "sub") { s ->
-                Text(if (s) "Subscribed" else "Subscribe", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(if (s) R.string.subscribed else R.string.subscribe), style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -366,7 +368,7 @@ private fun TabContent(vm: ChannelViewModel, tab: ChannelTab, d: ChannelDetails)
     when {
         state.loading && items.isEmpty() -> Column { repeat(4) { if (isShorts) VideoRowSkeleton() else VideoCardSkeleton() } }
         state.error != null && items.isEmpty() -> ErrorState(state.error!!, onRetry = { pager.load(refresh = true) })
-        state.loaded && items.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, "Nothing here", "This channel has no ${tab.name.lowercase()} yet.")
+        state.loaded && items.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, stringResource(R.string.channel_nothing_here), "This channel has no ${tab.name.lowercase()} yet.")
         else -> {
             val columns = when {
                 isShorts -> GridCells.Adaptive(120.dp)
@@ -401,11 +403,11 @@ private fun AboutTab(d: ChannelDetails) {
     val text = rememberRichText(d.description, isHtml = false) { link -> if (!actions.handleLink(link)) actions.openUrl(link) }
     LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp)) {
         item {
-            Text("Description", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.channel_description), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Text(if (d.description.isBlank()) AnnotatedPlaceholder else text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.animateContentSize())
             Spacer(Modifier.height(20.dp))
-            Text("More info", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(R.string.channel_more_info), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             if (d.subscribers >= 0) Text(Format.subscribers(LocalResources.current, d.subscribers), style = MaterialTheme.typography.bodyMedium)
             Text(d.url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.clickable { actions.share(d.name, d.url) }.padding(vertical = 4.dp))
