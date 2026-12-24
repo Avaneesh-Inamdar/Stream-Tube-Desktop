@@ -148,6 +148,9 @@ fn open_pip(cx: &mut App, take_focus: bool) {
         None => (default_bounds(cx), None),
     };
     let opts = WindowOptions {
+        // separate from the main window's "streamtube" id, so Wayland compositor
+        // rules can treat the PiP window differently from the main one
+        app_id: Some("streamtube-pip".into()),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id,
         titlebar: None,
