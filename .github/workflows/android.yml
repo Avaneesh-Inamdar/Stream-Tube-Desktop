@@ -16,6 +16,9 @@ on:
 
 jobs:
   android:
+    # Scheduled workflows are for live tests only; keep the signed-release steps
+    # below unreachable from a schedule event.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

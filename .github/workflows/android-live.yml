@@ -3,12 +3,13 @@ name: Android live tests
 on:
   schedule:
     # Live YouTube tests are deliberately kept out of PR CI (#526), so run
-    # them once a day and keep the network-dependent coverage exercised.
-    - cron: "17 5 * * *"
+    # them twice a week and keep the network-dependent coverage exercised.
+    - cron: "17 6 * * 1,4"
   workflow_dispatch:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   screens:
@@ -29,11 +30,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Run Android tests against live YouTube
+        id: live-tests
         working-directory: Android/StreamTube-Android
         run: |
           chmod +x gradlew
           # Discover every unit test; only the live ones run their network assertions here.
-          ./gradlew testDebugUnitTest -PliveScreens=true -Proborazzi.test.record=true --no-daemon
+          # Retry once so a single upstream/network blip does not fail the scheduled run.
+          if ! ./gradlew testDebugUnitTest -PliveScreens=true -Proborazzi.test.record=true --no-daemon; then
+            echo "::warning::Live YouTube tests failed; retrying once in case of a transient network error"
+            ./gradlew testDebugUnitTest -PliveScreens=true -Proborazzi.test.record=true --no-daemon
+          fi
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -41,3 +47,34 @@ jobs:
           name: android-live-screens
           path: Android/StreamTube-Android/app/screenshots
           if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Open or update live-test failure issue
+        if: failure() && steps.live-tests.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Live Android tests are failing"
+          body="The live YouTube run failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          search="\"$title\" in:title"
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$search" --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi
+
+      - name: Close live-test failure issue after a green run
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Live Android tests are failing"
+          body="Live YouTube tests passed again: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          search="\"$title\" in:title"
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$search" --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -n "$number" ]; then
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "$body"
+          fi
