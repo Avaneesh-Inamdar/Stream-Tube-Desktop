@@ -1326,6 +1326,7 @@ struct SidebarData {
     /// the protected lists only (Watch later, Favorites)
     playlists: Vec<store::LocalPlaylist>,
     subs: Vec<store::Subscription>,
+    profiles: Vec<store::Profile>,
 }
 
 // GPUI copies a cached view's hitboxes into frames that reuse it, but not its
@@ -1505,6 +1506,8 @@ pub struct AppView {
     drawer_open: bool,
     /// sidebar subscriptions list: all channels instead of the first few
     subs_expanded: bool,
+    /// sidebar profile folders the user expanded
+    profile_folders_open: std::collections::HashSet<i64>,
     /// downloads dropdown under the topbar button
     dl_panel: bool,
     _subs: Vec<Subscription>,
@@ -1912,6 +1915,7 @@ impl AppView {
             rebuild_page: false,
             drawer_open: false,
             subs_expanded: false,
+            profile_folders_open: Default::default(),
             dl_panel: false,
             space_down: false,
             _subs: subs,
@@ -3995,6 +3999,7 @@ impl AppView {
                     key,
                     playlists: store::playlists().into_iter().filter(|p| p.protected).collect(),
                     subs: store::subscriptions(),
+                    profiles: store::profiles(),
                 };
                 self.sidebar_cache = Some(d.clone());
                 d
@@ -4159,8 +4164,8 @@ impl AppView {
             .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
             .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
         let incognito = crate::incognito::active();
-        let SidebarData { playlists, subs, .. } = if incognito {
-            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
+        let SidebarData { playlists, subs, profiles, .. } = if incognito {
+            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new(), profiles: Vec::new() }
         } else {
             self.sidebar_data()
         };
@@ -4214,31 +4219,132 @@ impl AppView {
                         cx,
                     )),
             );
-            let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
-            for sub in subs.iter().take(n) {
-                let cid = sub.channel_id.clone();
-                let active = route == Route::Channel(cid.clone());
-                col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
-                    Route::Channel(cid.clone()),
-                    Some((cid, sub.name.clone())),
-                    cx,
-                ));
+            if !profiles.is_empty() {
+                let assigned = |cid: &str| profiles.iter().any(|pr| pr.channels.iter().any(|c| c == cid));
+                for pr in &profiles {
+                    let pid = pr.id;
+                    let open = self.profile_folders_open.contains(&pid);
+                    col = col.child(
+                        div()
+                            .id(SharedString::from(format!("s-pf-{pid}")))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap_2()
+                            .pl_1()
+                            .pr_3()
+                            .h(rems(2.375))
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(p.text)
+                            .hover(move |s| s.bg(p.hover))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("s-pf-toggle-{pid}")))
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(rems(1.5))
+                                    .rounded_md()
+                                    .hover(move |s| s.bg(p.chip))
+                                    .child(icon(if open { "chevron-down" } else { "chevron-right" }).size_4().text_color(p.text2))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if !this.profile_folders_open.remove(&pid) {
+                                            this.profile_folders_open.insert(pid);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(div().flex_none().size(px(10.)).rounded_full().bg(rgb(pr.color)))
+                            .child(div().flex_1().min_w_0().truncate().child(pr.name.clone()))
+                            .child(div().flex_none().text_xs().text_color(p.text2).child(pr.channels.len().to_string()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.profile_folders_open.remove(&pid) {
+                                    this.profile_folders_open.insert(pid);
+                                }
+                                cx.notify();
+                            })),
+                    );
+                    if open {
+                        for sub in subs.iter().filter(|s| pr.channels.contains(&s.channel_id)) {
+                            let cid = sub.channel_id.clone();
+                            let active = route == Route::Channel(cid.clone());
+                            col = col.child(div().pl_3().child(Self::bind_sidebar_nav(
+                                row(SharedString::from(format!("s-pf-{pid}-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                                Route::Channel(cid.clone()),
+                                Some((cid, sub.name.clone())),
+                                cx,
+                            )));
+                        }
+                        for cid in pr.channels.iter().filter(|c| !subs.iter().any(|s| &s.channel_id == *c)) {
+                            let active = route == Route::Channel(cid.clone());
+                            col = col.child(div().pl_3().child(Self::bind_sidebar_nav(
+                                row(SharedString::from(format!("s-pf-{pid}-{cid}")), avatar(None, px(24.), cid, cx), cid.clone(), active),
+                                Route::Channel(cid.clone()),
+                                None,
+                                cx,
+                            )));
+                        }
+                    }
+                }
+                let flat: Vec<&store::Subscription> = subs.iter().filter(|s| !assigned(&s.channel_id)).collect();
+                let n = if self.subs_expanded { flat.len() } else { flat.len().min(SHOWN) };
+                for sub in flat.iter().take(n) {
+                    let cid = sub.channel_id.clone();
+                    let active = route == Route::Channel(cid.clone());
+                    col = col.child(Self::bind_sidebar_nav(
+                        row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                        Route::Channel(cid.clone()),
+                        Some((cid, sub.name.clone())),
+                        cx,
+                    ));
+                }
+                if flat.len() > SHOWN {
+                    let expanded = self.subs_expanded;
+                    col = col.child(
+                        row(
+                            "s-subs-more".into(),
+                            icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
+                            if expanded { t("Show fewer").into() } else { tf!("Show {0} more", flat.len() - SHOWN) },
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.subs_expanded ^= true;
+                            cx.notify();
+                        })),
+                    );
+                }
             }
-            if subs.len() > SHOWN {
-                let expanded = self.subs_expanded;
-                col = col.child(
-                    row(
-                        "s-subs-more".into(),
-                        icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
-                        if expanded { t("Show fewer").into() } else { tf!("Show {0} more", subs.len() - SHOWN) },
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.subs_expanded ^= true;
-                        cx.notify();
-                    })),
-                );
+            if profiles.is_empty() {
+                let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
+                for sub in subs.iter().take(n) {
+                    let cid = sub.channel_id.clone();
+                    let active = route == Route::Channel(cid.clone());
+                    col = col.child(Self::bind_sidebar_nav(
+                        row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                        Route::Channel(cid.clone()),
+                        Some((cid, sub.name.clone())),
+                        cx,
+                    ));
+                }
+                if subs.len() > SHOWN {
+                    let expanded = self.subs_expanded;
+                    col = col.child(
+                        row(
+                            "s-subs-more".into(),
+                            icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
+                            if expanded { t("Show fewer").into() } else { tf!("Show {0} more", subs.len() - SHOWN) },
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.subs_expanded ^= true;
+                            cx.notify();
+                        })),
+                    );
+                }
             }
         }
         if !s.hide_explore {

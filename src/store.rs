@@ -910,22 +910,31 @@ pub fn profiles() -> Vec<Profile> {
 pub fn create_profile(name: &str, color: u32) -> i64 {
     let conn = db().lock();
     let _ = conn.execute("INSERT INTO profiles(name, color) VALUES (?1, ?2)", params![name, color as i64]);
-    conn.last_insert_rowid()
+    let id = conn.last_insert_rowid();
+    drop(conn);
+    bump_generation();
+    id
 }
 
 pub fn delete_profile(id: i64) {
-    let conn = db().lock();
-    let _ = conn.execute("DELETE FROM profiles WHERE id=?1", [id]);
-    let _ = conn.execute("DELETE FROM profile_channels WHERE profile_id=?1", [id]);
+    {
+        let conn = db().lock();
+        let _ = conn.execute("DELETE FROM profiles WHERE id=?1", [id]);
+        let _ = conn.execute("DELETE FROM profile_channels WHERE profile_id=?1", [id]);
+    }
+    bump_generation();
 }
 
 pub fn set_profile_channel(profile_id: i64, channel_id: &str, member: bool) {
-    let conn = db().lock();
-    let _ = if member {
-        conn.execute("INSERT OR IGNORE INTO profile_channels VALUES (?1, ?2)", params![profile_id, channel_id])
-    } else {
-        conn.execute("DELETE FROM profile_channels WHERE profile_id=?1 AND channel_id=?2", params![profile_id, channel_id])
-    };
+    {
+        let conn = db().lock();
+        let _ = if member {
+            conn.execute("INSERT OR IGNORE INTO profile_channels VALUES (?1, ?2)", params![profile_id, channel_id])
+        } else {
+            conn.execute("DELETE FROM profile_channels WHERE profile_id=?1 AND channel_id=?2", params![profile_id, channel_id])
+        };
+    }
+    bump_generation();
 }
 
 // ───────────────────────── feed cache ─────────────────────────
