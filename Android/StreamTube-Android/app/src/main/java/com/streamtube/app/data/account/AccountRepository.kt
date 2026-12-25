@@ -33,6 +33,20 @@ import java.security.SecureRandom
 @Serializable
 data class AccountInfo(val name: String, val handle: String? = null, val avatar: String? = null)
 
+/** A YouTube channel (the Google account's own channel or a brand account) on a web session. */
+data class WebChannel(
+    val name: String,
+    val handle: String? = null,
+    val avatar: String? = null,
+    /** Null for the Google account's own (personal) channel; numeric page id for a brand account. */
+    val pageId: String? = null,
+    val byline: String? = null,
+    val hasChannel: Boolean = true,
+    val isSelected: Boolean = false,
+) {
+    val isBrandAccount: Boolean get() = pageId != null
+}
+
 /** A code for the user to approve at youtube.com/activate. */
 class DeviceCode(val deviceCode: String, val userCode: String, val intervalSec: Int, val expiresInSec: Int) {
     /** The activation page with the code already filled in. */
@@ -49,7 +63,12 @@ sealed interface PollResult {
 private data class TvSession(val accessToken: String, val refreshToken: String, val expiresAt: Long, val account: AccountInfo)
 
 @Serializable
-private data class WebSession(val cookies: Map<String, String>, val pageId: String? = null, val account: AccountInfo)
+private data class WebSession(
+    val cookies: Map<String, String>,
+    val pageId: String? = null,
+    val account: AccountInfo,
+    val sessionIndex: Int = 0,
+)
 
 @Serializable
 private data class Stored(val tv: TvSession? = null, val web: WebSession? = null)
@@ -73,6 +92,10 @@ class AccountRepository(private val store: SecureStore) {
     /** The browser session's account, or null when not connected. */
     val web: StateFlow<AccountInfo?> = _web.asStateFlow()
 
+    private val _webPageId = MutableStateFlow(stored.web?.pageId)
+    /** Active brand account page id for the browser session, or null for the main account. */
+    val webPageId: StateFlow<String?> = _webPageId.asStateFlow()
+
     val signedIn: Boolean get() = _tv.value != null || _web.value != null
 
     /** The account to show: the browser session's, else the TV sign-in's. */
@@ -89,6 +112,7 @@ class AccountRepository(private val store: SecureStore) {
         runCatching { store.write(if (s.tv == null && s.web == null) null else InnerTube.json.encodeToString(Stored.serializer(), s)) }
         _tv.value = s.tv?.account
         _web.value = s.web?.account
+        _webPageId.value = s.web?.pageId
     }
 
     // ─────────────── TV sign-in (device flow) ───────────────
@@ -168,7 +192,8 @@ class AccountRepository(private val store: SecureStore) {
         val r = InnerTube.call("account/accounts_list", InnerTube.Client.TV, InnerTubeAuth.Bearer(token)) {
             putJsonObject("accountReadMask") { put("returnOwner", true) }
         }
-        val item = J.find(r, "accountItem") ?: J.find(r, "accountItemRenderer") ?: r
+        val items = J.findAll(r, "accountItem") + J.findAll(r, "accountItemRenderer")
+        val item = items.firstOrNull { J.bool(it["isSelected"]) == true } ?: items.firstOrNull() ?: r
         return AccountInfo(
             name = J.optText(item["accountName"]) ?: "YouTube account",
             handle = J.optText(item["channelHandle"]),
@@ -178,20 +203,50 @@ class AccountRepository(private val store: SecureStore) {
 
     // ─────────────── browser session (youtube.com cookies) ───────────────
 
-    fun webAuth(): InnerTubeAuth.Cookies? = stored.web?.let { InnerTubeAuth.Cookies(it.cookies, it.pageId) }
+    fun webAuth(): InnerTubeAuth.Cookies? = stored.web?.let { InnerTubeAuth.Cookies(it.cookies, it.pageId, it.sessionIndex) }
+
+    /** Lists the main account and brand accounts reachable with [cookies]. */
+    suspend fun listWebChannels(cookies: Map<String, String>, sessionIndex: Int = 0): List<WebChannel> {
+        require(hasLogin(cookies)) { "These cookies aren't from a signed-in YouTube session." }
+        // Omit pageId so YouTube lists every channel owned by the Google account, not just the active brand.
+        val auth = InnerTubeAuth.Cookies(cookies, pageId = null, sessionIndex = sessionIndex.coerceAtLeast(0))
+        val r = InnerTube.call("account/accounts_list", InnerTube.Client.WEB, auth) {}
+        return parseWebChannels(r)
+    }
+
+    /** Lists channels for the currently stored browser session. */
+    suspend fun listWebChannels(): List<WebChannel> {
+        val session = lock.withLock { stored.web } ?: throw IOException("Not signed in with Google")
+        return listWebChannels(session.cookies, session.sessionIndex)
+    }
+
+    /** Switches the stored browser session to [channel] (main account when pageId is null). */
+    suspend fun switchWebChannel(channel: WebChannel): AccountInfo {
+        require(channel.pageId == null || InnerTube.isValidPageId(channel.pageId)) { "Invalid YouTube page ID" }
+        val current = lock.withLock { stored.web } ?: throw IOException("Not signed in with Google")
+        if (current.pageId == channel.pageId) return current.account
+        return connectWeb(current.cookies, channel.pageId, current.sessionIndex, fallback = channel)
+    }
 
     /** Checks a set of youtube.com cookies belongs to a signed-in account, then keeps them. */
-    suspend fun connectWeb(cookies: Map<String, String>, pageId: String?): AccountInfo {
+    suspend fun connectWeb(
+        cookies: Map<String, String>,
+        pageId: String?,
+        sessionIndex: Int = 0,
+        fallback: WebChannel? = null,
+    ): AccountInfo {
         require(hasLogin(cookies)) { "These cookies aren't from a signed-in YouTube session." }
-        val auth = InnerTubeAuth.Cookies(cookies, pageId)
+        val validId = pageId?.takeIf { InnerTube.isValidPageId(it) }
+        val slot = sessionIndex.coerceAtLeast(0)
+        val auth = InnerTubeAuth.Cookies(cookies, validId, slot)
         val r = InnerTube.call("account/account_menu", InnerTube.Client.WEB, auth) {}
         val header = J.find(r, "activeAccountHeaderRenderer") ?: throw IOException("YouTube didn't accept the session")
         val account = AccountInfo(
-            name = J.optText(header["accountName"]) ?: J.optText(header["channelHandle"]) ?: throw IOException("Not signed in"),
-            handle = J.optText(header["channelHandle"]),
-            avatar = J.bestThumb(header["accountPhoto"]),
+            name = J.optText(header["accountName"]) ?: fallback?.name ?: J.optText(header["channelHandle"]) ?: throw IOException("Not signed in"),
+            handle = J.optText(header["channelHandle"]) ?: fallback?.handle,
+            avatar = J.bestThumb(header["accountPhoto"]) ?: fallback?.avatar,
         )
-        lock.withLock { save(stored.copy(web = WebSession(cookies, pageId, account))) }
+        lock.withLock { save(stored.copy(web = WebSession(cookies, validId, account, slot))) }
         return account
     }
 
@@ -333,6 +388,12 @@ class AccountRepository(private val store: SecureStore) {
                 if (tv != null) header("Authorization", "Bearer ${tv.token}").header("User-Agent", InnerTube.TV_UA)
                 else if (web != null) {
                     header("Cookie", web.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
+                    InnerTube.sapisidHash(web.cookies)?.let { header("Authorization", it) }
+                    header("Origin", InnerTube.ORIGIN)
+                    header("X-Origin", InnerTube.ORIGIN)
+                    header("Referer", "${InnerTube.ORIGIN}/")
+                    header("X-Goog-AuthUser", web.sessionIndex.coerceAtLeast(0).toString())
+                    web.pageId?.takeIf { InnerTube.isValidPageId(it) }?.let { header("X-Goog-PageId", it) }
                     header("User-Agent", Http.BROWSER_UA)
                 }
             }
@@ -377,6 +438,77 @@ class AccountRepository(private val store: SecureStore) {
 
         fun hasLogin(c: Map<String, String>) =
             (c.containsKey("SAPISID") || c.containsKey("__Secure-3PAPISID")) && (c.containsKey("SID") || c.containsKey("__Secure-3PSID"))
+
+        /** Parses YouTube's `account/accounts_list` response into selectable channels for the active Google login. */
+        internal fun parseWebChannels(r: JsonObject): List<WebChannel> {
+            data class ListedChannel(val login: String?, val channel: WebChannel)
+
+            val items = J.findAll(r, "accountItem") + J.findAll(r, "accountItemRenderer")
+            val listed = items.mapNotNull { item ->
+                if (J.bool(item["isDisabled"]) == true) return@mapNotNull null
+                val tokens = J.arr(J.at(item, "/serviceEndpoint/selectActiveIdentityEndpoint/supportedTokens"))
+                if (tokens.isEmpty()) return@mapNotNull null
+                val name = J.optText(item["accountName"]) ?: return@mapNotNull null
+                val rawPageId = tokens.firstNotNullOfOrNull { J.s(it, "/pageIdToken/pageId") }?.trim()
+                if (rawPageId != null && !InnerTube.isValidPageId(rawPageId)) return@mapNotNull null
+                val login = tokens.firstNotNullOfOrNull { J.s(it, "/datasyncIdToken/datasyncIdToken") }
+                    ?.let { d ->
+                        val parts = d.split("||")
+                        parts.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: parts.getOrNull(0)?.takeIf { it.isNotEmpty() }
+                    }
+                val hasChannel = J.bool(item["hasChannel"])
+                    ?: tokens.firstNotNullOfOrNull { J.bool(J.at(it, "/accountStateToken/hasChannel")) }
+                    ?: true
+                val byline = J.optText(item["accountByline"])
+                val handle = J.optText(item["channelHandle"]) ?: byline?.takeIf { it.startsWith("@") }
+                val avatar = J.bestThumb(item["accountPhoto"])
+                val isSelected = J.bool(item["isSelected"]) == true
+                ListedChannel(
+                    login = login,
+                    channel = WebChannel(
+                        name = name,
+                        handle = handle,
+                        avatar = avatar,
+                        pageId = rawPageId,
+                        byline = byline,
+                        hasChannel = hasChannel,
+                        isSelected = isSelected,
+                    ),
+                )
+            }
+
+            val seenPageIds = HashSet<String>()
+            val ownCandidates = listed.filter { it.channel.pageId == null }
+            if (ownCandidates.isNotEmpty()) {
+                val own = ownCandidates.firstOrNull { it.channel.isSelected } ?: ownCandidates.first()
+                val singleAccount = ownCandidates.size == 1
+                val out = ArrayList<WebChannel>()
+                out += own.channel
+                for (entry in listed) {
+                    val pageId = entry.channel.pageId ?: continue
+                    val belongs = when {
+                        own.login != null && entry.login != null -> entry.login == own.login
+                        else -> singleAccount
+                    }
+                    if (belongs && seenPageIds.add(pageId)) out += entry.channel
+                }
+                return out.sortedByDescending { it.hasChannel }
+            }
+
+            if (listed.isEmpty()) return emptyList()
+            val selectedLogin = listed.firstOrNull { it.channel.isSelected }?.login
+            val distinctLogins = listed.mapNotNull { it.login }.distinct()
+            val targetLogin = selectedLogin
+                ?: distinctLogins.singleOrNull()
+                ?: if (distinctLogins.isEmpty()) null else return emptyList()
+            return listed
+                .filter { entry ->
+                    val pageId = entry.channel.pageId ?: return@filter false
+                    (targetLogin == null || entry.login == null || entry.login == targetLogin) && seenPageIds.add(pageId)
+                }
+                .map { it.channel }
+                .sortedByDescending { it.hasChannel }
+        }
 
         /** The queries of a suggestqueries answer: `["", [["query", 0, …], …], …]`, possibly behind a JSONP wrapper. */
         internal fun parseSuggestions(text: String): List<String> {
