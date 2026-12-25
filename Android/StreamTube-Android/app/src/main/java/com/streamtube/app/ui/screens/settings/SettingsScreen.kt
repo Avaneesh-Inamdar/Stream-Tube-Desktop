@@ -115,6 +115,8 @@ import com.streamtube.app.data.prefs.SegmentAction
 import com.streamtube.app.data.services.SponsorBlock
 import com.streamtube.app.ui.AppActions
 import com.streamtube.app.ui.LocalActions
+import com.streamtube.app.ui.descriptionRes
+import com.streamtube.app.ui.labelRes
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.components.AppLogo
@@ -424,8 +426,8 @@ private fun sponsorBlockItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
     )
     SbCategory.entries.forEach { cat ->
         items += PrefItem.Choice(
-            cat.label, actions.map { it.label }, actions.indexOf(s.sbAction(cat)),
-            summary = s.sbAction(cat).label, description = cat.description, enabled = s.sbEnabled,
+            e.context.getString(cat.labelRes()), actions.map { e.context.getString(it.labelRes()) }, actions.indexOf(s.sbAction(cat)),
+            summary = e.context.getString(s.sbAction(cat).labelRes()), description = e.context.getString(cat.descriptionRes()), enabled = s.sbEnabled,
             leading = Color(cat.color),
         ) { e.scope.launch { e.c.settings.setSbAction(cat, actions[it]) } }
     }

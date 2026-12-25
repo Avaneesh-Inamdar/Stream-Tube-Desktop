@@ -98,6 +98,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
+import com.streamtube.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -106,6 +109,7 @@ import androidx.compose.ui.unit.sp
 import com.streamtube.app.player.PlayerManager
 import com.streamtube.app.player.PlayerState
 import com.streamtube.app.ui.FocusSurface
+import com.streamtube.app.ui.labelRes
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.util.Format
 import com.streamtube.app.util.speed
@@ -151,6 +155,7 @@ fun PlayerControls(
     val settings = LocalSettings.current
     val progress by manager.progress.collectAsState()
     val context = LocalContext.current
+    val resources = LocalResources.current
     var visible by remember { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) }
     var scrubMs by remember { mutableStateOf<Long?>(null) }
@@ -161,6 +166,7 @@ fun PlayerControls(
     val latestHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var swipe by remember { mutableStateOf<Pair<ImageVector, Float>?>(null) }
     val step = settings.doubleTapSeekSec
+    val autoplayLabel = stringResource(R.string.player_autoplay)
 
     // Auto-hide while playing.
     LaunchedEffect(visible, interaction, state.isPlaying, scrubMs) {
@@ -351,7 +357,7 @@ fun PlayerControls(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.padding(6.dp)) {
-                        CircleButton(Icons.Rounded.KeyboardArrowDown, "Minimize", 40.dp) { if (fullscreen) onToggleFullscreen() else onCollapse() }
+                        CircleButton(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.player_minimize), 40.dp) { if (fullscreen) onToggleFullscreen() else onCollapse() }
                     }
                     if (fullscreen && settings.showTitleInPlayer) {
                         Column(Modifier.weight(1f).padding(start = 4.dp).clip(RoundedCornerShape(8.dp)).clickable { interaction++; onTitleClick() }.padding(horizontal = 4.dp, vertical = 2.dp)) {
@@ -370,7 +376,7 @@ fun PlayerControls(
                             onCheckedChange = { on ->
                                 interaction++
                                 uiScope.launch { container.settings.set(com.streamtube.app.data.prefs.K.autoplayNext, on) }
-                                appActions.toast(if (on) "Autoplay is on" else "Autoplay is off")
+                                appActions.toast(if (on) resources.getString(R.string.player_autoplay_on) else resources.getString(R.string.player_autoplay_off))
                             },
                             thumbContent = {
                                 Icon(if (settings.autoplayNext) Icons.Filled.PlayArrow else Icons.Filled.Pause, null, Modifier.size(14.dp))
@@ -380,29 +386,29 @@ fun PlayerControls(
                                 uncheckedTrackColor = Color.White.copy(alpha = 0.2f), uncheckedThumbColor = Color.White.copy(alpha = 0.9f),
                                 uncheckedIconColor = Color.Black, uncheckedBorderColor = Color.Transparent,
                             ),
-                            modifier = Modifier.scale(0.72f).semantics { contentDescription = "Autoplay" },
+                            modifier = Modifier.scale(0.72f).semantics { contentDescription = autoplayLabel },
                         )
                     }
                     IconButton(onClick = {
                         interaction++
                         when {
-                            state.captions.isEmpty() -> appActions.toast("Captions aren't available for this video")
+                            state.captions.isEmpty() -> appActions.toast(resources.getString(R.string.player_captions_unavailable))
                             state.selectedCaption != null -> manager.selectCaption(null)
                             else -> manager.selectCaption(state.captions.firstOrNull { it.language?.startsWith(java.util.Locale.getDefault().language) == true }?.id ?: state.captions.first().id)
                         }
                     }, modifier = Modifier.size(40.dp)) {
                         Icon(
-                            if (state.selectedCaption != null) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaptionOff, "Captions",
+                            if (state.selectedCaption != null) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaptionOff, stringResource(R.string.player_captions),
                             tint = Color.White.copy(alpha = if (state.captions.isEmpty()) 0.5f else 1f), modifier = Modifier.size(22.dp),
                         )
                     }
-                    IconButton(onClick = { interaction++; onOpenSettings() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.Settings, "Settings", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                    IconButton(onClick = { interaction++; onOpenSettings() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.Settings, stringResource(R.string.action_settings), tint = Color.White, modifier = Modifier.size(22.dp)) }
                     }
                 }
 
                 // Center row
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 56.dp else 36.dp)) {
-                    CircleButton(Icons.Rounded.SkipPrevious, "Previous", 52.dp, enabled = state.hasPrevious || progress.positionMs > 3000) { manager.previous(); interaction++ }
+                    CircleButton(Icons.Rounded.SkipPrevious, stringResource(R.string.player_previous), 52.dp, enabled = state.hasPrevious || progress.positionMs > 3000) { manager.previous(); interaction++ }
                     Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
                         if (state.buffering || state.loading) {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
@@ -416,13 +422,13 @@ fun PlayerControls(
                                 ) { s ->
                                     Icon(
                                         when (s) { 2 -> Icons.Rounded.Replay; 1 -> Icons.Rounded.Pause; else -> Icons.Rounded.PlayArrow },
-                                        if (s == 1) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(44.dp),
+                                        if (s == 1) stringResource(R.string.player_pause) else stringResource(R.string.player_play), tint = Color.White, modifier = Modifier.size(44.dp),
                                     )
                                 }
                             }
                         }
                     }
-                    CircleButton(Icons.Rounded.SkipNext, "Next", 52.dp, enabled = state.hasNext) { manager.next(); interaction++ }
+                    CircleButton(Icons.Rounded.SkipNext, stringResource(R.string.player_next), 52.dp, enabled = state.hasNext) { manager.next(); interaction++ }
                 }
 
                 // Bottom row: time, chapter, fullscreen (fullscreen icon pinned to the right)
@@ -437,7 +443,7 @@ fun PlayerControls(
                             val live = state.current?.isLive == true
                             if (live) {
                                 Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFCC0000)).padding(horizontal = 6.dp, vertical = 2.dp)) {
-                                    Text("LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.meta_live_badge), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             } else {
                                 Text(
@@ -457,7 +463,7 @@ fun PlayerControls(
                             }
                         }
                         Box(Modifier.padding(end = 4.dp)) {
-                            CircleButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Fullscreen", 40.dp) { interaction++; onToggleFullscreen() }
+                            CircleButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, stringResource(R.string.player_fullscreen), 40.dp) { interaction++; onToggleFullscreen() }
                         }
                     }
                     if (fullscreen && state.current?.isLive != true) {
@@ -515,7 +521,12 @@ fun PlayerControls(
                 Row(Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(Color(seg?.category?.color ?: 0xFF00D400)))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (seg?.isHighlight == true) "Skip to highlight" else "Skip ${seg?.category?.label?.lowercase() ?: "segment"}", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    val categoryLabel = if (seg != null) stringResource(seg.category.labelRes()) else stringResource(R.string.sb_category_sponsor)
+                    Text(
+                        if (seg?.isHighlight == true) stringResource(R.string.player_skip_highlight)
+                        else stringResource(R.string.player_skip_segment, categoryLabel.lowercase(java.util.Locale.ROOT)),
+                        fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    )
                     Icon(Icons.Rounded.KeyboardDoubleArrowRight, null, Modifier.size(20.dp))
                 }
             }
@@ -526,7 +537,7 @@ fun PlayerControls(
             Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = { manager.retry() }) { Text("Retry", color = Color.White, fontWeight = FontWeight.SemiBold) }
+                TextButton(onClick = { manager.retry() }) { Text(stringResource(R.string.player_retry), color = Color.White, fontWeight = FontWeight.SemiBold) }
             }
         }
     }
@@ -539,7 +550,7 @@ private fun SeekRipple(seconds: Int, forward: Boolean) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Chevrons(forward)
             Spacer(Modifier.height(4.dp))
-            Text("$seconds seconds", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(stringResource(R.string.player_seconds, seconds), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

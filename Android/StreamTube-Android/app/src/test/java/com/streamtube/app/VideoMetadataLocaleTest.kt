@@ -3,6 +3,7 @@ package com.streamtube.app
 import android.content.Context
 import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
+import com.streamtube.app.R
 import com.streamtube.app.data.innertube.J
 import com.streamtube.app.util.Format
 import org.junit.Assert.assertEquals
@@ -26,6 +27,21 @@ class VideoMetadataLocaleTest {
         assertEquals("999", Format.compact(ru, 999))
         assertEquals("", Format.compact(ru, -1))
         assertEquals("2147483651 видео", Format.videos(ru, 2_147_483_651L))
+    }
+
+    @Test fun russianLibraryAndWatchStringsAreTranslated() {
+        val ru = resources("ru")
+        assertEquals("История", ru.getString(R.string.library_history))
+        assertEquals("Управление аккаунтом", ru.getString(R.string.library_manage_account))
+        assertEquals("Подписаться", ru.getString(R.string.action_subscribe))
+        assertEquals("Посмотреть позже", ru.getString(R.string.playlist_watch_later))
+        assertEquals("Поделиться", ru.getString(R.string.watch_share))
+        assertEquals("Ещё видео", ru.getString(R.string.watch_more_videos))
+        assertEquals("Сохранить", ru.getString(R.string.watch_save))
+        assertEquals("Комментарии", ru.getString(R.string.watch_comments))
+        assertEquals("Полный экран", ru.getString(R.string.player_fullscreen))
+        assertEquals("Реклама", ru.getString(R.string.sb_category_sponsor))
+        assertEquals("Пропускать автоматически", ru.getString(R.string.sb_action_skip))
     }
 
     @Test fun countersUseTheAppLocale() {
