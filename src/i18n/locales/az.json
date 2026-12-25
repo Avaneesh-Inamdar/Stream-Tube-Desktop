@@ -292,7 +292,7 @@
   "Installed. Joins the video and audio of downloads above 360p": "Qurulmuşdur. 360p-dən yuxarı endirilənlər üçün video və audionu birləşdirir",
   "Needed to join video and audio above 360p. Stream Tube can fetch it for you": "360p-dən yuxarı video və audio-ya qoşulmaq üçün lazımdır. Stream Tube onu sizin üçün əldə edə bilər",
   "Import": "_İdxal Et",
-  "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup": "Takeout, NewPipe, FreeTube, OPML və ya Stream Tube zəmanət nüsxəsi",
+  "Takeout, NewPipe, FreeTube, PocketTube, OPML or Stream Tube backup": "Takeout, NewPipe, FreeTube, PocketTube, OPML və ya Stream Tube zəmanət nüsxəsi",
   "Choose file…": "Fayl seç…",
   "Export full backup": "Tam zəng yaddaşını ixrac et",
   "Export subscriptions (NewPipe JSON)": "İxrac et",

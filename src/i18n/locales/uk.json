@@ -292,7 +292,7 @@
   "Installed. Joins the video and audio of downloads above 360p": "Встановлено. Об’ єднує відео і аудіо звантажень з роздільною здатністю вище 360p",
   "Needed to join video and audio above 360p. Stream Tube can fetch it for you": "Потрібний для об’ єднання відео і аудіо з роздільною здатністю понад 360p. Stream Tube може отримати його за вас",
   "Import": "Імпортувати",
-  "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup": "Резервне копіювання Takeout, NewPipe, FreeTube, OPML або Stream Tube",
+  "Takeout, NewPipe, FreeTube, PocketTube, OPML or Stream Tube backup": "Резервне копіювання Takeout, NewPipe, FreeTube, PocketTube, OPML або Stream Tube",
   "Choose file…": "Вибрати файл…",
   "Export full backup": "Експортувати повний резерв",
   "Export subscriptions (NewPipe JSON)": "Експортувати підписки (NewPipe JSON)",
