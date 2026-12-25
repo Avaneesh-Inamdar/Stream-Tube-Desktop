@@ -504,6 +504,32 @@ fn normalize_settings(s: &mut Settings) {
     }
 }
 
+/// Settings a backup may bring over the ones in use. Fields it leaves out keep
+/// the current value, and executable paths, servers and account ids are never
+/// taken from a file.
+pub(crate) fn settings_for_import(backup: &serde_json::Value, current: &Settings) -> Settings {
+    let mut merged = serde_json::to_value(current).unwrap_or_default();
+    if let (Some(dst), Some(src)) = (merged.as_object_mut(), backup.as_object()) {
+        for (k, v) in src {
+            if matches!(
+                k.as_str(),
+                "ytdlp_path" | "external_player" | "proxy" | "sponsorblock_server" | "sb_user_id" | "download_dir" | "download_dir_chosen"
+            ) || !dst.contains_key(k)
+            {
+                continue;
+            }
+            let mut one = serde_json::Map::new();
+            one.insert(k.clone(), v.clone());
+            if serde_json::from_value::<Settings>(serde_json::Value::Object(one)).is_ok() {
+                dst.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    let mut s = settings_from_value(merged);
+    normalize_settings(&mut s);
+    s
+}
+
 pub fn settings_snapshot() -> Arc<Settings> {
     settings_lock().read().clone()
 }
