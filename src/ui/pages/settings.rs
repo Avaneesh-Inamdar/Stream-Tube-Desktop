@@ -462,6 +462,7 @@ impl SettingsPage {
                     .py_3()
                     .cursor_pointer()
                     .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .child(touch::drag_as_mouse())
                     .child(
                         div()
                             .relative()

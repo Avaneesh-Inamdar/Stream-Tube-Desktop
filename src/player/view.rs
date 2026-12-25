@@ -7,7 +7,7 @@ use crate::api::services;
 use crate::store;
 use crate::ui::app::{Route, UiState, navigate, open_menu};
 use crate::ui::cards::download_menu_items;
-use crate::ui::{icon, icon_button, pal};
+use crate::ui::{icon, icon_button, pal, touch};
 use gpui_kit::*;
 use gpui_kit::prelude::*;
 use std::cell::Cell;
@@ -388,6 +388,18 @@ pub struct PlayerView {
     /// only slides out then, like YouTube's
     vol_hover: bool,
     last_click: Option<Instant>,
+    /// the last tap on the video: when, and on which side (see `tap_side`)
+    last_tap: Option<(Instant, i8)>,
+    /// the video was tapped, and the mouse hasn't moved since: the big play button shows
+    /// with the controls
+    touched: bool,
+    /// a tap put the controls away, also while paused
+    tapped_away: bool,
+    /// the finger's pan over the video, and whether it is kept from the page
+    pan: touch::Pan,
+    pan_kept: bool,
+    /// a finger held on the video plays it at 2x
+    hold_boosted: bool,
     /// left button held on the video; after a moment it plays at 2x
     press: Option<Instant>,
     press_boosted: bool,
@@ -434,6 +446,12 @@ impl PlayerView {
             drag_align: None,
             vol_hover: false,
             last_click: None,
+            last_tap: None,
+            touched: false,
+            tapped_away: false,
+            pan: touch::Pan::default(),
+            pan_kept: false,
+            hold_boosted: false,
             press: None,
             press_boosted: false,
             pip_press: None,
@@ -449,6 +467,7 @@ impl PlayerView {
     fn poke(&mut self, cx: &mut Context<Self>) {
         let hide = Duration::from_millis(store::settings_snapshot().controls_hide_ms.max(800));
         self.show_until = Instant::now() + hide;
+        self.tapped_away = false;
         cx.notify();
         let until = self.show_until;
         cx.spawn(async move |this, cx| {
@@ -491,7 +510,80 @@ impl PlayerView {
     }
 
     fn controls_visible(&self, paused: bool) -> bool {
-        paused || self.menu.is_some() || self.drag_seek.is_some() || Instant::now() < self.show_until
+        paused && !self.tapped_away || self.menu.is_some() || self.drag_seek.is_some() || Instant::now() < self.show_until
+    }
+
+    /// A tap on the video shows or hides the controls at once, and tapping a side twice
+    /// (or more) skips 10 seconds each time.
+    fn tap(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        self.touched = true;
+        let side = tap_side(Self::frac_in(self.root_bounds.get(), x));
+        let now = Instant::now();
+        let again = self.last_tap.is_some_and(|(at, before)| before == side && now.duration_since(at) < DOUBLE_TAP);
+        self.last_tap = Some((now, side));
+        if side != 0 && again {
+            self.player.update(cx, |p, cx| p.seek_by_with_feedback(f64::from(side) * 10., cx));
+        } else {
+            self.toggle_controls(cx);
+        }
+    }
+
+    fn toggle_controls(&mut self, cx: &mut Context<Self>) {
+        if self.controls_visible(self.player.read(cx).paused) {
+            self.tapped_away = true;
+            self.show_until = Instant::now();
+            cx.notify();
+        } else {
+            self.poke(cx);
+        }
+    }
+
+    /// Swiping up on the video fills the screen with it. Swiping down leaves full screen,
+    /// or shrinks the video to the miniplayer; with the page scrolled past the video's
+    /// top it scrolls back up instead. A sideways pan does nothing.
+    fn pan_video(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ui = *cx.global::<UiState>();
+        if ev.source != ScrollSource::Touch || ui.shorts {
+            return;
+        }
+        if self.menu.is_some() {
+            cx.stop_propagation();
+            return;
+        }
+        if ev.touch_phase == TouchPhase::Started {
+            let page_top = cx.global::<crate::ui::slot::PageClip>().0.get().map_or(px(0.), |b| b.top());
+            let whole = self.root_bounds.get().top() >= page_top - px(1.);
+            self.pan_kept = ui.fullscreen || whole || touch::is_sideways(ev) || touch::pan_step(ev).y < 0.;
+        }
+        let swipe = self.pan.follow(ev);
+        if !self.pan_kept {
+            return;
+        }
+        cx.stop_propagation();
+        match swipe {
+            Some(touch::Swipe::Up) if !ui.fullscreen => crate::ui::app::toggle_fullscreen(window, cx),
+            Some(touch::Swipe::Down) if ui.fullscreen => crate::ui::app::exit_fullscreen(window, cx),
+            Some(touch::Swipe::Down) => crate::ui::app::open_miniplayer(window, cx),
+            _ => {}
+        }
+    }
+
+    /// Holding a finger on the video plays it at 2x until it lifts.
+    fn hold_video(&mut self, ev: &LongPressEvent, on_video: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match ev.phase {
+            TouchPhase::Started if on_video && self.menu.is_none() => {
+                window.prevent_default();
+                cx.stop_propagation();
+                self.hold_boosted = true;
+                self.player.update(cx, |p, cx| p.start_boost(cx));
+                cx.notify();
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled if std::mem::take(&mut self.hold_boosted) => {
+                self.player.update(cx, |p, _| p.end_boost());
+                cx.notify();
+            }
+            _ => {}
+        }
     }
 
     /// Closes the gear menu if it is open (Esc closes it before leaving the page).
@@ -509,6 +601,31 @@ impl PlayerView {
             self.player.update(cx, |p, _| p.end_boost());
             cx.notify();
         }
+    }
+}
+
+/// Two taps closer together than this are a double tap.
+const DOUBLE_TAP: Duration = Duration::from_millis(300);
+
+/// Which part of the video a tap at `frac` of its width is on: the left third (-1), the
+/// middle (0) or the right third (1).
+fn tap_side(frac: f32) -> i8 {
+    if frac < 1. / 3. {
+        -1
+    } else if frac > 2. / 3. {
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tap_tests {
+    use super::tap_side;
+
+    #[::core::prelude::v1::test]
+    fn the_outer_thirds_skip_and_the_middle_does_not() {
+        assert_eq!([0., 0.3, 0.4, 0.5, 0.6, 0.7, 1.].map(tap_side), [-1, -1, 0, 0, 0, 1, 1]);
     }
 }
 
@@ -819,6 +936,7 @@ impl Render for PlayerView {
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
                 // the button was let go somewhere we didn't see
                 if ev.pressed_button != Some(MouseButton::Left) {
+                    this.touched &= touch::dragging();
                     this.finish_pointer_press(cx);
                     this.pip_press = None;
                 }
@@ -826,6 +944,13 @@ impl Render for PlayerView {
                 // moves the mini player
                 if let Some(origin) = this.pip_press.filter(|_| this.drag_seek.is_none() && !this.drag_vol && !this.drag_speed && this.drag_cap.is_none() && this.drag_align.is_none()) {
                     if (ev.position - origin).magnitude() >= 5. {
+                        #[cfg(windows)]
+                        if this.pip && touch::dragging() {
+                            // the press stays: the picture moves along under the finger
+                            this.pip_moved = true;
+                            crate::ui::pip::move_window(ev.position - origin, window, cx);
+                            return;
+                        }
                         this.pip_press = None;
                         this.pip_moved = true;
                         if this.mini {
@@ -897,12 +1022,32 @@ impl Render for PlayerView {
             )
             .child(surface);
 
-        // click layer: pause / double-click fullscreen
+        let view = cx.entity().downgrade();
+        // click layer: pause / double-click fullscreen, and the touch gestures
         root = root.child(
             div()
                 .id("click-layer")
                 .absolute()
                 .inset_0()
+                // the small players are dragged by the picture, with a finger too
+                .when(mini || pip, |layer| layer.child(touch::drag_as_mouse()))
+                .when(!mini && !pip, |layer| {
+                    layer.on_scroll(cx.listener(Self::pan_video)).child(
+                        canvas(
+                            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                            move |_, hitbox, window, _| {
+                                window.on_mouse_event(move |ev: &LongPressEvent, phase, window, cx| {
+                                    if phase.bubble() {
+                                        let on_video = hitbox.should_handle_scroll(window);
+                                        let _ = view.update(cx, |this, cx| this.hold_video(ev, on_video, window, cx));
+                                    }
+                                });
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                })
                 .when(settings.video_wheel_volume && !mini && !self.pip, |layer| {
                     layer.on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
                         if crate::ui::music::scroll_volume_of(ev, &this.player, cx) {
@@ -956,7 +1101,7 @@ impl Render for PlayerView {
                         crate::ui::app::open_player_menu(ev.position, items, window, cx);
                     }),
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                     // the release that ends a press-and-hold, or a PiP window move, isn't a click
                     this.pip_press = None;
                     if std::mem::take(&mut this.press_boosted) || std::mem::take(&mut this.pip_moved) {
@@ -972,6 +1117,11 @@ impl Render for PlayerView {
                     }
                     if this.mini {
                         return_to_player(&this.player, window, cx);
+                        return;
+                    }
+                    // Shorts pause on a tap, as in YouTube's app
+                    if window.last_input_was_touch() && !cx.global::<UiState>().shorts {
+                        this.tap(ev.position().x, cx);
                         return;
                     }
                     let now = Instant::now();
@@ -1020,6 +1170,7 @@ impl Render for PlayerView {
         }
 
         // loading / error overlays
+        let busy = loading || error.is_some();
         if let Some(e) = error {
             let retry_player = self.player.clone();
             root = root.child(
@@ -1227,6 +1378,31 @@ impl Render for PlayerView {
                             }),
                     );
                 }
+            }
+            if self.touched && !self.pip && !busy {
+                root = root.child(
+                    div().absolute().inset_0().flex().items_center().justify_center().child(
+                        div()
+                            .id("touch-play")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(72.))
+                            .rounded_full()
+                            .bg(hsla(0., 0., 0., 0.5))
+                            .cursor_pointer()
+                            .child(icon(if paused { "play-fill" } else { "pause-fill" }).size(px(36.)).text_color(white()))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.player.update(cx, |p, cx| {
+                                    p.toggle_pause(cx);
+                                    cx.notify();
+                                });
+                                this.poke(cx);
+                            })),
+                    ),
+                );
             }
             root = root.child(self.render_controls(time, duration, ui, window, cx));
         }
@@ -1551,14 +1727,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }
     // the control bar's Miniplayer button
     if !pip && !ui.shorts {
-        items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), |window, cx| {
-            if store::settings_snapshot().pip_always_on_top {
-                crate::ui::app::exit_fullscreen(window, cx);
-                crate::ui::pip::open(cx);
-            } else {
-                crate::ui::app::go_back_keep_playing(window, cx);
-            }
-        }));
+        items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), crate::ui::app::open_miniplayer));
     }
     if !id.is_empty() {
         let id1 = id.clone();
@@ -2360,6 +2529,7 @@ impl PlayerView {
                             .mx_2()
                             .cursor_pointer()
                             .child(canvas(move |b, _, _| vol_b.set(b), |_, _, _, _| {}).absolute().size_full())
+                            .child(touch::drag_as_mouse())
                             .child(
                                 div()
                                     .relative()
@@ -2567,14 +2737,7 @@ impl PlayerView {
                 cx.notify();
             })))
             .when(!self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| {
-                    if store::settings_snapshot().pip_always_on_top {
-                        crate::ui::app::exit_fullscreen(window, cx);
-                        crate::ui::pip::open(cx);
-                    } else {
-                        crate::ui::app::go_back_keep_playing(window, cx);
-                    }
-                }))
+                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| crate::ui::app::open_miniplayer(window, cx)))
             })
             .when(!ui.fullscreen && !self.pip && !narrow, |d| {
                 d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
@@ -2632,6 +2795,8 @@ impl PlayerView {
             .child(
                 div()
                     .id("seek-wrap")
+                    .relative()
+                    .child(touch::drag_as_mouse())
                     .pt(px(12.))
                     .pb(px(8.))
                     .cursor_pointer()
@@ -2663,7 +2828,11 @@ impl PlayerView {
                     // keep clicks on the control row from reaching the click-to-pause layer,
                     // and presses from starting its press-and-hold 2x timer: the row eats
                     // the release, so the layer would think the button is still held
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        // a finger doesn't move over the buttons first, which keeps them up
+                        this.poke(cx);
+                    }))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(left)
                     .child(right),
@@ -2677,6 +2846,10 @@ impl PlayerView {
                 let d = p.duration;
                 p.seek_interactive(f as f64 * d)
             });
+            if touch::dragging() {
+                // no pointer stays over the bar
+                self.hover_frac = None;
+            }
         }
         if std::mem::take(&mut self.drag_vol) {
             self.player.read(cx).save_volume();
@@ -2939,6 +3112,7 @@ impl PlayerView {
                     .items_center()
                     .cursor_pointer()
                     .child(canvas(move |b, _, _| speed_b.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .child(touch::drag_as_mouse())
                     .child(
                         div()
                             .relative()
@@ -3290,6 +3464,7 @@ impl PlayerView {
                             .py_3()
                             .cursor_pointer()
                             .child(canvas(move |b, _, _| align_bounds.set(b), |_, _, _, _| {}).absolute().size_full())
+                            .child(touch::drag_as_mouse())
                             .child(
                                 div()
                                     .relative()
@@ -3334,6 +3509,7 @@ impl PlayerView {
                                 .py_3()
                                 .cursor_pointer()
                                 .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full())
+                                .child(touch::drag_as_mouse())
                                 .child(
                                     div()
                                         .relative()
