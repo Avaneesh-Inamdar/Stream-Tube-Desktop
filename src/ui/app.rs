@@ -391,6 +391,17 @@ pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// The Miniplayer action: the mini player, or the always-on-top window when the
+/// settings ask for it.
+pub fn open_miniplayer(window: &mut Window, cx: &mut App) {
+    if store::settings_snapshot().pip_always_on_top {
+        exit_fullscreen(window, cx);
+        crate::ui::pip::open(cx);
+    } else {
+        go_back_keep_playing(window, cx);
+    }
+}
+
 pub fn toggle_fullscreen(window: &mut Window, cx: &mut App) {
     window.toggle_fullscreen();
     let ui = cx.global_mut::<UiState>();
@@ -4332,8 +4343,6 @@ impl AppView {
         if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) && !crate::ui::slot::scroll_mini(cx) {
             return None;
         }
-        let id = video.id.clone();
-        let is_short = video.is_short;
         let (right, bottom, w) = self.mini_geom;
         let h = w * 9.0 / 16.0;
         let start = |resize: bool| {
@@ -4373,15 +4382,9 @@ impl AppView {
                         .cursor_grab()
                         .on_mouse_down(MouseButton::Left, start(false))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if std::mem::take(&mut this.mini_dragged) || this.scroll_to_player(cx) {
-                                return;
+                            if !std::mem::take(&mut this.mini_dragged) {
+                                this.open_mini_video(window, cx);
                             }
-                            let route = if is_short && !store::settings_snapshot().shorts_in_player {
-                                Route::Shorts(Some(id.clone()))
-                            } else {
-                                Route::Watch { id: id.clone(), playlist: None, start: None }
-                            };
-                            this.go(route, window, cx)
                         }))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(video.title.clone()))
                         .child(div().text_xs().text_color(p.text2).truncate().child(video.channel_name.clone())),
@@ -4431,11 +4434,35 @@ impl AppView {
                     this.mini_geom = clamp_mini((right, bottom, w), vw, vh);
                     cx.notify();
                 }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_mini_drag(cx)))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.release_mini_drag(window, cx)))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_mini_drag(cx)))
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Opens the page of the mini player's video.
+    fn open_mini_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scroll_to_player(cx) {
+            return;
+        }
+        let Some((id, is_short)) = Self::mini_video(player(cx).read(cx)).map(|v| (v.id.clone(), v.is_short)) else { return };
+        let route = if is_short && !store::settings_snapshot().shorts_in_player {
+            Route::Shorts(Some(id))
+        } else {
+            Route::Watch { id, playlist: None, start: None }
+        };
+        self.go(route, window, cx)
+    }
+
+    /// The button was let go over the drag layer. It covers the title strip as soon as
+    /// that is pressed, so a click held for longer than a frame, as every tap is, ends here.
+    fn release_mini_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let clicked = self.mini_drag.as_ref().is_some_and(|d| !d.moved && !d.resize && !d.from_video);
+        self.end_mini_drag(cx);
+        if clicked {
+            self.open_mini_video(window, cx);
+        }
     }
 
     fn end_mini_drag(&mut self, cx: &mut Context<Self>) {

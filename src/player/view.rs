@@ -513,29 +513,18 @@ impl PlayerView {
         paused && !self.tapped_away || self.menu.is_some() || self.drag_seek.is_some() || Instant::now() < self.show_until
     }
 
-    /// A tap on the video, as in YouTube's app: it shows or hides the controls, and
-    /// tapping a side twice (or more) skips 10 seconds each time.
+    /// A tap on the video shows or hides the controls at once, and tapping a side twice
+    /// (or more) skips 10 seconds each time.
     fn tap(&mut self, x: Pixels, cx: &mut Context<Self>) {
         self.touched = true;
         let side = tap_side(Self::frac_in(self.root_bounds.get(), x));
         let now = Instant::now();
         let again = self.last_tap.is_some_and(|(at, before)| before == side && now.duration_since(at) < DOUBLE_TAP);
         self.last_tap = Some((now, side));
-        if side == 0 {
-            self.toggle_controls(cx);
-        } else if again {
+        if side != 0 && again {
             self.player.update(cx, |p, cx| p.seek_by_with_feedback(f64::from(side) * 10., cx));
         } else {
-            // a second tap would make it a skip
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(DOUBLE_TAP).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.last_tap == Some((now, side)) {
-                        this.toggle_controls(cx);
-                    }
-                });
-            })
-            .detach();
+            self.toggle_controls(cx);
         }
     }
 
@@ -549,8 +538,9 @@ impl PlayerView {
         }
     }
 
-    /// Swiping up on the video fills the screen with it and swiping down leaves full
-    /// screen. Any other pan down scrolls the page; one sideways does nothing.
+    /// Swiping up on the video fills the screen with it. Swiping down leaves full screen,
+    /// or shrinks the video to the miniplayer; with the page scrolled past the video's
+    /// top it scrolls back up instead. A sideways pan does nothing.
     fn pan_video(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ui = *cx.global::<UiState>();
         if ev.source != ScrollSource::Touch || ui.shorts {
@@ -561,7 +551,9 @@ impl PlayerView {
             return;
         }
         if ev.touch_phase == TouchPhase::Started {
-            self.pan_kept = ui.fullscreen || touch::is_sideways(ev) || touch::pan_step(ev).y < 0.;
+            let page_top = cx.global::<crate::ui::slot::PageClip>().0.get().map_or(px(0.), |b| b.top());
+            let whole = self.root_bounds.get().top() >= page_top - px(1.);
+            self.pan_kept = ui.fullscreen || whole || touch::is_sideways(ev) || touch::pan_step(ev).y < 0.;
         }
         let swipe = self.pan.follow(ev);
         if !self.pan_kept {
@@ -571,6 +563,7 @@ impl PlayerView {
         match swipe {
             Some(touch::Swipe::Up) if !ui.fullscreen => crate::ui::app::toggle_fullscreen(window, cx),
             Some(touch::Swipe::Down) if ui.fullscreen => crate::ui::app::exit_fullscreen(window, cx),
+            Some(touch::Swipe::Down) => crate::ui::app::open_miniplayer(window, cx),
             _ => {}
         }
     }
@@ -1734,14 +1727,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }
     // the control bar's Miniplayer button
     if !pip && !ui.shorts {
-        items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), |window, cx| {
-            if store::settings_snapshot().pip_always_on_top {
-                crate::ui::app::exit_fullscreen(window, cx);
-                crate::ui::pip::open(cx);
-            } else {
-                crate::ui::app::go_back_keep_playing(window, cx);
-            }
-        }));
+        items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), crate::ui::app::open_miniplayer));
     }
     if !id.is_empty() {
         let id1 = id.clone();
@@ -2751,14 +2737,7 @@ impl PlayerView {
                 cx.notify();
             })))
             .when(!self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| {
-                    if store::settings_snapshot().pip_always_on_top {
-                        crate::ui::app::exit_fullscreen(window, cx);
-                        crate::ui::pip::open(cx);
-                    } else {
-                        crate::ui::app::go_back_keep_playing(window, cx);
-                    }
-                }))
+                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| crate::ui::app::open_miniplayer(window, cx)))
             })
             .when(!ui.fullscreen && !self.pip && !narrow, |d| {
                 d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
