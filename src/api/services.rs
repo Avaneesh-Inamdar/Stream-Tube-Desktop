@@ -40,6 +40,10 @@ pub struct Segment {
 }
 
 pub fn sponsor_segments(video_id: &str, server: &str, categories: &[String]) -> Result<Vec<Segment>> {
+    // Incognito keeps what is watched away from third parties
+    if crate::incognito::active() {
+        return Ok(Vec::new());
+    }
     if categories.is_empty() {
         return Ok(Vec::new());
     }
@@ -93,6 +97,9 @@ pub fn sponsor_category_name(cat: &str) -> &'static str {
 
 /// Report that a segment was skipped (helps SponsorBlock stats, like SmartTube does).
 pub fn sponsor_viewed(server: &str, uuid: &str) {
+    if crate::incognito::active() {
+        return;
+    }
     let url = format!("{}/api/viewedVideoSponsorTime?UUID={}", server.trim_end_matches('/'), uuid);
     let _ = http::post_json(&url, &Value::Null, &[]);
 }
@@ -197,6 +204,9 @@ pub struct Votes {
 }
 
 pub fn ryd_votes(video_id: &str) -> Result<Votes> {
+    if crate::incognito::active() {
+        anyhow::bail!("Return YouTube Dislike is off in Incognito");
+    }
     let v = http::get_json(&format!("https://returnyoutubedislikeapi.com/votes?videoId={video_id}"))?;
     // a video RYD hasn't seen yet comes back with every count at zero: no data,
     // not "0 likes", so YouTube's own count is shown instead
@@ -277,6 +287,14 @@ pub fn parse_iso8601(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn incognito_keeps_watches_from_third_parties() {
+        let _guard = crate::incognito::TestGuard::enable();
+        assert!(sponsor_segments("dQw4w9WgXcQ", "https://sponsor.ajay.app", &["sponsor".into()]).unwrap().is_empty());
+        assert!(ryd_votes("dQw4w9WgXcQ").unwrap_err().to_string().contains("Incognito"));
+        sponsor_viewed("https://sponsor.ajay.app", "uuid");
+    }
+
     #[test]
     #[ignore]
     fn live_services() {
