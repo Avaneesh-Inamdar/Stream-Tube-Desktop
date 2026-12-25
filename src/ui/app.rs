@@ -1325,7 +1325,7 @@ struct SidebarData {
     key: u64,
     /// the protected lists only (Watch later, Favorites)
     playlists: Vec<store::LocalPlaylist>,
-    subs: Vec<store::Subscription>,
+    subs: Vec<store::SidebarChannel>,
 }
 
 // GPUI copies a cached view's hitboxes into frames that reuse it, but not its
@@ -1817,6 +1817,19 @@ impl AppView {
             cx.background_executor().timer(super::history::REFRESH_INTERVAL).await;
             if this.update(cx, |_, cx| super::history::refresh_current(cx, false)).is_err() {
                 break;
+            }
+        }).detach();
+        cx.spawn(async move |this, cx| {
+            // leaves the first requests to the start page
+            cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+            loop {
+                if !crate::incognito::active() {
+                    blocking(crate::feed::check_uploads).await;
+                }
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(crate::feed::UPLOAD_CHECK_INTERVAL).await;
             }
         }).detach();
         crate::perf::mark("start page");
@@ -3994,7 +4007,7 @@ impl AppView {
                 let d = SidebarData {
                     key,
                     playlists: store::playlists().into_iter().filter(|p| p.protected).collect(),
-                    subs: store::subscriptions(),
+                    subs: store::subscriptions_by_upload(),
                 };
                 self.sidebar_cache = Some(d.clone());
                 d
@@ -4215,11 +4228,13 @@ impl AppView {
                     )),
             );
             let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
-            for sub in subs.iter().take(n) {
+            for store::SidebarChannel { channel: sub, has_new } in subs.iter().take(n) {
                 let cid = sub.channel_id.clone();
                 let active = route == Route::Channel(cid.clone());
                 col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active)
+                        // youtube.com's dot: a new upload since the last visit
+                        .when(*has_new, |d| d.child(div().flex_none().size(px(5.)).rounded_full().bg(p.link))),
                     Route::Channel(cid.clone()),
                     Some((cid, sub.name.clone())),
                     cx,
