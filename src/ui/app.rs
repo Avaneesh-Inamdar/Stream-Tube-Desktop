@@ -377,6 +377,12 @@ pub fn go_back(window: &mut Window, cx: &mut App) {
     }
 }
 
+pub fn go_forward(window: &mut Window, cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.forward(window, cx));
+    }
+}
+
 /// Leaves the watch page while keeping playback (mini player).
 pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
     exit_fullscreen(window, cx);
@@ -1433,6 +1439,8 @@ impl Render for Shell {
             .image_cache(a.images.clone())
             .size_full()
             .relative()
+            .child(touch::hold_for_menu())
+            .child(touch::drag_forwarder())
             .child(AnyView::from(self.app.clone()).cached(StyleRefinement::default().size_full()))
             .children(control_overlays())
             .children(main)
@@ -4351,6 +4359,7 @@ impl AppView {
                 // the cards under the mini player must not get its clicks and hovers
                 // (a click on the video opened the video beneath it instead)
                 .occlude()
+                .child(touch::drag_as_mouse())
                 // the video itself is drawn over this slot by `Shell`
                 .child(div().w_full().h(px(h)).child(crate::ui::slot::slot_canvas(cx.global::<crate::ui::slot::MiniSlot>().0.clone())))
                 .child(
@@ -5050,6 +5059,7 @@ impl Render for AppView {
         let page_area = div()
             .relative()
             .overflow_hidden()
+            .on_scroll(touch::swipe_page)
             // the players drawn over this area (by `Shell`) are clipped to it
             .child(canvas(move |b, _, _| clip.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
             // Measure inside the page's px_6 gutters before the cached page lays out its cards.

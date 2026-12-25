@@ -63,8 +63,10 @@ pub struct WindowsWindowState {
     pub hovered: Cell<bool>,
     pub last_visibility: Cell<Option<WindowVisibility>>,
     pub direct_manipulation: DirectManipulationHandler,
-    // Stream Tube patch: keep the scroll target under the start of a touch pan.
-    pub(crate) touch_pan: Cell<Option<(Point<Pixels>, Pixels)>>,
+    // Stream Tube patch: the fingers on the window by Windows pointer id. Windows
+    // reuses its ids and GPUI must not, so each contact gets the next `TouchId`.
+    pub(crate) touches: RefCell<Vec<(u32, TouchId)>>,
+    pub(crate) next_touch_id: Cell<u64>,
 
     pub renderer: RefCell<DirectXRenderer>,
     /// Set when the next `draw_window` call must be treated as a forced
@@ -197,7 +199,8 @@ impl WindowsWindowState {
             invalidate_devices,
             draw_coordinator,
             direct_manipulation,
-            touch_pan: Cell::new(None),
+            touches: RefCell::new(Vec::new()),
+            next_touch_id: Cell::new(0),
             a11y: RefCell::new(None),
             mouse_position: Cell::new(Point::default()),
         })

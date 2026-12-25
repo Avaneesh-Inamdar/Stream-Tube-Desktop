@@ -14,7 +14,10 @@ right-to-left text (Arabic, Hebrew, ...) needs visual glyph ordering.
   `tabs_preserve_native_advances_and_cursor` skip right-to-left strings, since they
   assumed the old left-to-right layout.
 
-The Windows event handler also translates native touchscreen pans into pixel scroll events. It keeps the pan attached to the control where the gesture started.
+The Windows event handler forwards fingers (`WM_POINTER*`) as raw
+`PlatformInput::Touch` events, like the Linux backend, so GPUI's own recognizer makes
+taps, long presses, drags and pans of them instead of Windows emulating a mouse.
+`WM_NCHITTEST` for a finger first moves GPUI's hit test under it.
 
 Windows with an explicit display are created on that display to keep restore sizes correct across monitors with different DPI.
 

@@ -33,7 +33,7 @@ impl<T> Load<T> {
 pub fn page_scroll(id: &'static str, handle: &ScrollHandle) -> PageScroll {
     PageScroll {
         id,
-        inner: div().id("page-scroll-content").absolute().inset_0().overflow_y_scroll().track_scroll(handle),
+        inner: div().id("page-scroll-content").absolute().inset_0().overflow_y_scroll().track_scroll(handle).child(touch::swipe_layer()),
         handle: handle.clone(),
     }
 }
@@ -887,6 +887,14 @@ pub fn chip_row(id: &'static str, scroll: &ScrollHandle, chips: Vec<AnyElement>,
     };
     div()
         .relative()
+        // swiping the row scrolls it, not the page's history
+        .when(max > px(1.), |d| {
+            d.on_scroll(|ev, _, cx| {
+                if touch::is_sideways(ev) {
+                    cx.stop_propagation();
+                }
+            })
+        })
         .child(div().id(id).flex().gap_3().px_6().overflow_x_scroll().track_scroll(scroll).children(chips))
         .when(scrolled > px(1.), |d| d.child(arrow(true)))
         .when(scrolled < max - px(1.), |d| d.child(arrow(false)))
