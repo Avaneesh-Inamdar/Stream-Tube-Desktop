@@ -10,6 +10,7 @@ pub mod slot;
 pub mod transcript_menu;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod topbar_drag;
+pub mod touch;
 pub mod widgets;
 
 use gpui_kit::*;

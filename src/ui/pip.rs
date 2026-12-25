@@ -254,6 +254,38 @@ pub(crate) fn begin_window_move(window: &Window) {
     window.start_window_move();
 }
 
+/// Moves the window by `by`, under a finger: the system's own move loop
+/// (`begin_window_move`) follows the mouse only.
+#[cfg(windows)]
+pub(crate) fn move_window(by: Point<Pixels>, window: &Window, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
+    }
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
+    let hwnd = handle.hwnd.get();
+    let mut rect = [0; 4];
+    // SAFETY: a plain Win32 call on a live window owned by this process
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return;
+    }
+    let scale = window.scale_factor();
+    let x = rect[0] + (f32::from(by.x) * scale).round() as i32;
+    let y = rect[1] + (f32::from(by.y) * scale).round() as i32;
+    // not inside this event handler: moving the window calls back into GPUI
+    cx.spawn(async move |_| {
+        // SAFETY: as above; the call fails harmlessly if the window is gone
+        unsafe { SetWindowPos(hwnd, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    })
+    .detach();
+}
+
 /// The PiP window was closed some other way (e.g. Alt+F4): forget it so the
 /// main window shows the video again.
 pub fn window_closed(id: WindowId, cx: &mut App) {
@@ -368,6 +400,7 @@ impl Render for PipView {
             .relative()
             .size_full()
             .bg(black())
+            .child(touch::drag_forwarder())
             .child(self.view.clone())
             // top strip: the mini player's expand button, drag to move, close button
             .child(
