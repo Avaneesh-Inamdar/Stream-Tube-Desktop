@@ -708,6 +708,11 @@ fn load_account_subscriptions() -> Option<AccountSubscriptions> {
     crate::store::kv_get(ACCOUNT_SUBSCRIPTIONS).and_then(|s| serde_json::from_str(&s).ok())
 }
 
+/// Channels the signed-in account follows, as of its last sync.
+pub fn account_channels() -> Vec<String> {
+    load_account_subscriptions().map(|r| r.channels).unwrap_or_default()
+}
+
 fn save_account_subscriptions(record: &AccountSubscriptions) {
     if let Ok(s) = serde_json::to_string(record) {
         crate::store::kv_set(ACCOUNT_SUBSCRIPTIONS, &s);

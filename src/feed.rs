@@ -96,6 +96,56 @@ fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Op
     Some(out)
 }
 
+/// How often the sidebar looks for new uploads.
+pub const UPLOAD_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// The newest dated video. Shorts from a channel's tab carry a made-up time and no
+/// date text, so they don't count.
+fn latest_upload<'a>(videos: impl Iterator<Item = &'a VideoItem>) -> Option<(&'a str, i64)> {
+    videos
+        .filter(|v| !v.is_upcoming && v.published_text.is_some())
+        .filter_map(|v| v.published_ts.map(|ts| (v.id.as_str(), ts)))
+        // the first of equally old ones: channels list the newest first
+        .reduce(|newest, v| if v.1 > newest.1 { v } else { newest })
+}
+
+/// Notes the latest upload of every subscribed channel that appears in the account's feed.
+pub fn record_account_feed(videos: &[VideoItem]) {
+    for sub in store::subscriptions() {
+        if let Some(latest) = latest_upload(videos.iter().filter(|v| v.channel_id.as_ref() == Some(&sub.channel_id))) {
+            store::record_upload(&sub.channel_id, Some(latest));
+        }
+    }
+}
+
+/// Looks for new uploads, for the sidebar's order and dots. The account's feed covers
+/// its channels in a few requests; the others, and those never checked, take one RSS
+/// request each.
+pub fn check_uploads() {
+    let account = crate::api::auth::signed_in().then(|| crate::api::auth::subscriptions_videos(4).ok()).flatten();
+    let mut subs = store::subscriptions();
+    if let Some((videos, _)) = &account {
+        record_account_feed(videos);
+        let known = store::channels_with_known_uploads();
+        let followed = crate::api::auth::account_channels();
+        subs.retain(|s| !known.contains(&s.channel_id) || !followed.contains(&s.channel_id));
+    }
+    let s = store::settings_snapshot();
+    let shorts = s.feed_include_shorts && !s.hide_shorts;
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..8.min(subs.len()) {
+            scope.spawn(|| {
+                while let Some(sub) = subs.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    if let Ok((_, videos)) = services::channel_rss(&sub.channel_id) {
+                        store::record_upload(&sub.channel_id, latest_upload(videos.iter().filter(|v| shorts || !v.is_short)));
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// Refreshes the feed for all (or filtered) subscriptions. `progress(done, total)` is called from worker threads.
 pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usize) + Send + Sync + 'static) -> (Vec<VideoItem>, usize) {
     let s = store::settings_snapshot();
@@ -120,7 +170,10 @@ pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usi
                 let i = next.fetch_add(1, Ordering::SeqCst);
                 let Some(sub) = subs.get(i) else { break };
                 match fetch_channel(sub, full, shorts, live) {
-                    Some(v) => store::feed_cache_put(&sub.channel_id, &v),
+                    Some(v) => {
+                        store::feed_cache_put(&sub.channel_id, &v);
+                        store::record_upload(&sub.channel_id, latest_upload(v.iter()));
+                    }
                     None => {
                         failed.fetch_add(1, Ordering::SeqCst);
                     }
@@ -136,4 +189,23 @@ pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usi
     let filter = channel_filter.as_deref();
     let (feed, _) = cached_feed(filter);
     (feed, failed.load(Ordering::SeqCst))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_latest_upload_skips_undated_shorts_and_premieres() {
+        let v = |id: &str, ts: i64, dated: bool, upcoming: bool| VideoItem {
+            id: id.into(),
+            published_ts: Some(ts),
+            published_text: dated.then(|| "1 day ago".into()),
+            is_upcoming: upcoming,
+            ..Default::default()
+        };
+        let videos = [v("premiere", 900, true, true), v("newest", 500, true, false), v("same day", 500, true, false), v("short", 800, false, false)];
+        assert_eq!(latest_upload(videos.iter()), Some(("newest", 500)));
+        assert_eq!(latest_upload([].iter()), None);
+    }
 }

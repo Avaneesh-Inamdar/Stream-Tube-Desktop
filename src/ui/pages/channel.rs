@@ -62,6 +62,9 @@ impl ChannelPage {
             about_open: false,
             _sub: sub,
         };
+        if !crate::incognito::active() {
+            crate::store::mark_uploads_seen(&s.id);
+        }
         s.load(cx);
         s
     }
