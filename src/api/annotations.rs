@@ -140,8 +140,14 @@ fn unescape(s: &str) -> String {
     out
 }
 
-fn parse_xml(s: &str) -> Node {
+/// Real annotation files nest a handful of elements; anything deeper or wider
+/// is a hostile file.
+const MAX_XML_DEPTH: usize = 64;
+const MAX_XML_NODES: usize = 50_000;
+
+fn parse_xml(s: &str) -> Option<Node> {
     let mut stack: Vec<Node> = vec![Node::default()];
+    let mut nodes = 1usize;
     let mut i = 0;
     let b = s.as_bytes();
     while i < b.len() {
@@ -215,17 +221,23 @@ fn parse_xml(s: &str) -> Node {
             node.attrs.push((key, unescape(&v[1..1 + close])));
             a = &v[close + 2..];
         }
+        nodes += 1;
+        if nodes > MAX_XML_NODES {
+            return None;
+        }
         if self_closing {
-            stack.last_mut().unwrap().children.push(node);
+            stack.last_mut()?.children.push(node);
+        } else if stack.len() - 1 >= MAX_XML_DEPTH {
+            return None;
         } else {
             stack.push(node);
         }
     }
     while stack.len() > 1 {
-        let n = stack.pop().unwrap();
-        stack.last_mut().unwrap().children.push(n);
+        let n = stack.pop()?;
+        stack.last_mut()?.children.push(n);
     }
-    stack.pop().unwrap_or_default()
+    stack.pop()
 }
 
 // ───────────────────────── annotations ─────────────────────────
@@ -360,7 +372,7 @@ fn parse_annotation(n: &Node, video_id: &str) -> Option<Annotation> {
 
 /// The annotations of a file, in drawing order.
 pub fn parse(xml: &str, video_id: &str) -> Vec<Annotation> {
-    let doc = parse_xml(xml);
+    let Some(doc) = parse_xml(xml) else { return Vec::new() };
     let Some(list) = doc.find("annotations") else { return Vec::new() };
     let mut out: Vec<Annotation> = list
         .children
@@ -454,6 +466,15 @@ Thanks</TEXT>
         assert_eq!(w.style, "speech");
         assert_eq!((w.bg, w.fg, w.text_size), (0xFFFFFF, 0, 3.15));
         assert_eq!(w.action, Some(Action::Web("http://example.org/page?x=1".into())));
+    }
+
+    #[test]
+    fn deeply_nested_or_huge_xml_is_refused() {
+        let deep = format!("<document>{}{}</document>", "<a>".repeat(10_000), "</a>".repeat(10_000));
+        assert!(parse_xml(&deep).is_none());
+        assert!(parse(&deep, "abcdefghijk").is_empty());
+        let wide = format!("<document>{}</document>", "<a/>".repeat(50_001));
+        assert!(parse(&wide, "abcdefghijk").is_empty());
     }
 
     #[test]

@@ -1133,6 +1133,12 @@ pub fn parse_storyboard(spec: &str) -> Option<Storyboard> {
     if f.len() < 8 {
         return None;
     }
+    let cols: u32 = f[3].parse().ok()?;
+    let rows: u32 = f[4].parse().ok()?;
+    // a sheet's cell count is used as a divisor and must fit in u32
+    if cols == 0 || rows == 0 || cols.checked_mul(rows).is_none() {
+        return None;
+    }
     let url = base
         .replace("$L", &li.to_string())
         .replace("$N", f[6])
@@ -1142,8 +1148,8 @@ pub fn parse_storyboard(spec: &str) -> Option<Storyboard> {
         width: f[0].parse().ok()?,
         height: f[1].parse().ok()?,
         count: f[2].parse().ok()?,
-        cols: f[3].parse().ok()?,
-        rows: f[4].parse().ok()?,
+        cols,
+        rows,
         interval_ms: f[5].parse().ok()?,
     })
 }
@@ -1749,6 +1755,14 @@ mod tests {
 #[cfg(test)]
 mod sb_tests {
     use super::*;
+    #[test]
+    fn oversized_storyboards_are_rejected_and_frame_at_stays_safe() {
+        assert!(parse_storyboard("https://i.ytimg.com/sb/x/storyboard3_L$L/$N.jpg|0#1#1#65536#65536#100#M0#sigh").is_none());
+        assert!(parse_storyboard("https://i.ytimg.com/sb/x/storyboard3_L$L/$N.jpg|0#1#1#0#0#100#M0#sigh").is_none());
+        let sb = Storyboard { url_template: String::new(), width: 1, height: 1, count: 2, cols: 65536, rows: 65536, interval_ms: 100 };
+        assert!(sb.frame_at(1.0, 10.0).is_none());
+    }
+
     #[test]
     #[ignore]
     fn live_storyboard() {
