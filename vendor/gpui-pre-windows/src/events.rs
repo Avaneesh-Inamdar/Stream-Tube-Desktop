@@ -1321,11 +1321,12 @@ impl WindowsWindowInner {
 
                 if new_appearance != self.state.appearance.get() {
                     self.state.appearance.set(new_appearance);
+                    // Stream Tube patch: before the callback, so the app can keep its own theme
+                    configure_dwm_dark_mode(handle, new_appearance);
                     let mut callback = self.state.callbacks.appearance_changed.take()?;
 
                     callback();
                     self.state.callbacks.appearance_changed.set(Some(callback));
-                    configure_dwm_dark_mode(handle, new_appearance);
                 }
             }
         }

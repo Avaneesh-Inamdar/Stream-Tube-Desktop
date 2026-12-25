@@ -44,6 +44,8 @@ pub enum SubscriptionFilter {
 pub struct Settings {
     // Appearance
     pub theme: String,
+    /// "none", "mica", "mica_alt" or "acrylic" (Windows 11)
+    pub window_material: String,
     pub app_language: AppLanguage,
     pub accent: u32,
     pub start_page: String,
@@ -277,6 +279,7 @@ impl Default for Settings {
         }
         Self {
             theme: "dark".into(),
+            window_material: "none".into(),
             app_language: AppLanguage::default(),
             accent: 0xff0033,
             start_page: "home".into(),
