@@ -366,14 +366,15 @@ fn relative_secs(s: &str) -> Option<i64> {
         ),
         (&["sec", "seg", "sek", "seconde", "secondo", "detik", "san", "giây", "másod", "сек", "δευτ", "ثان", "ثوان", "सेकंड", "วินาที", "秒", "초", "s"], 1),
         (&["h", "heure", "stund", "ora", "ore", "uur", "godz"], HOUR),
-        (&["d", "jour", "j", "tag", "giorn", "dag", "dzie"], DAY),
+        // Year stems precede day stems: "jahr"/"jaar" must not hit the day "j".
         (
             &[
-                "y", "an", "añ", "jahr", "jaar", "ann", "rok", "lat", "år", "vuo", "év", "yıl", "tahun", "năm", "let", "год", "г", "лет", "л", "рік", "рок", "έτ",
+                "y", "an", "añ", "jahr", "jaar", "jaren", "ann", "rok", "lat", "år", "vuo", "év", "yıl", "tahun", "năm", "let", "год", "г", "лет", "л", "рік", "рок", "έτ",
                 "سن", "वर", "साल", "ปี", "年", "년", "a",
             ],
             365 * DAY,
         ),
+        (&["d", "jour", "j", "tag", "giorn", "dag", "dzie"], DAY),
     ];
     for (prefixes, secs) in UNITS {
         // "s", "a" and single-letter Cyrillic units only as the whole unit ("5s", "il y a 16 a", "1 г."), as before
@@ -415,6 +416,7 @@ mod relative_time_tests {
             ("il y a 1 mois", 30 * day),
             ("il y a 4 ans", 4 * 365 * day),
             ("vor 3 Tagen", 3 * day),
+            ("vor 3 Jahren", 3 * 365 * day),
             ("vor 5 Stunden", 5 * 3600),
             ("hace 2 días", 2 * day),
             ("hace 1 año", 365 * day),
@@ -422,6 +424,8 @@ mod relative_time_tests {
             ("3 giorni fa", 3 * day),
             ("2 ore fa", 7200),
             ("1 uur geleden", 3600),
+            ("3 jaar geleden", 3 * 365 * day),
+            ("3 jaren geleden", 3 * 365 * day),
             ("il y a 1 m.", 30 * day),
             ("il y a 16 a", 16 * 365 * day),
             ("il y a 2\u{a0}j", 2 * day),
