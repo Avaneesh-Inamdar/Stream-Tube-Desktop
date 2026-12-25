@@ -2622,6 +2622,17 @@ impl PlayerView {
                         })),
                 )
             })
+            .when(!self.pip && !ui.shorts && !crate::ui::music::on(cx) && !st.hide_comments, |d| {
+                let open = crate::ui::pages::watch::comments_panel_open();
+                d.child(
+                    ctl_btn("c-comments", "message-square")
+                        .when(open, |b| b.bg(hsla(0., 0., 1., 0.2)))
+                        .tooltip(move |window, cx| {
+                            component::tooltip::Tooltip::new(translate(if open { "Hide comments" } else { "Comments" })).build(window, cx)
+                        })
+                        .on_click(|_, _, cx| crate::ui::pages::watch::toggle_comments_panel(cx)),
+                )
+            })
             // youtube.com's bar, right side: Autoplay, Subtitles/CC, Settings, Miniplayer,
             // Theater, Fullscreen
             .when(!self.pip && !narrow && !ui.shorts, |d| {
