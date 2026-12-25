@@ -1840,9 +1840,8 @@ impl AppView {
             }
         }));
         subs.push(cx.observe_window_appearance(window, |_, window, cx| {
-            if store::settings_snapshot().theme == "system" {
-                apply_theme(Some(window), cx);
-            }
+            // also with a fixed theme: the window material goes back to the system's
+            apply_theme(Some(window), cx);
         }));
         window.on_window_should_close(cx, |window, cx| {
             crate::save_window_bounds(window, cx);
@@ -2822,7 +2821,6 @@ impl AppView {
             .gap_1()
             .h(px(TAB_BAR_HEIGHT))
             .px_3()
-            .bg(p.bg)
             .border_b_1()
             .border_color(p.border)
             .overflow_x_scroll();
@@ -3771,7 +3769,6 @@ impl AppView {
             .items_center()
             .h(rems(3.5))
             .pl_4()
-            .bg(p.bg)
             .child(
                 div()
                     .flex()
@@ -5125,7 +5122,7 @@ impl Render for AppView {
             .relative()
             .flex()
             .flex_col()
-            .bg(p.bg)
+            .bg(p.window)
             .text_color(p.text)
             .font_family(".SystemUIFont")
             .capture_key_down(cx.listener(Self::capture_fullscreen_escape))

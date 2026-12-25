@@ -938,6 +938,10 @@ impl PlatformWindow for WindowsWindow {
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
 
+        // Stream Tube patch: take the previous backdrop off (DWMSBT_NONE), which upstream
+        // leaves behind when Mica is turned off.
+        dwm_set_window_composition_attribute(hwnd, 1);
+
         // using Dwm APIs for Mica and MicaAlt backdrops.
         // others follow the set_window_composition_attribute approach
         match background_appearance {
@@ -948,7 +952,10 @@ impl PlatformWindow for WindowsWindow {
                 set_window_composition_attribute(hwnd, None, 2);
             }
             WindowBackgroundAppearance::Blurred => {
-                set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
+                // Stream Tube patch: DWMSBT_TRANSIENTWINDOW => Windows 11's own Acrylic
+                if !dwm_set_window_composition_attribute(hwnd, 3) {
+                    set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
+                }
             }
             WindowBackgroundAppearance::MicaBackdrop => {
                 // DWMSBT_MAINWINDOW => MicaBase
@@ -1625,14 +1632,15 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
-fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) {
+// Stream Tube patch: returns whether the backdrop was set.
+fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) -> bool {
     let mut version = unsafe { std::mem::zeroed() };
     let status = unsafe { windows::Wdk::System::SystemServices::RtlGetVersion(&mut version) };
 
     // DWMWA_SYSTEMBACKDROP_TYPE is available only on version 22621 or later
     // using SetWindowCompositionAttributeType as a fallback
     if !status.is_ok() || version.dwBuildNumber < 22621 {
-        return;
+        return false;
     }
 
     unsafe {
@@ -1643,9 +1651,7 @@ fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) {
             std::mem::size_of_val(&backdrop_type) as u32,
         );
 
-        if !result.is_ok() {
-            return;
-        }
+        result.is_ok()
     }
 }
 
