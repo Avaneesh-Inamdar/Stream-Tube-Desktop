@@ -212,13 +212,24 @@ fn oauth_post(url: &str, body: Value) -> Result<(u16, Value)> {
 
 #[cfg(test)]
 mod sign_in_url_tests {
-    use super::{DeviceCode, sign_in_url};
+    use super::{DeviceCode, device_code_from, sign_in_url};
 
     #[test]
     fn opens_the_activation_page_with_the_code_filled_in() {
         assert_eq!(sign_in_url("HDZ-QKX-JSMD").as_str(), "https://www.youtube.com/activate?user_code=HDZ-QKX-JSMD");
         assert_eq!(sign_in_url("A&B C").as_str(), "https://www.youtube.com/activate?user_code=A%26B+C");
         assert_eq!(DeviceCode::manual_url(), "youtube.com/activate");
+    }
+
+    #[test]
+    fn absurd_oauth_durations_are_clamped() {
+        let huge = u64::MAX;
+        let dc = device_code_from(&serde_json::json!({
+            "device_code": "d", "user_code": "u", "interval": huge, "expires_in": huge
+        }))
+        .unwrap();
+        assert_eq!(dc.interval, 60);
+        assert_eq!(dc.expires_in, 86_400);
     }
 }
 
@@ -233,12 +244,22 @@ pub fn start_login() -> Result<DeviceCode> {
         "https://www.youtube.com/o/oauth2/device/code",
         json!({ "client_id": CLIENT_ID, "scope": SCOPE, "device_id": device_id, "device_model": "ytlr::" }),
     )?;
+    device_code_from(&v)
+}
+
+/// Server-supplied lifetimes for the device flow and access tokens, clamped so a
+/// bogus reply cannot overflow deadlines or stall polling.
+fn clamp_secs(v: Option<u64>, default: u64, max: u64) -> u64 {
+    v.unwrap_or(default).min(max)
+}
+
+fn device_code_from(v: &Value) -> Result<DeviceCode> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     Ok(DeviceCode {
         device_code: s("device_code").ok_or_else(|| anyhow!("no device code"))?,
         user_code: s("user_code").ok_or_else(|| anyhow!("no user code"))?,
-        interval: v.get("interval").and_then(Value::as_u64).unwrap_or(5),
-        expires_in: v.get("expires_in").and_then(Value::as_u64).unwrap_or(1800),
+        interval: clamp_secs(v.get("interval").and_then(Value::as_u64), 5, 60),
+        expires_in: clamp_secs(v.get("expires_in").and_then(Value::as_u64), 1800, 86_400),
     })
 }
 
@@ -294,7 +315,7 @@ pub fn poll_login(dc: &DeviceCode) -> Result<PollResult> {
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
         .ok_or_else(|| anyhow!("Sign-in failed: no refresh token"))?;
-    let expires = v.get("expires_in").and_then(Value::as_i64).unwrap_or(3600);
+    let expires = clamp_secs(v.get("expires_in").and_then(Value::as_u64), 3600, 86_400) as i64;
     let expires_at = crate::api::json::now() + expires - 60;
     let account = fetch_account(access).unwrap_or_else(|_| Account { name: "YouTube account".into(), ..Default::default() });
     Ok(PollResult::Approved(LoginGrant {
@@ -327,7 +348,7 @@ fn access_token_for(cur: Stored) -> Option<String> {
     )
     .ok()?;
     if let Some(tok) = v.get("access_token").and_then(Value::as_str) {
-        let exp = v.get("expires_in").and_then(Value::as_i64).unwrap_or(3600);
+        let exp = clamp_secs(v.get("expires_in").and_then(Value::as_u64), 3600, 86_400) as i64;
         let mut s = state().lock();
         let st = s.as_mut().filter(|st| Arc::ptr_eq(&st.session, &cur.session))?;
         st.access_token = tok.to_string();
