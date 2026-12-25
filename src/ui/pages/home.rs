@@ -623,8 +623,8 @@ impl Render for HomePage {
                         cx.notify();
                     }
                     let rows = self.rows.clone();
-                    list(self.scroll.clone(), move |index, _, cx| render_feed_row(&rows[index], &items, card_width, cx))
-                        .absolute().inset_0().px_6().pt_2().into_any_element()
+                    let list = list(self.scroll.clone(), move |index, _, cx| render_feed_row(&rows[index], &items, card_width, cx));
+                    content_in("home-items-in", list.absolute().inset_0().px_6().pt_2())
                 }
             }
         };

@@ -416,6 +416,8 @@ pub struct PlayerView {
     hover_annotation: Option<String>,
     /// whether the controls were showing at the last render (see `render`)
     controls_shown: bool,
+    /// when the controls started to fade out
+    controls_hidden_at: Option<Instant>,
     _sub: Subscription,
 }
 
@@ -460,6 +462,7 @@ impl PlayerView {
             area: Rc::new(Cell::new(Bounds::default())),
             hover_annotation: None,
             controls_shown: true,
+            controls_hidden_at: None,
             _sub: sub,
         }
     }
@@ -604,6 +607,9 @@ impl PlayerView {
     }
 }
 
+/// How long the controls take to fade in or out.
+const CONTROLS_FADE: Duration = Duration::from_millis(140);
+
 /// Two taps closer together than this are a double tap.
 const DOUBLE_TAP: Duration = Duration::from_millis(300);
 
@@ -717,6 +723,15 @@ impl Render for PlayerView {
         let shown = self.controls_visible(paused);
         if self.controls_shown && !shown && !mini && (self.hovering || window.is_fullscreen()) {
             cx.hide_cursor_until_mouse_moves();
+        }
+        if self.controls_shown && !shown && !cx.reduce_motion() {
+            self.controls_hidden_at = Some(Instant::now());
+            // paused, nothing else would draw the frame without them
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CONTROLS_FADE + Duration::from_millis(20)).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
         }
         self.controls_shown = shown;
         let time = self.drag_seek.map(|f| f as f64 * pl.duration).unwrap_or(pl.time);
@@ -1333,13 +1348,15 @@ impl Render for PlayerView {
             // the controls faded out under a still pointer: no hover-out comes for them
             self.vol_hover = false;
         }
-        if show {
+        let fading_out = !show && self.controls_hidden_at.is_some_and(|at| at.elapsed() < CONTROLS_FADE);
+        if show || fading_out {
+            let mut controls = div().absolute().inset_0();
             if !self.mini && !self.pip && store::settings_snapshot().show_player_title {
                 if let Some(v) = &self.player.read(cx).video {
                     // youtube.com's top bar: a shade fading down from the top edge,
                     // the title and the channel under it
                     let big = ui.fullscreen || ui.windowed;
-                    root = root.child(
+                    controls = controls.child(
                         div()
                             .absolute()
                             .top_0()
@@ -1380,7 +1397,7 @@ impl Render for PlayerView {
                 }
             }
             if self.touched && !self.pip && !busy {
-                root = root.child(
+                controls = controls.child(
                     div().absolute().inset_0().flex().items_center().justify_center().child(
                         div()
                             .id("touch-play")
@@ -1404,10 +1421,19 @@ impl Render for PlayerView {
                     ),
                 );
             }
-            root = root.child(self.render_controls(time, duration, ui, window, cx));
+            controls = controls.child(self.render_controls(time, duration, ui, window, cx));
+            root = root.child(controls.with_animation(
+                if show { "controls-in" } else { "controls-out" },
+                Animation::new(CONTROLS_FADE),
+                move |d, t| d.opacity(if show { t } else { 1. - t }),
+            ));
         }
         if let Some(m) = self.menu {
-            root = root.child(self.render_menu(m, cx));
+            root = root.child(div().absolute().inset_0().child(self.render_menu(m, cx)).with_animation(
+                "menu-in",
+                Animation::new(Duration::from_millis(120)).with_easing(ease_out_quint()),
+                |d, t| d.opacity(t),
+            ));
         }
         let _ = p;
         root.into_any_element()

@@ -1683,7 +1683,7 @@ impl WatchPage {
         if data.continuation.is_some() && self.comments_more_loading {
             col = col.child(spinner(cx));
         }
-        col.into_any_element()
+        content_in("comments-in", col.relative())
     }
 
     /// The comments in a panel `h` tall (or as tall as its parent) that scrolls on its
@@ -1748,6 +1748,12 @@ impl WatchPage {
                         .child(icon_button("comments-panel-close", "x", cx).on_click(|_, _, cx| toggle_comments_panel(cx))),
                 )
                 .child(nested_scroll("comments-panel-wrap", list).flex_1().min_h_0())
+                .relative()
+                .with_animation(
+                    "comments-panel-in",
+                    Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()),
+                    |d, t| d.opacity(t).left(px((1. - t) * 24.)),
+                )
                 .into_any_element(),
         )
     }
@@ -2446,10 +2452,11 @@ impl Render for WatchPage {
             (Load::Error(e), _) => selectable_text("watch-err", tf!("Could not load video details: {0}", e)).py_4().text_color(p.text2).into_any_element(),
             _ => spinner(cx).into_any_element(),
         };
+        let primary_info = if info.is_some() { content_in("watch-info-in", div().relative().child(primary_info)) } else { primary_info };
         let chapters_panel = self.render_chapters_panel(cx);
         let queue_panel = self.render_queue_panel(window, cx);
         let chat_panel = self.render_chat((two_col && !theater).then_some(player_h), window, cx);
-        let related = info.as_ref().map(|w| self.render_related(w, cx));
+        let related = info.as_ref().map(|w| content_in("related-in", div().relative().child(self.render_related(w, cx))));
         let secondary = div()
             .flex()
             .flex_col()

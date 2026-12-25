@@ -145,6 +145,7 @@ fn main() {
             perf::mark("preview init");
             cx.set_global(ui::Pal::new(true, store::settings_snapshot().accent));
             ui::apply_theme(None, cx);
+            ui::sync_reduce_motion(cx);
             player::controller::init(cx);
             perf::mark("player init");
             let (window_bounds, display_id) = saved_window_placement(cx);
