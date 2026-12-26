@@ -876,12 +876,21 @@ pub fn subscribe(channel_id: &str, name: &str, avatar: Option<&str>) {
     bump_generation();
 }
 
+fn unsubscribe_in(conn: &mut Connection, channel_id: &str) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM subscriptions WHERE channel_id=?1", [channel_id])?;
+    tx.execute("DELETE FROM profile_channels WHERE channel_id=?1", [channel_id])?;
+    tx.execute("DELETE FROM feed_cache WHERE channel_id=?1", [channel_id])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn unsubscribe(channel_id: &str) {
-    let conn = db().lock();
-    let _ = conn.execute("DELETE FROM subscriptions WHERE channel_id=?1", [channel_id]);
-    let _ = conn.execute("DELETE FROM profile_channels WHERE channel_id=?1", [channel_id]);
-    let _ = conn.execute("DELETE FROM feed_cache WHERE channel_id=?1", [channel_id]);
-    bump_generation();
+    let mut conn = db().lock();
+    match unsubscribe_in(&mut conn, channel_id) {
+        Ok(()) => bump_generation(),
+        Err(error) => eprintln!("streamtube: could not unsubscribe from channel {channel_id}: {error}"),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -913,10 +922,19 @@ pub fn create_profile(name: &str, color: u32) -> i64 {
     conn.last_insert_rowid()
 }
 
+fn delete_profile_in(conn: &mut Connection, id: i64) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM profiles WHERE id=?1", [id])?;
+    tx.execute("DELETE FROM profile_channels WHERE profile_id=?1", [id])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn delete_profile(id: i64) {
-    let conn = db().lock();
-    let _ = conn.execute("DELETE FROM profiles WHERE id=?1", [id]);
-    let _ = conn.execute("DELETE FROM profile_channels WHERE profile_id=?1", [id]);
+    let mut conn = db().lock();
+    if let Err(error) = delete_profile_in(&mut conn, id) {
+        eprintln!("streamtube: could not delete profile {id}: {error}");
+    }
 }
 
 pub fn set_profile_channel(profile_id: i64, channel_id: &str, member: bool) {
@@ -2111,5 +2129,51 @@ pub fn sync_autostart() {
             };
             let _ = cmd.creation_flags(0x0800_0000).output(); // CREATE_NO_WINDOW
         });
+    }
+}
+
+#[cfg(test)]
+mod store_robustness_tests {
+    use super::*;
+
+    fn seeded() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        conn.execute("INSERT INTO subscriptions VALUES ('UCa', 'A', NULL, 1)", []).unwrap();
+        conn.execute("INSERT INTO profiles(name, color) VALUES ('P', 1)", []).unwrap();
+        conn.execute("INSERT INTO profile_channels VALUES (1, 'UCa')", []).unwrap();
+        conn.execute("INSERT INTO feed_cache VALUES ('UCa', '[]', 1)", []).unwrap();
+        conn
+    }
+
+    fn count(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_failed_unsubscribe_rolls_back_the_subscription_delete() {
+        let mut conn = seeded();
+        conn.execute_batch("CREATE TRIGGER no_feed_delete BEFORE DELETE ON feed_cache BEGIN SELECT RAISE(ABORT, 'locked'); END;").unwrap();
+        assert!(unsubscribe_in(&mut conn, "UCa").is_err());
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM subscriptions WHERE channel_id='UCa'"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profile_channels WHERE channel_id='UCa'"), 1);
+    }
+
+    #[test]
+    fn unsubscribe_removes_all_three_rows() {
+        let mut conn = seeded();
+        unsubscribe_in(&mut conn, "UCa").unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM subscriptions"), 0);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profile_channels"), 0);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM feed_cache"), 0);
+    }
+
+    #[test]
+    fn a_failed_profile_delete_keeps_the_profile_row() {
+        let mut conn = seeded();
+        conn.execute_batch("CREATE TRIGGER no_member_delete BEFORE DELETE ON profile_channels BEGIN SELECT RAISE(ABORT, 'locked'); END;").unwrap();
+        assert!(delete_profile_in(&mut conn, 1).is_err());
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profiles WHERE id=1"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profile_channels WHERE profile_id=1"), 1);
     }
 }
