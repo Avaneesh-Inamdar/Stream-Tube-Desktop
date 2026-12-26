@@ -71,6 +71,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -135,7 +137,35 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private val personal = com.streamtube.app.data.PersonalFeed(
         c.db, c.account,
         search = { q -> c.youtube.search(q, SearchFilter.Videos).items },
+        ensureFeedFresh = { c.feed.refreshIfNeeded() },
     )
+
+    private var explicitFeedRefresh = false
+
+    fun refreshTab(tab: HomeTab) {
+        if (tab == HomeTab.ForYou && c.settings.current.homeFeed == "subscriptions") {
+            explicitFeedRefresh = true
+        }
+        pager(tab).load(refresh = true)
+    }
+
+    init {
+        viewModelScope.launch {
+            c.feed.feed
+                .map { list -> list.take(20).map { it.id to it.durationSec } }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    if (c.settings.current.homeFeed != "subscriptions") return@collect
+                    val p = pagers[HomeTab.ForYou] ?: return@collect
+                    val st = p.state.value
+                    if (st.loaded && !st.loading && !st.refreshing) {
+                        explicitFeedRefresh = false
+                        p.load(refresh = true)
+                    }
+                }
+        }
+    }
 
     /**
      * Rebuilds "All" when something new was watched since it was built (like YouTube's Home after
@@ -159,10 +189,20 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     private suspend fun forYou(): List<ContentItem> {
         val s = c.settings.current
         if (s.homeFeed == "subscriptions") {
-            val feed = c.db.feed().latest(200)
-            if (feed.isNotEmpty()) {
-                val avatars = c.db.subscriptions().list().associate { it.channelUrl to it.avatar }
-                return feed.map { it.toVideo(avatars[it.channelUrl]) }
+            val doExplicit = explicitFeedRefresh
+            explicitFeedRefresh = false
+            val current = c.feed.currentFeed(200)
+            if (doExplicit) {
+                runCatching { c.feed.refresh() }
+                val updated = c.feed.currentFeed(200)
+                if (updated.isNotEmpty()) return updated
+            } else if (current.isNotEmpty()) {
+                viewModelScope.launch { runCatching { c.feed.refreshIfNeeded() } }
+                return current
+            } else if (c.db.subscriptions().list().isNotEmpty()) {
+                runCatching { c.feed.refreshIfNeeded() }
+                val loaded = c.feed.currentFeed(200)
+                if (loaded.isNotEmpty()) return loaded
             }
         }
         // What the user watched and searched for leads, mixed with the account's recommendations.
@@ -188,11 +228,19 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     private suspend fun recent(): List<ContentItem> {
+        if (c.account.signedIn) runCatching { c.feed.refreshIfNeeded() }
         val cutoff = System.currentTimeMillis() - 14L * 86_400_000
         val avatars = c.db.subscriptions().list().associate { it.channelUrl to it.avatar }
-        val fromFeed = c.db.feed().latest(300).filter { it.uploadedAt >= cutoff }.map { it.toVideo(avatars[it.channelUrl]) }
+        val fromFeed = c.db.feed().latest(300).filter { it.uploadedAt >= cutoff && it.channelUrl in avatars }.map { it.toVideo(avatars[it.channelUrl]) }
         val fromHome = pager(HomeTab.ForYou).state.value.items.filterIsInstance<VideoItem>().filter { (it.uploadedAt ?: 0) >= cutoff }
-        return (fromFeed + fromHome).distinctBy { it.id }.sortedByDescending { it.uploadedAt ?: 0 }
+        val merged = LinkedHashMap<String, VideoItem>()
+        for (v in fromFeed + fromHome) {
+            val existing = merged[v.id]
+            if (existing == null || (existing.durationSec <= 0L && v.durationSec > 0L)) {
+                merged[v.id] = v
+            }
+        }
+        return merged.values.sortedByDescending { it.uploadedAt ?: 0 }
     }
 }
 
@@ -215,7 +263,7 @@ fun HomeScreen() {
     LaunchedEffect(playing.current?.id) { if (playing.current == null) vm.refreshIfWatchedSince() }
     com.streamtube.app.ui.OnTabReselect(com.streamtube.app.ui.HomeRoute) {
         val g = gridStates[tab]
-        if (g == null || (g.firstVisibleItemIndex == 0 && g.firstVisibleItemScrollOffset == 0)) vm.pager(tab).load(refresh = true)
+        if (g == null || (g.firstVisibleItemIndex == 0 && g.firstVisibleItemScrollOffset == 0)) vm.refreshTab(tab)
         else if (g.firstVisibleItemIndex > 12) g.scrollToItem(0) else g.animateScrollToItem(0)
     }
 
@@ -241,7 +289,7 @@ fun HomeScreen() {
                 filter = filter,
                 progress = progress,
                 padding = padding,
-                onRefresh = { pager.load(refresh = true) },
+                onRefresh = { vm.refreshTab(t) },
                 onMore = { pager.loadMore() },
                 onRetryMore = { pager.retryMore() },
                 emptyTitle = if (t == HomeTab.Recent) stringResource(R.string.home_no_recent) else stringResource(R.string.home_empty),
