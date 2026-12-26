@@ -877,6 +877,8 @@
   "Copy link {0}": "リンクをコピー {0}",
   "{0}x speed": "{0}x速度",
   "Saved to {0}": "{0} に保存しました",
+  "Playing offline": "オフライン再生中",
+  "Playing the downloaded file from your computer": "ダウンロードしたファイルをこのコンピューターから再生しています",
   "{0}, format {1}": "{0}、形式 {1}",
   "Saving to {0}. Engine {1}": "{0}に保存 エンジン{1}",
   "No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.": "フィードには過去 {0} 日間のビデオがまだありません。ログインまたはチャンネルを購読してこの空きを埋めてください。",

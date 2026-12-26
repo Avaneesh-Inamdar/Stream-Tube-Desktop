@@ -872,6 +872,8 @@
   "Copy link {0}": "نسخ الرابط {0}",
   "{0}x speed": "سرعة {0}×",
   "Saved to {0}": "تم الحفظ في {0}",
+  "Playing offline": "تشغيل بدون اتصال",
+  "Playing the downloaded file from your computer": "يتم تشغيل الملف الذي نزّلته من جهازك",
   "{0}, format {1}": "{0}، الصيغة {1}",
   "Saving to {0}. Engine {1}": "الحفظ في {0}. المحرك {1}",
   "No videos from the last {0} days in your feed yet. Sign in or subscribe to some channels to fill this up.": "لا توجد فيديوهات من آخر {0} يوماً في خلاصتك بعد. سجّل الدخول أو اشترك في بعض القنوات.",
