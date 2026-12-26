@@ -5,6 +5,7 @@ import com.streamtube.app.data.LibraryRepository
 import com.streamtube.app.data.PersonalFeed
 import com.streamtube.app.data.account.AccountRepository
 import com.streamtube.app.data.account.MemorySecureStore
+import com.streamtube.app.data.account.SyncResult
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.db.SearchQuery
 import com.streamtube.app.data.model.VideoItem
@@ -87,5 +88,35 @@ class AccountSyncTest {
         assertTrue(feed.hasMore)
         val next = feed.next().map { (it as VideoItem).id }
         assertTrue(next.isNotEmpty() && next.none { it in first })
+    }
+
+    @Test fun importPlaylistOrdersRemoteFirstKeepsLocalAndPreservesDuration() = runBlocking {
+        lib.addToPlaylist(AppDatabase.WATCH_LATER, v("localOnly11").copy(durationSec = 111L))
+        lib.addToPlaylist(AppDatabase.WATCH_LATER, v("sharedVid11").copy(durationSec = 222L))
+
+        val added = lib.importPlaylist(
+            AppDatabase.WATCH_LATER,
+            listOf(
+                v("remoteNew11").copy(durationSec = 333L),
+                v("sharedVid11").copy(durationSec = 0L),
+            ),
+        )
+        assertEquals(1, added)
+        val merged = db.playlists().videosList(AppDatabase.WATCH_LATER)
+        assertEquals(listOf("remoteNew11", "sharedVid11", "localOnly11"), merged.map { it.videoId })
+        assertEquals(333L, merged[0].durationSec)
+        assertEquals(222L, merged[1].durationSec)
+        assertEquals(111L, merged[2].durationSec)
+    }
+
+    @Test fun syncResultSummaryIncludesWatchLaterAndLikedWhenPresent() {
+        assertEquals(
+            "Synced 2 subscriptions, 1 new watched video, 0 new searches",
+            SyncResult(2, 1, 0, emptyList()).summary(),
+        )
+        assertEquals(
+            "Synced 2 subscriptions, 1 new watched video, 5 watch later, 12 liked, 3 new searches",
+            SyncResult(2, 1, 3, emptyList(), watchLater = 5, liked = 12).summary(),
+        )
     }
 }
