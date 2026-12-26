@@ -443,7 +443,9 @@ fn load_settings() -> Settings {
     let s = settings_from_value(raw);
     // the file is the copy that survives; write it the first time
     if !settings_file().exists() {
-        let _ = write_settings_file(&s);
+        if let Err(error) = write_settings_file(&s) {
+            eprintln!("streamtube: could not write settings file: {error}");
+        }
     }
     s
 }
@@ -472,11 +474,22 @@ pub(crate) fn settings_from_value(raw: serde_json::Value) -> Settings {
     serde_json::from_value(serde_json::Value::Object(merged)).unwrap_or_default()
 }
 
+fn settings_temp_path(path: &std::path::Path, pid: u32, seq: u64) -> PathBuf {
+    path.with_file_name(format!("settings.json.{pid}.{seq}.tmp"))
+}
+
 fn write_settings_file(s: &Settings) -> Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let path = settings_file();
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
-    std::fs::rename(&tmp, &path)?;
+    let tmp = settings_temp_path(&path, std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+    if let Err(error) = std::fs::write(&tmp, serde_json::to_vec_pretty(s)?) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.into());
+    }
+    if let Err(error) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -522,6 +535,10 @@ pub(crate) fn history_recording_revision() -> Option<u64> {
     settings.history_enabled.then(|| HISTORY_RECORDING_REVISION.load(Ordering::Relaxed))
 }
 
+fn should_apply_settings(file_ok: bool, db_ok: bool) -> bool {
+    file_ok || db_ok
+}
+
 pub fn update_settings(f: impl FnOnce(&mut Settings)) {
     // one writer at a time, so two quick changes from different threads
     // can't both start from the same old copy and drop one of them
@@ -529,8 +546,18 @@ pub fn update_settings(f: impl FnOnce(&mut Settings)) {
     let _w = WRITE.lock();
     let mut s = (*settings_snapshot()).clone();
     f(&mut s);
-    let _ = write_settings_file(&s);
-    let _ = save_setting_json("settings", &s);
+    let file = write_settings_file(&s);
+    if let Err(error) = &file {
+        eprintln!("streamtube: could not write settings file: {error}");
+    }
+    let db = save_setting_json("settings", &s);
+    if let Err(error) = &db {
+        eprintln!("streamtube: could not save settings to the database: {error}");
+    }
+    // a change saved nowhere must not look applied until the next restart
+    if !should_apply_settings(file.is_ok(), db.is_ok()) {
+        return;
+    }
     let mut current = settings_lock().write();
     if current.history_enabled != s.history_enabled {
         HISTORY_RECORDING_REVISION.fetch_add(1, Ordering::Relaxed);
@@ -876,12 +903,21 @@ pub fn subscribe(channel_id: &str, name: &str, avatar: Option<&str>) {
     bump_generation();
 }
 
+fn unsubscribe_in(conn: &mut Connection, channel_id: &str) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM subscriptions WHERE channel_id=?1", [channel_id])?;
+    tx.execute("DELETE FROM profile_channels WHERE channel_id=?1", [channel_id])?;
+    tx.execute("DELETE FROM feed_cache WHERE channel_id=?1", [channel_id])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn unsubscribe(channel_id: &str) {
-    let conn = db().lock();
-    let _ = conn.execute("DELETE FROM subscriptions WHERE channel_id=?1", [channel_id]);
-    let _ = conn.execute("DELETE FROM profile_channels WHERE channel_id=?1", [channel_id]);
-    let _ = conn.execute("DELETE FROM feed_cache WHERE channel_id=?1", [channel_id]);
-    bump_generation();
+    let mut conn = db().lock();
+    match unsubscribe_in(&mut conn, channel_id) {
+        Ok(()) => bump_generation(),
+        Err(error) => eprintln!("streamtube: could not unsubscribe from channel {channel_id}: {error}"),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -913,10 +949,19 @@ pub fn create_profile(name: &str, color: u32) -> i64 {
     conn.last_insert_rowid()
 }
 
+fn delete_profile_in(conn: &mut Connection, id: i64) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM profiles WHERE id=?1", [id])?;
+    tx.execute("DELETE FROM profile_channels WHERE profile_id=?1", [id])?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn delete_profile(id: i64) {
-    let conn = db().lock();
-    let _ = conn.execute("DELETE FROM profiles WHERE id=?1", [id]);
-    let _ = conn.execute("DELETE FROM profile_channels WHERE profile_id=?1", [id]);
+    let mut conn = db().lock();
+    if let Err(error) = delete_profile_in(&mut conn, id) {
+        eprintln!("streamtube: could not delete profile {id}: {error}");
+    }
 }
 
 pub fn set_profile_channel(profile_id: i64, channel_id: &str, member: bool) {
@@ -2111,5 +2156,70 @@ pub fn sync_autostart() {
             };
             let _ = cmd.creation_flags(0x0800_0000).output(); // CREATE_NO_WINDOW
         });
+    }
+}
+
+#[cfg(test)]
+mod store_robustness_tests {
+    use super::*;
+
+    fn seeded() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        conn.execute("INSERT INTO subscriptions VALUES ('UCa', 'A', NULL, 1)", []).unwrap();
+        conn.execute("INSERT INTO profiles(name, color) VALUES ('P', 1)", []).unwrap();
+        conn.execute("INSERT INTO profile_channels VALUES (1, 'UCa')", []).unwrap();
+        conn.execute("INSERT INTO feed_cache VALUES ('UCa', '[]', 1)", []).unwrap();
+        conn
+    }
+
+    fn count(conn: &Connection, sql: &str) -> i64 {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_failed_unsubscribe_rolls_back_the_subscription_delete() {
+        let mut conn = seeded();
+        conn.execute_batch("CREATE TRIGGER no_feed_delete BEFORE DELETE ON feed_cache BEGIN SELECT RAISE(ABORT, 'locked'); END;").unwrap();
+        assert!(unsubscribe_in(&mut conn, "UCa").is_err());
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM subscriptions WHERE channel_id='UCa'"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profile_channels WHERE channel_id='UCa'"), 1);
+    }
+
+    #[test]
+    fn unsubscribe_removes_all_three_rows() {
+        let mut conn = seeded();
+        unsubscribe_in(&mut conn, "UCa").unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM subscriptions"), 0);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profile_channels"), 0);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM feed_cache"), 0);
+    }
+
+    #[test]
+    fn a_failed_profile_delete_keeps_the_profile_row() {
+        let mut conn = seeded();
+        conn.execute_batch("CREATE TRIGGER no_member_delete BEFORE DELETE ON profile_channels BEGIN SELECT RAISE(ABORT, 'locked'); END;").unwrap();
+        assert!(delete_profile_in(&mut conn, 1).is_err());
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profiles WHERE id=1"), 1);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM profile_channels WHERE profile_id=1"), 1);
+    }
+
+    #[test]
+    fn settings_temp_paths_are_unique_per_save() {
+        let base = std::path::Path::new("/data/settings.json");
+        let a = settings_temp_path(base, 42, 0);
+        let b = settings_temp_path(base, 42, 1);
+        let c = settings_temp_path(base, 43, 1);
+        assert_ne!(a, b);
+        assert_ne!(b, c);
+        assert_eq!(a.parent(), base.parent());
+        assert_ne!(a, base);
+    }
+
+    #[test]
+    fn settings_are_kept_only_when_a_save_succeeded() {
+        assert!(!should_apply_settings(false, false));
+        assert!(should_apply_settings(true, false));
+        assert!(should_apply_settings(false, true));
     }
 }
