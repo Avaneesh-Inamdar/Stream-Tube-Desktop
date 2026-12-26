@@ -37,6 +37,15 @@ fn is_channel_id(id: &str) -> bool {
     id.len() == 24 && id.starts_with("UC") && id[2..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
+/// A channel still needs metadata when nothing is stored yet or the stored name
+/// is empty or just the raw ID (a placeholder from an earlier failed lookup).
+fn needs_channel_name(existing: Option<&str>, channel_id: &str) -> bool {
+    match existing {
+        None => true,
+        Some(name) => name.is_empty() || name == channel_id,
+    }
+}
+
 /// Channels blocked in FreeTube, read from its `settings.db`. NeDB keeps one JSON
 /// record per line, and `channelsHidden` holds a JSON string of channel objects
 /// (older versions stored plain channel ID strings).
@@ -271,6 +280,10 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
     // PocketTube subscription groups
     if let Some(groups) = parse_pockettube(v) {
         let colors = [0x3ea6ff, 0xff4e45, 0x2ba640, 0xffa000, 0xab47bc, 0x26c6da];
+        // channel_id -> stored name, kept current so repairs and duplicates in
+        // later groups need no extra lookups
+        let mut known: std::collections::HashMap<String, String> =
+            store::subscriptions().into_iter().map(|s| (s.channel_id, s.name)).collect();
         for (name, ids) in groups {
             let pid = match store::profiles().into_iter().find(|p| p.name == name) {
                 Some(p) => p.id,
@@ -281,15 +294,28 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
             };
             for id in ids {
                 store::set_profile_channel(pid, &id, true);
-                if store::is_subscribed(&id) {
+                let existing = known.get(&id).map(String::as_str);
+                if !needs_channel_name(existing, &id) {
                     continue;
                 }
                 let (name, avatar) = match crate::api::innertube::channel(&id, None) {
                     Ok(page) if !page.info.name.is_empty() => (page.info.name, page.info.avatar),
-                    _ => (id.clone(), None),
+                    _ => {
+                        // a channel that was absent before still needs its
+                        // subscription row; a placeholder row is left as is
+                        if existing.is_none() {
+                            store::subscribe(&id, &id, None);
+                            known.insert(id.clone(), id.clone());
+                            rep.subscriptions += 1;
+                        }
+                        continue;
+                    }
                 };
                 store::subscribe(&id, &name, avatar.as_deref());
-                rep.subscriptions += 1;
+                if existing.is_none() {
+                    rep.subscriptions += 1;
+                }
+                known.insert(id.clone(), name);
             }
         }
         return Ok(());
@@ -589,6 +615,15 @@ mod tests {
         assert_eq!(groups[0], ("Zeta".to_string(), vec![id('z')]));
         assert_eq!(groups[1], ("Alpha".to_string(), vec![id('a'), id('b'), id('c')]));
         assert_eq!(groups[2], ("Beta".to_string(), vec![id('m')]));
+    }
+
+    #[test]
+    fn needs_channel_name_takes_absent_empty_or_placeholder() {
+        let id = |c: char| format!("UC{}", c.to_string().repeat(22));
+        assert!(super::needs_channel_name(None, &id('x')));
+        assert!(super::needs_channel_name(Some(""), &id('x')));
+        assert!(super::needs_channel_name(Some(&id('x')), &id('x')));
+        assert!(!super::needs_channel_name(Some("Some Channel"), &id('x')));
     }
 
     #[test]
