@@ -16,7 +16,7 @@ pub enum Route {
     Home,
     Explore(usize),
     Shorts(Option<String>),
-    Subscriptions,
+    Subscriptions(Option<i64>),
     Channels,
     History,
     Library,
@@ -35,7 +35,7 @@ impl Route {
             Route::Home => t("Home").into(),
             Route::Explore(i) => innertube::EXPLORE.get(*i).map(|e| t(e.0).to_string()).unwrap_or_default(),
             Route::Shorts(_) => "Shorts".into(),
-            Route::Subscriptions => t("Subscriptions").into(),
+            Route::Subscriptions(_) => t("Subscriptions").into(),
             Route::Channels => t("Channels").into(),
             Route::History => t("History").into(),
             Route::Library => t("Playlists").into(),
@@ -1326,6 +1326,7 @@ struct SidebarData {
     /// the protected lists only (Watch later, Favorites)
     playlists: Vec<store::LocalPlaylist>,
     subs: Vec<store::Subscription>,
+    profiles: Vec<store::Profile>,
 }
 
 // GPUI copies a cached view's hitboxes into frames that reuse it, but not its
@@ -1505,6 +1506,8 @@ pub struct AppView {
     drawer_open: bool,
     /// sidebar subscriptions list: all channels instead of the first few
     subs_expanded: bool,
+    /// sidebar profile folders the user expanded
+    profile_folders_open: std::collections::HashSet<i64>,
     /// downloads dropdown under the topbar button
     dl_panel: bool,
     _subs: Vec<Subscription>,
@@ -1806,7 +1809,7 @@ impl AppView {
         // a YouTube link passed on the command line opens directly
         let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
         let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
-            "subscriptions" => Route::Subscriptions,
+            "subscriptions" => Route::Subscriptions(None),
             "history" => Route::History,
             _ => Route::Home,
         });
@@ -1853,7 +1856,19 @@ impl AppView {
             }
         }
         let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
-            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|s| match serde_json::from_str::<Vec<Route>>(&s) {
+                Ok(v) => Some(v),
+                // an older build saved `Subscriptions` without a profile argument
+                Err(_) => serde_json::from_str::<Vec<serde_json::Value>>(&s).ok().and_then(|items| {
+                    items
+                        .into_iter()
+                        .map(|v| match v {
+                            serde_json::Value::String(s) if s == "Subscriptions" => Some(Route::Subscriptions(None)),
+                            other => serde_json::from_value(other).ok(),
+                        })
+                        .collect()
+                }),
+            })
             .unwrap_or_default();
         let mut tabs: Vec<Tab> = Vec::new();
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
@@ -1912,6 +1927,7 @@ impl AppView {
             rebuild_page: false,
             drawer_open: false,
             subs_expanded: false,
+            profile_folders_open: Default::default(),
             dl_panel: false,
             space_down: false,
             _subs: subs,
@@ -2709,7 +2725,7 @@ impl AppView {
         match route {
             Route::Home | Route::Explore(_) => "house",
             Route::Shorts(_) => "zap",
-            Route::Subscriptions | Route::Channels => "tv",
+            Route::Subscriptions(_) | Route::Channels => "tv",
             Route::History => "history",
             Route::Library | Route::LocalPlaylist(_) | Route::Playlist(_) => "list-video",
             Route::Search(_) => "search",
@@ -3995,6 +4011,7 @@ impl AppView {
                     key,
                     playlists: store::playlists().into_iter().filter(|p| p.protected).collect(),
                     subs: store::subscriptions(),
+                    profiles: store::profiles(),
                 };
                 self.sidebar_cache = Some(d.clone());
                 d
@@ -4090,7 +4107,7 @@ impl AppView {
                 .pt_1()
                 .child(rail("r-home", "house", "Home", Route::Home, route == Route::Home, cx))
                 .when(!s.hide_shorts, |d| d.child(rail("r-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+                .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions(None), matches!(route, Route::Subscriptions(_)), cx))
                 .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
                 .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
                 .into_any_element();
@@ -4148,7 +4165,7 @@ impl AppView {
             .overflow_y_scroll()
             .child(entry("s-home", "house", "Home", Route::Home, route == Route::Home, cx))
             .when(!s.hide_shorts, |d| d.child(entry("s-shorts", "zap", "Shorts", Route::Shorts(None), matches!(route, Route::Shorts(_)), cx)))
-            .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
+            .child(entry("s-subs", "tv", "Subscriptions", Route::Subscriptions(None), matches!(route, Route::Subscriptions(_)), cx))
             .child(sep())
             .child(Self::bind_sidebar_nav(
                 heading("You").id("s-you").cursor_pointer().rounded_lg().h(rems(2.375)).hover(move |s| s.bg(p.hover)).child(icon("chevron-right").size_4().text_color(p.text)),
@@ -4159,8 +4176,8 @@ impl AppView {
             .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
             .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
         let incognito = crate::incognito::active();
-        let SidebarData { playlists, subs, .. } = if incognito {
-            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
+        let SidebarData { playlists, subs, profiles, .. } = if incognito {
+            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new(), profiles: Vec::new() }
         } else {
             self.sidebar_data()
         };
@@ -4214,31 +4231,125 @@ impl AppView {
                         cx,
                     )),
             );
-            let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
-            for sub in subs.iter().take(n) {
-                let cid = sub.channel_id.clone();
-                let active = route == Route::Channel(cid.clone());
-                col = col.child(Self::bind_sidebar_nav(
-                    row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
-                    Route::Channel(cid.clone()),
-                    Some((cid, sub.name.clone())),
-                    cx,
-                ));
+            if !profiles.is_empty() {
+                let assigned = |cid: &str| profiles.iter().any(|pr| pr.channels.iter().any(|c| c == cid));
+                for pr in &profiles {
+                    let pid = pr.id;
+                    let open = self.profile_folders_open.contains(&pid);
+                    let header = div()
+                        .id(SharedString::from(format!("s-pf-{pid}")))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_2()
+                        .pl_1()
+                        .pr_3()
+                        .h(rems(2.375))
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .text_sm()
+                        .text_color(p.text)
+                        .hover(move |s| s.bg(p.hover))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("s-pf-toggle-{pid}")))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(rems(1.5))
+                                .rounded_md()
+                                .hover(move |s| s.bg(p.chip))
+                                .child(icon(if open { "chevron-down" } else { "chevron-right" }).size_4().text_color(p.text2))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if !this.profile_folders_open.remove(&pid) {
+                                        this.profile_folders_open.insert(pid);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().flex_none().size(px(10.)).rounded_full().bg(rgb(pr.color)))
+                        .child(div().flex_1().min_w_0().truncate().child(pr.name.clone()))
+                        .child(div().flex_none().text_xs().text_color(p.text2).child(pr.channels.len().to_string()));
+                    col = col.child(Self::bind_sidebar_nav(header, Route::Subscriptions(Some(pid)), None, cx));
+                    if open {
+                        for sub in subs.iter().filter(|s| pr.channels.contains(&s.channel_id)) {
+                            let cid = sub.channel_id.clone();
+                            let active = route == Route::Channel(cid.clone());
+                            col = col.child(div().pl_3().child(Self::bind_sidebar_nav(
+                                row(SharedString::from(format!("s-pf-{pid}-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                                Route::Channel(cid.clone()),
+                                Some((cid, sub.name.clone())),
+                                cx,
+                            )));
+                        }
+                        for cid in pr.channels.iter().filter(|c| !subs.iter().any(|s| &s.channel_id == *c)) {
+                            let active = route == Route::Channel(cid.clone());
+                            col = col.child(div().pl_3().child(Self::bind_sidebar_nav(
+                                row(SharedString::from(format!("s-pf-{pid}-{cid}")), avatar(None, px(24.), cid, cx), cid.clone(), active),
+                                Route::Channel(cid.clone()),
+                                None,
+                                cx,
+                            )));
+                        }
+                    }
+                }
+                let flat: Vec<&store::Subscription> = subs.iter().filter(|s| !assigned(&s.channel_id)).collect();
+                let n = if self.subs_expanded { flat.len() } else { flat.len().min(SHOWN) };
+                for sub in flat.iter().take(n) {
+                    let cid = sub.channel_id.clone();
+                    let active = route == Route::Channel(cid.clone());
+                    col = col.child(Self::bind_sidebar_nav(
+                        row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                        Route::Channel(cid.clone()),
+                        Some((cid, sub.name.clone())),
+                        cx,
+                    ));
+                }
+                if flat.len() > SHOWN {
+                    let expanded = self.subs_expanded;
+                    col = col.child(
+                        row(
+                            "s-subs-more".into(),
+                            icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
+                            if expanded { t("Show fewer").into() } else { tf!("Show {0} more", flat.len() - SHOWN) },
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.subs_expanded ^= true;
+                            cx.notify();
+                        })),
+                    );
+                }
             }
-            if subs.len() > SHOWN {
-                let expanded = self.subs_expanded;
-                col = col.child(
-                    row(
-                        "s-subs-more".into(),
-                        icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
-                        if expanded { t("Show fewer").into() } else { tf!("Show {0} more", subs.len() - SHOWN) },
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.subs_expanded ^= true;
-                        cx.notify();
-                    })),
-                );
+            if profiles.is_empty() {
+                let n = if self.subs_expanded { subs.len() } else { subs.len().min(SHOWN) };
+                for sub in subs.iter().take(n) {
+                    let cid = sub.channel_id.clone();
+                    let active = route == Route::Channel(cid.clone());
+                    col = col.child(Self::bind_sidebar_nav(
+                        row(SharedString::from(format!("s-sub-{}", sub.channel_id)), avatar(sub.avatar.as_deref(), px(24.), &sub.name, cx), sub.name.clone(), active),
+                        Route::Channel(cid.clone()),
+                        Some((cid, sub.name.clone())),
+                        cx,
+                    ));
+                }
+                if subs.len() > SHOWN {
+                    let expanded = self.subs_expanded;
+                    col = col.child(
+                        row(
+                            "s-subs-more".into(),
+                            icon(if expanded { "chevron-up" } else { "chevron-down" }).size_5().text_color(p.text).into_any_element(),
+                            if expanded { t("Show fewer").into() } else { tf!("Show {0} more", subs.len() - SHOWN) },
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.subs_expanded ^= true;
+                            cx.notify();
+                        })),
+                    );
+                }
             }
         }
         if !s.hide_explore {
@@ -4982,7 +5093,7 @@ impl Render for AppView {
             window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         } else if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
-            if matches!(self.route, Route::Home | Route::Subscriptions | Route::Channels) {
+            if matches!(self.route, Route::Home | Route::Subscriptions(_) | Route::Channels) {
                 self.page = build_page(&self.route, window, cx);
             }
         }
@@ -5310,7 +5421,7 @@ fn build_page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
         Route::Home => cx.new(|cx| home::HomePage::new(0, window, cx)).into(),
         Route::Explore(i) => cx.new(|cx| home::HomePage::new(i + 1, window, cx)).into(),
         Route::Shorts(id) => cx.new(|cx| shorts::ShortsPage::new(id.clone(), window, cx)).into(),
-        Route::Subscriptions => cx.new(|cx| subscriptions::FeedPage::new(window, cx)).into(),
+        Route::Subscriptions(profile) => cx.new(|cx| subscriptions::FeedPage::for_profile(*profile, window, cx)).into(),
         Route::Channels => cx.new(|cx| subscriptions::ChannelsPage::new(window, cx)).into(),
         Route::History => cx.new(|cx| library::HistoryPage::new(window, cx)).into(),
         Route::Library => cx.new(|cx| library::LibraryPage::new(window, cx)).into(),

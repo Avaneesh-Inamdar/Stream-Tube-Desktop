@@ -292,7 +292,7 @@
   "Installed. Joins the video and audio of downloads above 360p": "Đã cài. Ghép hình và tiếng của bản tải xuống trên 360p",
   "Needed to join video and audio above 360p. Stream Tube can fetch it for you": "Cần để ghép hình và tiếng trên 360p. Stream Tube có thể tải nó về cho bạn",
   "Import": "Nhập",
-  "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup": "Takeout, NewPipe, FreeTube, OPML hoặc bản sao lưu Stream Tube",
+  "Takeout, NewPipe, FreeTube, PocketTube, OPML or Stream Tube backup": "Takeout, NewPipe, FreeTube, PocketTube, OPML hoặc bản sao lưu Stream Tube",
   "Choose file…": "Chọn tệp…",
   "Export full backup": "Xuất bản sao lưu đầy đủ",
   "Export subscriptions (NewPipe JSON)": "Xuất kênh đăng ký (NewPipe JSON)",

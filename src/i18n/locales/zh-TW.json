@@ -292,7 +292,7 @@
   "Installed. Joins the video and audio of downloads above 360p": "已安裝。 加入超過360p的下載影片和音頻",
   "Needed to join video and audio above 360p. Stream Tube can fetch it for you": "需要將360p以上的影片和音頻合併。 Stream Tube 可以幫你取得它",
   "Import": "導入",
-  "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup": "Takeout、NewPipe、FreeTube、OPML 或 Stream Tube 備份",
+  "Takeout, NewPipe, FreeTube, PocketTube, OPML or Stream Tube backup": "Takeout、NewPipe、FreeTube、PocketTube、OPML 或 Stream Tube 備份",
   "Choose file…": "選擇檔案…",
   "Export full backup": "輸出完整的備份",
   "Export subscriptions (NewPipe JSON)": "輸出訂閱",

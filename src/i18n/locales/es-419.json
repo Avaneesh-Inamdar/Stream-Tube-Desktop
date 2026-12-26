@@ -292,7 +292,7 @@
   "Installed. Joins the video and audio of downloads above 360p": "Instalado. Une el video y el audio de las descargas de más de 360p",
   "Needed to join video and audio above 360p. Stream Tube can fetch it for you": "Se necesita para unir el video y el audio de más de 360p. Stream Tube puede descargarlo por ti",
   "Import": "Importar",
-  "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup": "Takeout, NewPipe, FreeTube, OPML o copia de seguridad de Stream Tube",
+  "Takeout, NewPipe, FreeTube, PocketTube, OPML or Stream Tube backup": "Takeout, NewPipe, FreeTube, PocketTube, OPML o copia de seguridad de Stream Tube",
   "Choose file…": "Elegir archivo…",
   "Export full backup": "Exportar copia de seguridad completa",
   "Export subscriptions (NewPipe JSON)": "Exportar suscripciones (NewPipe JSON)",

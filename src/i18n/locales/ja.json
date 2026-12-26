@@ -292,7 +292,7 @@
   "Installed. Joins the video and audio of downloads above 360p": "インストール済み。360p以上のダウンロードのビデオとオーディオを合成します。",
   "Needed to join video and audio above 360p. Stream Tube can fetch it for you": "360p以上のビデオとオーディオを合成するには必要です。Stream Tube がそれを取得します",
   "Import": "インポート",
-  "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup": "Takeout、NewPipe、FreeTube、OPML、または Stream Tube バックアップ",
+  "Takeout, NewPipe, FreeTube, PocketTube, OPML or Stream Tube backup": "Takeout、NewPipe、FreeTube、PocketTube、OPML、または Stream Tube バックアップ",
   "Choose file…": "ファイルを選択…",
   "Export full backup": "完全バックアップをエクスポート",
   "Export subscriptions (NewPipe JSON)": "購読をエクスポート (NewPipe JSON)",
