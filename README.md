@@ -34,7 +34,7 @@ I wanted YouTube on my desktop without keeping a browser tab open, and without t
 ads, autoplaying junk and sponsor reads. The existing options were either Electron
 apps or web frontends that break every other week.
 Stream Tube is a single native app: the UI is drawn on the GPU with
-[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), and video
+[GPUI](https://github.com/zed-industries/gpui), and video
 goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 
 ## What it does
