@@ -17,7 +17,12 @@ fi
 mkdir -p "$bin" "$apps" "$icons"
 install -m 755 "$here/streamtube" "$bin/streamtube"
 install -m 644 "$here/streamtube.png" "$icons/streamtube.png"
-sed "s|^Exec=streamtube|Exec=$bin/streamtube|" "$here/streamtube.desktop" > "$apps/streamtube.desktop"
+# The Exec path is quoted as one argument per the Desktop Entry spec (escape
+# double quote, backtick, dollar and backslash inside the quotes), then the
+# value is escaped again for the sed replacement (&, | and backslash), so a
+# HOME with spaces or shell metacharacters still produces a working launcher.
+exec_value=$(printf '%s' "$bin/streamtube" | sed 's/[\\"`$]/\\&/g' | sed 's/[\\&|]/\\&/g')
+sed "s|^Exec=streamtube|Exec=\"$exec_value\" %u|" "$here/streamtube.desktop" > "$apps/streamtube.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
 # streamtube:// links (the browser userscript) open the app
 command -v xdg-mime >/dev/null 2>&1 && xdg-mime default streamtube.desktop x-scheme-handler/streamtube >/dev/null 2>&1 || true
