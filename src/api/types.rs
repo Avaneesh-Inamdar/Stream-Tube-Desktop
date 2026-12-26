@@ -1,5 +1,23 @@
 use serde::{Deserialize, Serialize};
 
+/// The mark youtube.com draws after a channel's name.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ChannelBadge {
+    Verified,
+    /// an official artist channel: a note instead of a check
+    Artist,
+}
+
+/// One of the channels a video was made by together.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Collaborator {
+    pub id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    #[serde(default)]
+    pub badge: Option<ChannelBadge>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct VideoItem {
     pub id: String,
@@ -7,6 +25,13 @@ pub struct VideoItem {
     pub channel_name: String,
     pub channel_id: Option<String>,
     pub channel_avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel_badge: Option<ChannelBadge>,
+    /// Every channel of a collaboration, in YouTube's order; empty for one uploader.
+    /// `channel_name` is then YouTube's own line ("A and B", "A and 2 more") and
+    /// `channel_id` the first channel.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collaborators: Vec<Collaborator>,
     pub thumbnail: String,
     pub compact_thumbnail: Option<String>,
     pub duration_text: Option<String>,
@@ -92,6 +117,8 @@ pub struct WatchInfo {
     pub description: String,
     pub description_links: Vec<DescriptionLink>,
     pub channel: ChannelItem,
+    pub channel_badge: Option<ChannelBadge>,
+    pub collaborators: Vec<Collaborator>,
     pub chapters: Vec<Chapter>,
     /// "Most replayed" graph: (start s, duration s, intensity 0..1)
     pub heatmap: Vec<(f64, f64, f32)>,

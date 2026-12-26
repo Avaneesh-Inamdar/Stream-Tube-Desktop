@@ -160,6 +160,55 @@ pub fn continuation_token(c: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The channels of a collaboration, from the list its byline opens (a dialog on the
+/// web, a sheet on the TV). Give it the byline, not the whole card: a card's own menu
+/// is a list as well, and may link the channel.
+fn parse_collaborators(byline: &Value) -> Vec<Collaborator> {
+    let mut rows = Vec::new();
+    find_all(byline, "listItemViewModel", &mut rows);
+    let mut out: Vec<Collaborator> = Vec::new();
+    for row in rows {
+        // a card's list links the whole row, the watch page's only the name
+        let id = row
+            .pointer("/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId")
+            .or_else(|| row.pointer("/title/commandRuns/0/onTap/innertubeCommand/browseEndpoint/browseId"))
+            .and_then(Value::as_str)
+            .filter(|id| id.starts_with("UC"));
+        let (Some(id), Some(name)) = (id, row.pointer("/title/content").and_then(Value::as_str)) else { continue };
+        // the avatars and the names can each carry the same list
+        if out.iter().any(|c| c.id == id) {
+            continue;
+        }
+        out.push(Collaborator {
+            id: id.to_string(),
+            name: name.trim().to_string(),
+            avatar: row.pointer("/leadingAccessory/avatarViewModel/image").and_then(small_thumb),
+            badge: row.get("title").and_then(attached_badge),
+        });
+    }
+    if out.len() < 2 { Vec::new() } else { out }
+}
+
+/// The badge drawn after a name in the newer view models.
+fn attached_badge(text: &Value) -> Option<ChannelBadge> {
+    text.get("attachmentRuns")?.as_array()?.iter().find_map(|run| {
+        match find(run, "imageName").and_then(Value::as_str)? {
+            "CHECK_CIRCLE_FILLED" => Some(ChannelBadge::Verified),
+            "AUDIO_BADGE" => Some(ChannelBadge::Artist),
+            _ => None,
+        }
+    })
+}
+
+/// The channel badge among a renderer's `ownerBadges` / `badges`.
+fn owner_badge(badges: Option<&Value>) -> Option<ChannelBadge> {
+    badges?.as_array()?.iter().find_map(|b| match b.pointer("/metadataBadgeRenderer/style")?.as_str()? {
+        "BADGE_STYLE_TYPE_VERIFIED" => Some(ChannelBadge::Verified),
+        "BADGE_STYLE_TYPE_VERIFIED_ARTIST" => Some(ChannelBadge::Artist),
+        _ => None,
+    })
+}
+
 /// TV client tiles (home / subscriptions feeds of a signed-in account).
 pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
     if is_ad(t) {
@@ -205,6 +254,10 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
                 parts.push(tx);
             }
         }
+    }
+    let collaborators = meta.get("lines").map(parse_collaborators).unwrap_or_default();
+    if let Some(first) = collaborators.first() {
+        channel_id = Some(first.id.clone());
     }
     if channel_id.is_none() {
         let mut eps = Vec::new();
@@ -254,6 +307,8 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         compact_thumbnail: images.and_then(compact_thumb),
         channel_name,
         channel_id,
+        channel_avatar: collaborators.first().and_then(|c| c.avatar.clone()),
+        collaborators,
         duration_text: badge.filter(|_| duration_secs.is_some()),
         duration_secs,
         views_text: views,
@@ -276,10 +331,12 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         .or_else(|| r.get("longBylineText"))
         .or_else(|| r.get("shortBylineText"));
     let channel_name = owner.map(text).unwrap_or_default();
+    let collaborators = owner.map(parse_collaborators).unwrap_or_default();
     let channel_id = owner
         .and_then(|o| o.pointer("/runs/0/navigationEndpoint/browseEndpoint/browseId"))
         .and_then(Value::as_str)
-        .map(str::to_string);
+        .map(str::to_string)
+        .or_else(|| collaborators.first().map(|c| c.id.clone()));
     let mut duration_text = opt_text(r.get("lengthText"));
     if duration_text.is_none() {
         // overlay time status
@@ -302,7 +359,8 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
     let avatar = r
         .pointer("/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer/thumbnail")
         .or_else(|| r.get("channelThumbnail"))
-        .and_then(small_thumb);
+        .and_then(small_thumb)
+        .or_else(|| collaborators.first().and_then(|c| c.avatar.clone()));
     let is_short = r
         .pointer("/navigationEndpoint/reelWatchEndpoint")
         .is_some();
@@ -315,6 +373,8 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         channel_name,
         channel_id,
         channel_avatar: avatar,
+        channel_badge: owner_badge(r.get("ownerBadges")),
+        collaborators,
         duration_text: if is_live { None } else { duration_text },
         duration_secs,
         views_text,
@@ -410,6 +470,7 @@ fn parse_lockup(l: &Value) -> Option<Item> {
     }
     // metadata rows
     let mut channel_name = None;
+    let mut channel_badge = None;
     let mut channel_id = None;
     let mut views = None;
     let mut published = None;
@@ -450,6 +511,7 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 if let Some(b) = browse.filter(|b| b.starts_with("UC")) {
                     channel_name = Some(tx);
                     channel_id = Some(b.to_string());
+                    channel_badge = part.get("text").and_then(attached_badge);
                 } else if low.contains("view") || low.contains("watching") || low.contains("waiting") || is_count_text(&low) {
                     views = Some(tx);
                 } else if low.contains("ago") || low.contains("streamed") || low.contains("premiere") || low.contains("scheduled") {
@@ -459,6 +521,16 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 }
             }
         }
+    }
+    // the avatars or the names open the list; the card's menu, a list too, is left out
+    let mut collaborators = meta.get("image").map(parse_collaborators).unwrap_or_default();
+    if collaborators.is_empty() {
+        collaborators = meta.get("metadata").map(parse_collaborators).unwrap_or_default();
+    }
+    if let Some(first) = collaborators.first() {
+        channel_id = Some(first.id.clone());
+    } else if channel_badge.is_none() {
+        channel_badge = meta.pointer("/metadata/contentMetadataViewModel/metadataRows/0/metadataParts/0/text").and_then(attached_badge);
     }
     if channel_id.is_none() {
         channel_id = meta
@@ -520,6 +592,8 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 channel_name: channel_name.unwrap_or_default(),
                 channel_id,
                 channel_avatar: avatar,
+                channel_badge,
+                collaborators,
                 title,
                 id,
                 is_live,
@@ -1015,16 +1089,18 @@ fn tab_kind(tab: &Value, title: &str) -> String {
         })
 }
 
-/// Just a channel's avatar, for feeds whose items don't include one.
-pub fn channel_avatar(channel_id: &str) -> Result<Option<String>> {
-    let r = browse(channel_id, None)?;
-    Ok(r
-        .pointer("/metadata/channelMetadataRenderer/avatar")
-        .and_then(small_thumb)
-        .or_else(|| {
-            r.pointer("/header/pageHeaderRenderer/content/pageHeaderViewModel/image/decoratedAvatarViewModel/avatar/avatarViewModel/image")
-                .and_then(small_thumb)
-        }))
+/// Up to 50 videos by id, in two requests: youtube.com turns a list of ids into a
+/// temporary playlist, whose page has what the account's feeds leave out (channel ids,
+/// avatars, badges, collaborators).
+pub fn videos_by_id(ids: &[&str]) -> Result<Vec<VideoItem>> {
+    let mut out = Vec::new();
+    for ids in ids.chunks(50) {
+        let url = http::redirect_target(&format!("https://www.youtube.com/watch_videos?video_ids={}", ids.join(",")))?;
+        let list = url.split(['?', '&']).find_map(|p| p.strip_prefix("list=")).ok_or_else(|| anyhow::anyhow!("no list for these videos"))?;
+        let page = collect_items(browse(&format!("VL{list}"), None)?.get("contents").unwrap_or(&Value::Null));
+        out.extend(page.items.into_iter().filter_map(|i| if let Item::Video(v) = i { Some(v) } else { None }));
+    }
+    Ok(out)
 }
 
 /// Finds a channel by its exact display name: (channel id, avatar).
@@ -1296,6 +1372,8 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
                 .unwrap_or_default()
                 .to_string();
             w.channel.avatar = o.get("thumbnail").and_then(best_thumb);
+            w.channel_badge = owner_badge(o.get("badges"));
+            w.collaborators = parse_collaborators(o);
             w.channel.subscribers_text = opt_text(o.get("subscriberCountText"));
             // collaborations: "A and B", with the channels listed in a dialog
             if w.channel.name.is_empty() {
@@ -1819,6 +1897,57 @@ mod tests {
             "contentId": id, "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
             "metadata": { "lockupMetadataViewModel": { "title": { "content": title } } }
         }})
+    }
+
+    /// One row of the "Collaborators" list, as the web and the TV send it.
+    fn collaborator(id: &str, name: &str, badge: Option<&str>) -> Value {
+        json!({ "listItemViewModel": {
+            "title": { "content": name, "attachmentRuns": badge.map(|b| json!([{ "element": { "type": { "imageType": { "image": {
+                "sources": [{ "clientResource": { "imageName": b } }] } } } } }])) },
+            "leadingAccessory": { "avatarViewModel": { "image": { "sources": [{ "url": format!("https://yt3.ggpht.com/{id}") }] } } },
+            "rendererContext": { "commandContext": { "onTap": { "innertubeCommand": { "browseEndpoint": { "browseId": id } } } } }
+        } })
+    }
+
+    #[test]
+    fn collaborations_keep_every_channel() {
+        let list = json!([collaborator("UCa", "A", Some("CHECK_CIRCLE_FILLED")), collaborator("UCb", "B", Some("AUDIO_BADGE"))]);
+        let endpoint = json!({ "showDialogCommand": { "listItems": list } });
+        let byline = json!({ "runs": [{ "text": "A and B", "navigationEndpoint": endpoint }] });
+        let search = json!({ "videoRenderer": { "videoId": "web", "title": { "simpleText": "T" }, "ownerText": byline } });
+        // the signed-in Home: a tile whose byline opens a sheet
+        let tile = json!({ "tileRenderer": {
+            "contentId": "tv", "contentType": "TILE_CONTENT_TYPE_VIDEO",
+            "metadata": { "tileMetadataRenderer": { "title": { "simpleText": "T" }, "lines": [
+                { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": byline } }] } }
+            ] } } } });
+        // related videos: the list is behind the avatars; the card's own menu isn't one
+        let mut related = lockup("related", "T");
+        let meta = &mut related["lockupViewModel"]["metadata"]["lockupMetadataViewModel"];
+        meta["image"] = json!({ "avatarStackViewModel": { "avatars": [], "rendererContext": endpoint } });
+        meta["metadata"] = json!({ "contentMetadataViewModel": { "metadataRows": [{ "metadataParts": [{ "text": { "content": "A and B" } }] }] } });
+        meta["menuButton"] = json!({ "listItems": [collaborator("UCmenu", "Go to channel", None)] });
+        let page = collect_items(&json!({ "contents": [search, tile, related] }));
+        assert_eq!(page.items.len(), 3);
+        for v in page.items.iter().filter_map(Item::as_video) {
+            assert_eq!(v.channel_name, "A and B", "{}", v.id);
+            assert_eq!(v.channel_id.as_deref(), Some("UCa"), "{}", v.id);
+            let got: Vec<_> = v.collaborators.iter().map(|c| (c.id.as_str(), c.name.as_str(), c.badge)).collect();
+            assert_eq!(got, [("UCa", "A", Some(ChannelBadge::Verified)), ("UCb", "B", Some(ChannelBadge::Artist))], "{}", v.id);
+            assert_eq!(v.collaborators[1].avatar.as_deref(), Some("https://yt3.ggpht.com/UCb"));
+        }
+    }
+
+    #[test]
+    fn watch_page_collaborators_are_linked_from_their_names() {
+        let row = |id: &str, name: &str| json!({ "listItemViewModel": { "title": {
+            "content": name,
+            "commandRuns": [{ "onTap": { "innertubeCommand": { "browseEndpoint": { "browseId": id } } } }]
+        } } });
+        // the subscribe button's own rows, and the list repeated behind the avatars
+        let other = json!({ "listItemViewModel": { "title": { "content": "Unsubscribe" } } });
+        let got = parse_collaborators(&json!([row("UCa", "A"), other, row("UCb", "B"), row("UCa", "A")]));
+        assert_eq!(got.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["A", "B"]);
     }
 
     #[test]
