@@ -310,6 +310,9 @@ interface FeedDao {
 
     @Query("DELETE FROM feed WHERE uploadedAt < :before")
     suspend fun pruneOlderThan(before: Long)
+
+    @Query("DELETE FROM feed WHERE durationSec <= 0 AND isShort = 0")
+    suspend fun pruneMissingDurations()
 }
 
 @Dao
