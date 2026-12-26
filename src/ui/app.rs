@@ -497,11 +497,13 @@ pub struct MenuItem {
     pub divider: bool,
     /// opens another menu: drawn with a chevron at the end
     pub submenu: bool,
+    /// a channel: its picture takes the icon's place, its badge follows the name
+    pub channel: Option<crate::api::types::Collaborator>,
 }
 
 impl MenuItem {
     pub fn new(icon: &'static str, label: impl Into<SharedString>, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false, submenu: false }
+        Self { icon, label: label.into(), action: Arc::new(f), checked: None, divider: false, submenu: false, channel: None }
     }
 
     pub fn submenu(mut self) -> Self {
@@ -5496,8 +5498,19 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                         .text_sm()
                         .text_color(p.text)
                         .hover(move |s| s.bg(p.hover))
-                        .child(icon(it.icon).size_5().text_color(p.text))
-                        .child(div().flex_1().child(it.label.clone()))
+                        .child(match &it.channel {
+                            Some(c) => avatar(c.avatar.as_deref(), px(24.), &c.name, cx),
+                            None => icon(it.icon).size_5().text_color(p.text).into_any_element(),
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .items_center()
+                                .gap_1()
+                                .child(it.label.clone())
+                                .children(it.channel.as_ref().and_then(|c| crate::ui::cards::channel_badge(c.badge, cx))),
+                        )
                         .when(it.submenu, |d| d.child(icon("chevron-right").size_4().text_color(p.text2)))
                         .on_click(move |_, window, cx| {
                             cx.set_global(OpenMenu(None));

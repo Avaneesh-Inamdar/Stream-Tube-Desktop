@@ -431,101 +431,103 @@ fn fetch_account(token: &str) -> Result<Account> {
     Ok(Account { name, handle, avatar })
 }
 
-/// Channel id -> avatar url, kept across launches. TV feed tiles carry no
-/// channel avatar, so they are filled in from here.
-fn avatar_cache() -> &'static parking_lot::Mutex<std::collections::HashMap<String, String>> {
-    static CACHE: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, String>>> = std::sync::OnceLock::new();
+/// Who made a video. The account's feeds only carry the name line ("A", "A and B"), so
+/// the rest is looked up.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Byline {
+    id: Option<String>,
+    avatar: Option<String>,
+    badge: Option<ChannelBadge>,
+    collaborators: Vec<Collaborator>,
+}
+
+type Bylines = std::collections::HashMap<String, Byline>;
+
+/// Name line -> who that is, kept across launches.
+fn byline_cache() -> &'static parking_lot::Mutex<Bylines> {
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<Bylines>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
-        let saved = crate::store::kv_get("channel_avatar_cache").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let saved = crate::store::kv_get("byline_cache").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         parking_lot::Mutex::new(saved)
     })
 }
 
-/// Keys in the avatar cache: "id:<channel id>" -> avatar url and
-/// "name:<lowercase name>" -> "<channel id>|<avatar url>".
-fn name_key(n: &str) -> String {
-    format!("name:{}", n.trim().to_lowercase())
+/// "A and 2 more" can stand for different channels on another video, so it isn't kept.
+fn names_everyone(name: &str, collaborators: &[Collaborator]) -> bool {
+    collaborators.iter().all(|c| name.contains(&c.name))
 }
 
-fn fill_avatars(page: &mut Page) {
-    let cache = avatar_cache();
-    // what still needs a lookup: by id when we have one, otherwise by name
-    let (by_id, by_name): (Vec<String>, Vec<String>) = {
-        let mut c = cache.lock();
-        for s in crate::store::subscriptions() {
-            if let Some(a) = s.avatar {
-                c.entry(format!("id:{}", s.channel_id)).or_insert_with(|| a.clone());
-                c.entry(name_key(&s.name)).or_insert(format!("{}|{a}", s.channel_id));
-            }
-        }
-        let (mut by_id, mut by_name) = (Vec::new(), Vec::new());
-        for it in &page.items {
-            let Item::Video(v) = it else { continue };
-            match (&v.channel_id, &v.channel_avatar) {
-                (Some(id), Some(a)) => {
-                    c.entry(format!("id:{id}")).or_insert_with(|| a.clone());
-                }
-                (Some(id), None) if !c.contains_key(&format!("id:{id}")) && !by_id.contains(id) => by_id.push(id.clone()),
-                (None, _) if !v.channel_name.is_empty() && !c.contains_key(&name_key(&v.channel_name)) && !by_name.contains(&v.channel_name) => {
-                    by_name.push(v.channel_name.clone())
-                }
-                _ => {}
-            }
-        }
-        (by_id, by_name)
+fn fill_bylines(page: &mut Page) {
+    let cache = byline_cache();
+    let missing = |v: &VideoItem| !v.channel_name.is_empty() && (v.channel_id.is_none() || v.channel_avatar.is_none());
+    let unknown: Vec<(String, String)> = {
+        let c = cache.lock();
+        page.items
+            .iter()
+            .filter_map(Item::as_video)
+            .filter(|v| missing(v) && !c.contains_key(&v.channel_name))
+            .map(|v| (v.id.clone(), v.channel_name.clone()))
+            .collect()
     };
-    if !by_id.is_empty() || !by_name.is_empty() {
-        let found: Vec<(String, String)> = std::thread::scope(|s| {
-            let mut handles = Vec::new();
-            for id in &by_id {
-                handles.push(s.spawn(move || {
-                    crate::api::innertube::channel_avatar(id).ok().flatten().map(|a| vec![(format!("id:{id}"), a)]).unwrap_or_default()
-                }));
-            }
-            for name in &by_name {
-                handles.push(s.spawn(move || match crate::api::innertube::channel_by_name(name) {
-                    Ok(Some((id, Some(a)))) => vec![(name_key(name), format!("{id}|{a}")), (format!("id:{id}"), a)],
-                    // remember misses too, so the same name isn't searched on every load
-                    Ok(_) => vec![(name_key(name), String::new())],
-                    Err(_) => vec![],
-                }));
-            }
-            handles.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
-        });
-        if !found.is_empty() {
-            let mut c = cache.lock();
-            // kept across launches, so bounded
-            if c.len() > 5000 {
-                c.retain(|k, v| k.starts_with("id:") && !v.is_empty());
-                if c.len() > 5000 {
-                    c.clear();
+    // this page's answers, by video
+    let mut found = Bylines::new();
+    if !unknown.is_empty() {
+        let ids: Vec<&str> = unknown.iter().map(|(id, _)| id.as_str()).collect();
+        match crate::api::innertube::videos_by_id(&ids) {
+            Ok(videos) => {
+                for v in videos {
+                    found.insert(v.id, Byline { id: v.channel_id, avatar: v.channel_avatar, badge: v.channel_badge, collaborators: v.collaborators });
                 }
             }
-            c.extend(found);
-            if let Ok(s) = serde_json::to_string(&*c) {
-                crate::store::kv_set("channel_avatar_cache", &s);
+            Err(_) => {
+                // one search per name instead; that can't find a collaboration
+                let names: std::collections::HashSet<&str> = unknown.iter().map(|(_, name)| name.as_str()).collect();
+                let by_name: std::collections::HashMap<&str, Byline> = std::thread::scope(|s| {
+                    let searches: Vec<_> = names.into_iter().map(|name| (name, s.spawn(move || crate::api::innertube::channel_by_name(name)))).collect();
+                    searches
+                        .into_iter()
+                        .filter_map(|(name, h)| h.join().ok()?.ok()?.map(|(id, avatar)| (name, Byline { id: Some(id), avatar, ..Default::default() })))
+                        .collect()
+                });
+                for (id, name) in &unknown {
+                    if let Some(b) = by_name.get(name.as_str()) {
+                        found.insert(id.clone(), b.clone());
+                    }
+                }
             }
+        }
+        let mut c = cache.lock();
+        // kept across launches, so bounded
+        if c.len() > 3000 {
+            c.clear();
+        }
+        for (id, name) in &unknown {
+            if let Some(b) = found.get(id).filter(|b| b.avatar.is_some() && names_everyone(name, &b.collaborators)) {
+                c.insert(name.clone(), b.clone());
+            }
+        }
+        if let Ok(s) = serde_json::to_string(&*c) {
+            crate::store::kv_set("byline_cache", &s);
         }
     }
     let c = cache.lock();
     for it in page.items.iter_mut() {
         let Item::Video(v) = it else { continue };
-        if v.channel_avatar.is_some() {
+        if !missing(v) {
             continue;
         }
-        if let Some(id) = &v.channel_id {
-            v.channel_avatar = c.get(&format!("id:{id}")).cloned();
-        } else if let Some((id, a)) = c.get(&name_key(&v.channel_name)).and_then(|e| e.split_once('|')) {
-            v.channel_id = Some(id.to_string());
-            v.channel_avatar = Some(a.to_string());
-        }
+        let Some(b) = found.get(&v.id).or_else(|| c.get(&v.channel_name)) else { continue };
+        v.channel_id = b.id.clone().or(v.channel_id.take());
+        v.channel_avatar = b.avatar.clone();
+        v.channel_badge = b.badge;
+        v.collaborators = b.collaborators.clone();
     }
 }
 
-/// Videos only, deduplicated, in feed order, with channel avatars filled in.
+/// Videos only, deduplicated, in feed order, with their channels filled in.
 fn videos(page: Page) -> Page {
     let mut page = videos_only(page);
-    fill_avatars(&mut page);
+    fill_bylines(&mut page);
     page
 }
 
@@ -1089,5 +1091,40 @@ mod saved_account_tests {
         assert!(!same_account(&stored("a", "Me", Some("@me")), &stored("b", "Me", Some("@me2"))));
         assert!(!same_account(&stored("a", "Me", Some("@me")), &stored("b", "Me", None)));
         assert!(!same_account(&stored("a", "", None), &stored("b", "", None)));
+    }
+}
+
+#[cfg(test)]
+mod byline_tests {
+    use super::{fill_bylines, names_everyone};
+    use crate::api::types::{Collaborator, Item, Page, VideoItem};
+
+    #[test]
+    fn only_a_line_that_names_every_channel_is_kept() {
+        let list = ["A", "B", "C"].map(|n| Collaborator { name: n.into(), ..Default::default() });
+        assert!(names_everyone("A and B", &list[..2]));
+        assert!(!names_everyone("A and 2 more", &list));
+        assert!(names_everyone("A", &[]));
+    }
+
+    #[test]
+    #[ignore = "network"]
+    fn live_bylines_from_names_alone() {
+        crate::store::init();
+        // as the signed-in Home sends them: an id and a name line, nothing else
+        let video = |id: &str, name: &str| Item::Video(VideoItem { id: id.into(), channel_name: name.into(), ..Default::default() });
+        let feed = || Page { items: vec![video("LzLB8fl7ICw", "Ubisoft Music and Ubisoft"), video("TVqkJFzRRgg", "Entertainment Access and 2 more"), video("dQw4w9WgXcQ", "Rick Astley")], continuation: None };
+        for _ in 0..2 {
+            let started = std::time::Instant::now();
+            let mut page = feed();
+            fill_bylines(&mut page);
+            println!("{:?}", started.elapsed());
+            let counts: Vec<_> = page.items.iter().filter_map(Item::as_video).map(|v| {
+                println!("{} {:?} {:?} {:?}", v.channel_name, v.channel_id, v.channel_badge, v.collaborators);
+                assert!(v.channel_id.is_some() && v.channel_avatar.is_some());
+                v.collaborators.len()
+            }).collect();
+            assert_eq!(counts, [2, 3, 0]);
+        }
     }
 }
