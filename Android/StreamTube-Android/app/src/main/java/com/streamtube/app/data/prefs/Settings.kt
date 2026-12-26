@@ -103,6 +103,11 @@ data class AppSettings(
     val captionLanguage: String = "",
     val captionScale: Float = 1f,
     val captionBackground: Boolean = true,
+    // Voice-over (internal TTS)
+    val voiceOverLanguage: String = "ru",
+    val voiceOverRate: Float = 1f,
+    val voiceOverOriginalVolume: Float = 0.3f,
+    val voiceOverAdaptiveRate: Boolean = true,
     val seekbarThumbnails: Boolean = true,
     val progressWhenHidden: Boolean = true,
     val seekbarChapters: Boolean = true,
@@ -204,6 +209,10 @@ object K {
     val captionLanguage = stringPreferencesKey("caption_language")
     val captionScale = floatPreferencesKey("caption_scale")
     val captionBackground = booleanPreferencesKey("caption_background")
+    val voiceOverLanguage = stringPreferencesKey("voiceover_language")
+    val voiceOverRate = floatPreferencesKey("voiceover_rate")
+    val voiceOverOriginalVolume = floatPreferencesKey("voiceover_original_volume")
+    val voiceOverAdaptiveRate = booleanPreferencesKey("voiceover_adaptive_rate")
     val seekbarThumbnails = booleanPreferencesKey("seekbar_thumbnails")
     val progressWhenHidden = booleanPreferencesKey("progress_when_hidden")
     val seekbarChapters = booleanPreferencesKey("seekbar_chapters")
@@ -309,6 +318,10 @@ fun Preferences.toSettings(): AppSettings {
         captionLanguage = this[K.captionLanguage] ?: d.captionLanguage,
         captionScale = this[K.captionScale] ?: d.captionScale,
         captionBackground = this[K.captionBackground] ?: d.captionBackground,
+        voiceOverLanguage = this[K.voiceOverLanguage] ?: d.voiceOverLanguage,
+        voiceOverRate = this[K.voiceOverRate] ?: d.voiceOverRate,
+        voiceOverOriginalVolume = this[K.voiceOverOriginalVolume] ?: d.voiceOverOriginalVolume,
+        voiceOverAdaptiveRate = this[K.voiceOverAdaptiveRate] ?: d.voiceOverAdaptiveRate,
         seekbarThumbnails = this[K.seekbarThumbnails] ?: d.seekbarThumbnails,
         progressWhenHidden = this[K.progressWhenHidden] ?: d.progressWhenHidden,
         seekbarChapters = this[K.seekbarChapters] ?: d.seekbarChapters,
