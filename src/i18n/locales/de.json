@@ -50,6 +50,7 @@
   "Transcript saved · {0}": "Transkript gespeichert · {0}",
   "Subtitles saved · {0}": "Untertitel gespeichert · {0}",
   "Transcript (.txt)": "Transkript (.txt)",
+  "Text with timestamps (.txt)": "Text mit Zeitmarken (.txt)",
   "Subtitles (.srt)": "Untertitel (.srt)",
   "No transcript available": "Kein Transkript verfügbar",
   "Could not load captions": "Untertitel konnten nicht geladen werden",

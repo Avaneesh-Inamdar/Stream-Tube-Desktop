@@ -50,6 +50,7 @@
   "Transcript saved · {0}": "Transcrição salva · {0}",
   "Subtitles saved · {0}": "Legendas salvas · {0}",
   "Transcript (.txt)": "Transcrição (.txt)",
+  "Text with timestamps (.txt)": "Texto com marcações de tempo (.txt)",
   "Subtitles (.srt)": "Legendas (.srt)",
   "No transcript available": "Não há transcrição disponível",
   "Could not load captions": "Não foi possível carregar as legendas",

@@ -50,6 +50,7 @@
   "Transcript saved · {0}": "Транскрипт збережено · {0}",
   "Subtitles saved · {0}": "Субтитри збережено · {0}",
   "Transcript (.txt)": "Транскрипт (.txt)",
+  "Text with timestamps (.txt)": "Текст із таймкодами (.txt)",
   "Subtitles (.srt)": "Субтитри (.srt)",
   "No transcript available": "Транскрипт недоступний",
   "Could not load captions": "Не вдалося завантажити субтитри",
