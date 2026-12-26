@@ -1119,16 +1119,41 @@ static OPENING_READY: parking_lot::Condvar = parking_lot::Condvar::new();
 const OPENING_SEGMENTS: usize = 3;
 const OPENING_LIMIT: usize = 32 << 20;
 
+impl Opening {
+    fn reset(&mut self) -> u64 {
+        self.generation += 1;
+        self.slots.clear();
+        self.bytes = 0;
+        self.generation
+    }
+
+    fn cancel(&mut self, generation: u64) {
+        if self.generation == generation {
+            self.reset();
+            OPENING_READY.notify_all();
+        }
+    }
+}
+
+pub(super) struct OpeningGuard(u64);
+
+impl Drop for OpeningGuard {
+    fn drop(&mut self) {
+        if let Some(o) = OPENING.lock().as_mut() {
+            o.cancel(self.0);
+        }
+    }
+}
+
 /// Starts fetching what mpv will ask for first when it opens `master_url`.
-pub(super) fn prefetch_opening(master_url: &str, max_height: u32, audio: Option<&str>, prefer_avc: bool, start: f64) {
-    let generation = {
-        let mut o = OPENING.lock();
-        let o = o.get_or_insert_with(Opening::default);
-        o.generation += 1;
-        o.slots.clear();
-        o.bytes = 0;
-        o.generation
-    };
+pub(super) fn prefetch_opening(
+    master_url: &str,
+    max_height: u32,
+    audio: Option<&str>,
+    prefer_avc: bool,
+    start: f64,
+) -> OpeningGuard {
+    let generation = OPENING.lock().get_or_insert_with(Opening::default).reset();
     OPENING_READY.notify_all();
     // copies mpv never asked for (it seeked away, or the video was left) don't stay in memory
     std::thread::spawn(move || {
@@ -1170,6 +1195,7 @@ pub(super) fn prefetch_opening(master_url: &str, max_height: u32, audio: Option<
             });
         }
     });
+    OpeningGuard(generation)
 }
 
 /// The init section and the segments mpv plays first from `start` seconds, in
@@ -1332,6 +1358,20 @@ s4.ts
     #[test]
     fn from_the_start_takes_the_init_and_first_segments() {
         assert_eq!(opening_media(PLAYLIST, 0.0), ["init.mp4", "s0.ts", "s1.ts", "s2.ts"]);
+    }
+
+    #[test]
+    fn cancelling_an_old_opening_leaves_the_new_one_alone() {
+        let mut opening = super::Opening::default();
+        let old = opening.reset();
+        let current = opening.reset();
+        opening.slots.insert("audio".into(), super::Slot::Pending);
+
+        opening.cancel(old);
+        assert!(opening.slots.contains_key("audio"));
+        opening.cancel(current);
+        assert!(opening.slots.is_empty());
+        assert_ne!(opening.generation, current);
     }
 
     #[test]
