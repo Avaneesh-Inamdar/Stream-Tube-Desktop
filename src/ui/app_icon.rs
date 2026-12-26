@@ -90,7 +90,7 @@ pub fn apply(cx: &mut App) {
     #[cfg(not(windows))]
     let _ = cx;
     #[cfg(any(windows, target_os = "linux"))]
-    let accent = icon_accent(crate::store::settings_snapshot().accent);
+    let accent = icon_accent(super::accent());
     #[cfg(windows)]
     {
         for w in cx.windows() {

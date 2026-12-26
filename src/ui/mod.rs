@@ -7,6 +7,8 @@ pub mod music;
 pub mod pages;
 pub mod pip;
 pub mod slot;
+#[cfg(windows)]
+pub mod system_accent;
 pub mod transcript_menu;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod topbar_drag;
@@ -100,6 +102,35 @@ pub fn ui_rem_size() -> Pixels {
     rem_size_for_scale(crate::store::settings_snapshot().ui_scale)
 }
 
+/// The accent colour in use: the one picked in Settings, or Windows' own.
+pub fn accent() -> u32 {
+    let s = crate::store::settings_snapshot();
+    #[cfg(windows)]
+    if s.accent_system {
+        return system_accent::current();
+    }
+    s.accent
+}
+
+/// Redraws the app and its icon with the current accent.
+#[cfg(windows)]
+fn apply_accent(cx: &mut App) {
+    let accent = accent();
+    cx.global_mut::<Pal>().accent = rgb(accent).into();
+    let p = pal(cx);
+    gpui_kit::component::Theme::update(cx, |t| accent_component_theme(t, &p));
+    app_icon::apply(cx);
+    app::refresh_all_pages(cx);
+    cx.refresh_windows();
+}
+
+/// Text cursor, focus rings and selections follow the accent colour.
+fn accent_component_theme(t: &mut gpui_kit::component::Theme, p: &Pal) {
+    t.caret = p.accent;
+    t.ring = p.accent;
+    t.selection = p.accent.opacity(0.35);
+}
+
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     let s = crate::store::settings_snapshot();
     let dark = match s.theme.as_str() {
@@ -107,7 +138,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         "system" => window.as_ref().map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)).unwrap_or(true),
         _ => true,
     };
-    let p = Pal::new(dark, s.accent);
+    let p = Pal::new(dark, accent());
     cx.set_global(p);
     let rem = rem_size_for_scale(s.ui_scale);
     gpui_kit::component::Theme::change(
@@ -115,12 +146,9 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         window,
         cx,
     );
-    // text cursor, focus rings and selections follow the accent color; font_size follows
-    // ui_scale so gpui-component's Root::render keeps rem_size steady on cached frames (#337)
+    // font_size follows ui_scale so gpui-component's Root::render keeps rem_size steady on cached frames (#337)
     gpui_kit::component::Theme::update(cx, |t| {
-        t.caret = p.accent;
-        t.ring = p.accent;
-        t.selection = p.accent.opacity(0.35);
+        accent_component_theme(t, &p);
         t.font_size = rem;
     });
 }
@@ -474,7 +502,7 @@ pub fn copy_text_to_clipboard(text: String, cx: &mut App) {
 /// The Stream Tube app logo.
 /// The logo, in the current accent colour.
 pub fn logo(size: Pixels) -> Img {
-    let accent = app_icon::icon_accent(crate::store::settings_snapshot().accent);
+    let accent = accent();
     img(SharedString::from(format!("brand/logo-{accent:06x}.svg"))).size(size).flex_none()
 }
 
