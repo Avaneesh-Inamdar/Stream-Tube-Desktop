@@ -558,6 +558,12 @@ pub(super) fn playlist_url(base: &str, uri: &str) -> Option<String> {
     matches!(resolved.scheme(), "https" | "http").then(|| resolved.into())
 }
 
+/// A redirect target goes into a Location header verbatim, so only plain
+/// https URLs without control characters or spaces are safe to send.
+fn redirect_target_ok(url: &str) -> bool {
+    url.starts_with("https://") && !url.chars().any(|c| c.is_ascii_control() || c == ' ')
+}
+
 fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, audio: Option<&str>, prefer_avc: bool) -> std::io::Result<()> {
     let mut text = cached_playlist(url);
     if text.is_none() {
@@ -589,6 +595,9 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
         // A DPI-shaped link can delay the TLS handshake past every retry. Let
         // mpv's libcurl try the same playlist directly: its TLS fingerprint
         // differs and it can succeed where our agent keeps timing out.
+        if !redirect_target_ok(url) {
+            return conn.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
         write!(conn, "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return conn.flush();
     };
@@ -751,6 +760,9 @@ Connection: close
     let Some(r) = open_pass(url, range) else {
         // Same fallback as for playlists: redirect the segment to mpv's
         // libcurl instead of returning 502 when our agent cannot reach the CDN.
+        if !redirect_target_ok(url) {
+            return conn.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
         write!(conn, "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return conn.flush();
     };
@@ -1937,5 +1949,18 @@ mod live_proxy_tests {
         assert!(reached >= paused_at + 45.0, "playback stopped at {reached:.1}s");
         assert_eq!(broken, 0, "the video broke after the pause, see {}", log.display());
         assert!(after > 45 * 20, "only {after} video frames in 45 s after resuming");
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    #[test]
+    fn only_plain_https_urls_are_redirect_targets() {
+        let f = super::redirect_target_ok;
+        assert!(f("https://rr1---sn.googlevideo.com/videoplayback?id=1"));
+        assert!(!f("http://rr1---sn.googlevideo.com/videoplayback?id=1"));
+        assert!(!f("https://example.com/a\r\nX-Injected: 1"));
+        assert!(!f("https://example.com/a b"));
+        assert!(!f(""));
     }
 }
