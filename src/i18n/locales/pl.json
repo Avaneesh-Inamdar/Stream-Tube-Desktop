@@ -1039,5 +1039,12 @@
   "Auto-translate": "Tłumacz automatycznie",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
   "Window material": "Materiał okna",
-  "Lets the desktop show through the window's background": "Pulpit prześwituje przez tło okna"
+  "Lets the desktop show through the window's background": "Pulpit prześwituje przez tło okna",
+  "Glass": "Szkło",
+  "Frosted": "Matowe szkło",
+  "Windows shows it while the window is active": "Windows pokazuje go, gdy okno jest aktywne",
+  "See-through area": "Obszar przezroczysty",
+  "Menus and dialogs stay solid": "Menu i okna dialogowe pozostają nieprzezroczyste",
+  "Top bar and sidebar": "Górny pasek i pasek boczny",
+  "Whole window": "Całe okno"
 }

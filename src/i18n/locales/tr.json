@@ -1039,5 +1039,12 @@
   "Auto-translate": "Otomatik çeviri",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube şu anda altyazıları çevirmiyor, bu yüzden özgün altyazılar gösteriliyor",
   "Window material": "Pencere malzemesi",
-  "Lets the desktop show through the window's background": "Masaüstünün pencere arka planından görünmesini sağlar"
+  "Lets the desktop show through the window's background": "Masaüstünün pencere arka planından görünmesini sağlar",
+  "Glass": "Cam",
+  "Frosted": "Buzlu cam",
+  "Windows shows it while the window is active": "Windows bunu pencere etkinken gösterir",
+  "See-through area": "Saydam alan",
+  "Menus and dialogs stay solid": "Menüler ve iletişim kutuları opak kalır",
+  "Top bar and sidebar": "Üst çubuk ve kenar çubuğu",
+  "Whole window": "Tüm pencere"
 }

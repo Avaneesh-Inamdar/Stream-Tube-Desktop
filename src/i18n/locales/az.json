@@ -1039,5 +1039,12 @@
   "Auto-translate": "Avtomatik tərcümə",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
   "Window material": "Pəncərə materialı",
-  "Lets the desktop show through the window's background": "İş masası pəncərənin fonundan görünür"
+  "Lets the desktop show through the window's background": "İş masası pəncərənin fonundan görünür",
+  "Glass": "Şüşə",
+  "Frosted": "Buzlu",
+  "Windows shows it while the window is active": "Windows onu pəncərə aktiv olanda göstərir",
+  "See-through area": "Şəffaf sahə",
+  "Menus and dialogs stay solid": "Menyular və dialoqlar qeyri-şəffaf qalır",
+  "Top bar and sidebar": "Üst panel və yan panel",
+  "Whole window": "Bütün pəncərə"
 }

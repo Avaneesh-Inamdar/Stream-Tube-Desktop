@@ -1039,5 +1039,12 @@
   "Auto-translate": "Автоматты аударма",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
   "Window material": "Терезе материалы",
-  "Lets the desktop show through the window's background": "Жұмыс үстелі терезе фонынан көрініп тұрады"
+  "Lets the desktop show through the window's background": "Жұмыс үстелі терезе фонынан көрініп тұрады",
+  "Glass": "Шыны",
+  "Frosted": "Күңгірт шыны",
+  "Windows shows it while the window is active": "Windows оны терезе белсенді кезде көрсетеді",
+  "See-through area": "Мөлдір аймақ",
+  "Menus and dialogs stay solid": "Мәзірлер мен диалогтар мөлдір емес қалады",
+  "Top bar and sidebar": "Жоғарғы және бүйір жолақ",
+  "Whole window": "Бүкіл терезе"
 }

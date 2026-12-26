@@ -1039,5 +1039,12 @@
   "Auto-translate": "ترجمة تلقائية",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
   "Window material": "مادة النافذة",
-  "Lets the desktop show through the window's background": "يُظهر سطح المكتب من خلال خلفية النافذة"
+  "Lets the desktop show through the window's background": "يُظهر سطح المكتب من خلال خلفية النافذة",
+  "Glass": "زجاج",
+  "Frosted": "زجاج مصنفر",
+  "Windows shows it while the window is active": "يعرضه Windows عندما تكون النافذة نشطة",
+  "See-through area": "المنطقة الشفافة",
+  "Menus and dialogs stay solid": "تبقى القوائم ومربعات الحوار معتمة",
+  "Top bar and sidebar": "الشريط العلوي والشريط الجانبي",
+  "Whole window": "النافذة كاملة"
 }

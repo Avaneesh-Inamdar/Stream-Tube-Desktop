@@ -132,6 +132,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 
 **Looks the way you like**
 - Dark, light or follow Windows
+- On Windows, a see-through window: Mica, Mica Alt or Acrylic (Windows 11), Glass or Frosted, behind the top bar and sidebar or the whole window
 - Seven accent colours used across the app, and the app icon changes colour to match, on the taskbar and on your desktop shortcuts too
 - Interface scaling, density, thumbnail corner style, grid columns, start page, language and region
 - English, Arabic, Azerbaijani, French, German, Japanese, Kazakh, Russian, Spanish (Latin America), Turkish, Ukrainian, Vietnamese, Simplified Chinese and Traditional Chinese in *Settings → General → App language*. YouTube has a separate language setting.

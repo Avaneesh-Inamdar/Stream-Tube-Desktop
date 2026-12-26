@@ -1039,5 +1039,12 @@
   "Auto-translate": "Автопереклад",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
   "Window material": "Матеріал вікна",
-  "Lets the desktop show through the window's background": "Робочий стіл просвічує крізь тло вікна"
+  "Lets the desktop show through the window's background": "Робочий стіл просвічує крізь тло вікна",
+  "Glass": "Скло",
+  "Frosted": "Матове скло",
+  "Windows shows it while the window is active": "Windows показує його, поки вікно активне",
+  "See-through area": "Прозора область",
+  "Menus and dialogs stay solid": "Меню й діалоги лишаються непрозорими",
+  "Top bar and sidebar": "Верхня й бічна панелі",
+  "Whole window": "Усе вікно"
 }

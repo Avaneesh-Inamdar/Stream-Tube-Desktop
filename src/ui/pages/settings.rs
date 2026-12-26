@@ -796,11 +796,22 @@ impl SettingsPage {
                 cx,
             ))
             .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
-            .when(material_supported(), |d| {
+            .when(cfg!(windows), |d| {
                 d.child(row(
                     "Window material",
-                    "Lets the desktop show through the window's background",
-                    self.choice("window-material", &[("none".to_string(), "None"), ("mica".to_string(), "Mica"), ("mica_alt".to_string(), "Mica Alt"), ("acrylic".to_string(), "Acrylic")], s.window_material.clone(), |s, v| s.window_material = v, cx),
+                    match s.window_material.as_str() {
+                        "mica" | "mica_alt" | "acrylic" => "Windows shows it while the window is active",
+                        _ => "Lets the desktop show through the window's background",
+                    },
+                    self.choice("window-material", &window_materials(), s.window_material.clone(), |s, v| s.window_material = v, cx),
+                    cx,
+                ))
+            })
+            .when(cfg!(windows) && s.window_material != "none", |d| {
+                d.child(row(
+                    "See-through area",
+                    "Menus and dialogs stay solid",
+                    self.choice("see-through", &[(false, "Top bar and sidebar"), (true, "Whole window")], s.see_through_page, |s, v| s.see_through_page = v, cx),
                     cx,
                 ))
             })

@@ -1039,5 +1039,12 @@
   "Auto-translate": "自動翻訳",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
   "Window material": "ウィンドウの素材",
-  "Lets the desktop show through the window's background": "ウィンドウの背景越しにデスクトップが透けて見えます"
+  "Lets the desktop show through the window's background": "ウィンドウの背景越しにデスクトップが透けて見えます",
+  "Glass": "ガラス",
+  "Frosted": "すりガラス",
+  "Windows shows it while the window is active": "ウィンドウがアクティブな間だけ Windows が表示します",
+  "See-through area": "透過する範囲",
+  "Menus and dialogs stay solid": "メニューとダイアログは不透明のままです",
+  "Top bar and sidebar": "上部バーとサイドバー",
+  "Whole window": "ウィンドウ全体"
 }

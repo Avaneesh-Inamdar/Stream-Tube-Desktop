@@ -1039,5 +1039,12 @@
   "Auto-translate": "Automatisch übersetzen",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube übersetzt Untertitel gerade nicht, daher werden die Originaluntertitel angezeigt",
   "Window material": "Fenstermaterial",
-  "Lets the desktop show through the window's background": "Lässt den Desktop durch den Fensterhintergrund scheinen"
+  "Lets the desktop show through the window's background": "Lässt den Desktop durch den Fensterhintergrund scheinen",
+  "Glass": "Glas",
+  "Frosted": "Milchglas",
+  "Windows shows it while the window is active": "Windows zeigt es, solange das Fenster aktiv ist",
+  "See-through area": "Durchscheinender Bereich",
+  "Menus and dialogs stay solid": "Menüs und Dialoge bleiben undurchsichtig",
+  "Top bar and sidebar": "Obere Leiste und Seitenleiste",
+  "Whole window": "Ganzes Fenster"
 }

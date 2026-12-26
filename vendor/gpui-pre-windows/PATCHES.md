@@ -27,9 +27,8 @@ top bar can be dragged from its buttons and search field. It posts
 `SC_MOVE | HTCAPTION` and, when that move loop ends, reports the left-button
 release the loop consumed as a GPUI mouse up.
 
-Window backdrops: `Blurred` uses Windows 11's own Acrylic (`DWMSBT_TRANSIENTWINDOW`)
-where there is one, changing the backdrop first takes the previous one off (upstream
-left Mica on), and a change of the system theme sets the title bar's dark mode before
+Window backdrops: changing the backdrop first takes the previous one off (upstream
+left Mica on, and a blur under Mica), and a change of the system theme sets the title bar's dark mode before
 the app hears of it, so the app can override it.
 
 Every change is marked with "Stream Tube patch". Drop this folder and the
