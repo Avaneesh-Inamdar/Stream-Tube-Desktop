@@ -463,7 +463,10 @@ pub fn play_next(window: &mut Window, cx: &mut App) {
         return;
     }
     if let Some(v) = p.read(cx).autoplay_next.clone() {
-        navigate(Route::Watch { id: v.id, playlist: None, start: None }, window, cx);
+        let route = Route::Watch { id: v.id, playlist: None, start: None };
+        // This also runs from AppView::on_key; updating AppView before the key
+        // handler returns would hit GPUI's double-lease panic (#693).
+        window.defer(cx, move |window, cx| navigate(route, window, cx));
     }
 }
 
@@ -476,7 +479,11 @@ pub fn play_previous(window: &mut Window, cx: &mut App) {
         return;
     }
     match p.update(cx, |p, _| p.take_played_before()) {
-        Some(v) => navigate(Route::Watch { id: v.id, playlist: None, start: None }, window, cx),
+        Some(v) => {
+            let route = Route::Watch { id: v.id, playlist: None, start: None };
+            // See play_next: the Shift+P handler still holds AppView.
+            window.defer(cx, move |window, cx| navigate(route, window, cx));
+        }
         None => p.update(cx, |p, cx| {
             p.seek_to_start();
             cx.notify();
