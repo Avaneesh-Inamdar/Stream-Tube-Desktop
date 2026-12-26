@@ -63,6 +63,10 @@ pub struct WatchPage {
     comment_timed: bool,
     /// narrow window: the comments are folded into a card above Up Next until opened (#505)
     comments_open: bool,
+    /// the comments panel's own scroll position (see `COMMENTS_PANEL`)
+    panel_scroll: ScrollHandle,
+    /// the comments the panel last asked for more after: (generation, count)
+    panel_loaded: Option<(u64, usize)>,
     /// the last layout was one column
     narrow: bool,
     /// While the timed view is open: refreshes it as playback moves and loads more
@@ -95,6 +99,8 @@ pub struct WatchPage {
 #[derive(Default)]
 struct CommentLayoutCache {
     generation: u64,
+    /// measured in the comments panel, which is narrower than the page
+    in_panel: bool,
     list_top: Option<f32>,
     heights: Vec<f32>,
 }
@@ -143,6 +149,19 @@ pub fn toggle_chapters(cx: &mut App) {
 
 fn chapters_open() -> bool {
     CHAPTERS_OPEN.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// The comments are open in a panel beside the video (the player's Comments button);
+/// closed again for each new video.
+static COMMENTS_PANEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn toggle_comments_panel(cx: &mut App) {
+    COMMENTS_PANEL.fetch_xor(true, std::sync::atomic::Ordering::SeqCst);
+    cx.refresh_windows();
+}
+
+pub fn comments_panel_open() -> bool {
+    COMMENTS_PANEL.load(std::sync::atomic::Ordering::SeqCst) && !store::settings_snapshot().hide_comments
 }
 
 /// Seeks to a chapter or timestamp and brings the player back into view.
@@ -256,6 +275,8 @@ impl WatchPage {
             comment_sort_new: false,
             comment_timed: false,
             comments_open: false,
+            panel_scroll: ScrollHandle::new(),
+            panel_loaded: None,
             narrow: false,
             timed_ticker: None,
             timed_shown: 0,
@@ -276,6 +297,7 @@ impl WatchPage {
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|_, cx| cx.notify()),
         };
         CHAPTERS_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
+        COMMENTS_PANEL.store(false, std::sync::atomic::Ordering::SeqCst);
         crate::ui::music::note_playlist(s.playlist_id.as_deref(), cx);
         if s.playlist_id.as_deref().is_some_and(|l| l.starts_with("RD")) {
             // a mix (from the Music page or a link): listening rather than watching
@@ -1474,6 +1496,7 @@ impl WatchPage {
             Load::Error(e) => return selectable_text("watch-comments-err", tf!("Could not load comments: {0}", e)).py_4().text_sm().text_color(p.text2).into_any_element(),
             Load::Ready(c) => c.clone(),
         };
+        let in_panel = comments_panel_open();
         let sort_new = self.comment_sort_new;
         let timed = self.comment_timed;
         let (top, new) = (data.sort_top_token.clone(), data.sort_new_token.clone());
@@ -1482,6 +1505,8 @@ impl WatchPage {
                 .flex()
                 .items_center()
                 .gap_6()
+                // the panel is too narrow for the count and the chips in a row
+                .when(in_panel, |d| d.flex_wrap().gap_y_3())
                 .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(p.text).child({
                     let n = data.count_text.clone().or(w.comment_count_text.clone()).unwrap_or_default();
                     if n.to_lowercase().contains("comment") { n } else { tf!("{0} Comments", n).trim().to_string() }
@@ -1510,7 +1535,7 @@ impl WatchPage {
                         }),
                 )
                 // one column: fold them back into their card, Up Next is below
-                .when(self.narrow, |d| {
+                .when(self.narrow && !in_panel, |d| {
                     d.child(div().flex_1()).child(icon_button("comments-fold", "chevron-up", cx).on_click(cx.listener(|this, _, _, cx| {
                         this.comments_open = false;
                         cx.notify();
@@ -1594,13 +1619,14 @@ impl WatchPage {
             }
         } else {
             let count = data.comments.len();
-            let vp = self.scroll.bounds();
+            let vp = if in_panel { self.panel_scroll.bounds() } else { self.scroll.bounds() };
             let vp_top: f32 = vp.origin.y.into();
             let vp_bottom = vp_top + f32::from(vp.size.height);
             let (start, end, top_h, bottom_h) = {
                 let mut cache = self.comment_layout.borrow_mut();
-                if cache.generation != self.comments_generation || cache.heights.len() > count {
+                if cache.generation != self.comments_generation || cache.in_panel != in_panel || cache.heights.len() > count {
                     cache.generation = self.comments_generation;
+                    cache.in_panel = in_panel;
                     cache.list_top = None;
                     cache.heights.clear();
                 }
@@ -1657,7 +1683,79 @@ impl WatchPage {
         if data.continuation.is_some() && self.comments_more_loading {
             col = col.child(spinner(cx));
         }
-        col.into_any_element()
+        content_in("comments-in", col.relative())
+    }
+
+    /// The comments in a panel `h` tall (or as tall as its parent) that scrolls on its
+    /// own, beside the video or over the page.
+    fn render_comments_panel(&mut self, h: Option<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !comments_panel_open() {
+            return None;
+        }
+        let ready = match &self.comments {
+            Some(Load::Ready(c)) if !self.comments_more_loading => c.continuation.clone().map(|token| (token, c.comments.len())),
+            _ => None,
+        };
+        if let Some((token, count)) = ready {
+            let at = (self.comments_generation, count);
+            // a page that added nothing isn't asked for again
+            if self.panel_loaded != Some(at) && near_bottom(&self.panel_scroll, 600.0) {
+                self.panel_loaded = Some(at);
+                self.comments_more_loading = true;
+                cx.defer_in_entity(move |this, cx| this.load_comments(token, true, cx));
+            }
+        }
+        let info = self.info.ready().cloned();
+        let content = match &info {
+            Some(w) => self.render_comments(w, cx),
+            None => spinner(cx).into_any_element(),
+        };
+        let p = pal(cx);
+        let list = div()
+            .id("comments-panel-list")
+            .size_full()
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&self.panel_scroll)
+            .px_3()
+            .pb_6()
+            .child(content);
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .map(|d| match h {
+                    Some(h) => d.h(h),
+                    None => d.h_full(),
+                })
+                .rounded_xl()
+                .border_1()
+                .border_color(p.border)
+                .overflow_hidden()
+                .bg(p.bg)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .p_3()
+                        // the panel's overflow_hidden clips to a rectangle, so the header rounds its own top corners
+                        .rounded_t_xl()
+                        .bg(p.surface)
+                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(p.text).child(translate("Comments")))
+                        .child(icon_button("comments-panel-close", "x", cx).on_click(|_, _, cx| toggle_comments_panel(cx))),
+                )
+                .child(nested_scroll("comments-panel-wrap", list).flex_1().min_h_0())
+                .relative()
+                .with_animation(
+                    "comments-panel-in",
+                    Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()),
+                    |d, t| d.opacity(t).left(px((1. - t) * 24.)),
+                )
+                .into_any_element(),
+        )
     }
 
     /// YouTube's "In this video" panel: every chapter, the one playing marked,
@@ -2225,7 +2323,8 @@ impl Render for WatchPage {
         let scrolled_since_load = self.last_auto_load_offset.is_none_or(|y| (offset - y).abs() > 80.0);
         if scrolled_since_load && near_bottom(&self.scroll, 600.0) {
             // folded comments don't load more: Up Next is what's at the bottom then
-            let comments_shown = !self.narrow || self.comments_open;
+            // (and the panel loads its own)
+            let comments_shown = (!self.narrow || self.comments_open) && !comments_panel_open();
             let mut started = false;
             if let (Some(Load::Ready(c)), true) = (&self.comments, comments_shown) {
                 if let (Some(tok), false) = (c.continuation.clone(), self.comments_more_loading) {
@@ -2247,6 +2346,18 @@ impl Render for WatchPage {
             }
         }
         if ui.fullscreen {
+            if let Some(panel) = self.render_comments_panel(None, cx) {
+                let wide = ui.viewport.width >= px(PANEL_BESIDE_FROM);
+                let panel = div().w(px(PANEL_W).min(ui.viewport.width)).h_full().flex_none().bg(p.bg).p_2().child(panel);
+                return div()
+                    .size_full()
+                    .relative()
+                    .bg(black())
+                    .flex()
+                    .child(div().flex_1().min_w_0().h_full().child(crate::ui::slot::player_slot(cx)))
+                    .map(|d| if wide { d.child(panel) } else { d.child(over_player(panel)) })
+                    .into_any_element();
+            }
             let has_chat = self.chat.is_some() && self.info.ready().is_some_and(|w| w.live_chat.is_some());
             if !has_chat {
                 return div().size_full().bg(black()).child(crate::ui::slot::player_slot(cx)).into_any_element();
@@ -2308,7 +2419,7 @@ impl Render for WatchPage {
         }
         let vp = ui.viewport;
         let avail = vp.width - px(48.);
-        let side_w = px(402.);
+        let side_w = px(PANEL_W);
         let two_col = avail > px(1000.);
         self.narrow = !two_col;
         // the main column grows with the window, as long as the player still fits
@@ -2321,11 +2432,18 @@ impl Render for WatchPage {
         } else {
             primary_w * (9. / 16.)
         };
+        // the comments panel: on top of the right column, beside the player in theater
+        // mode, and over the page when there is one column
+        let mut comments_panel = self.render_comments_panel((two_col && !full_height).then_some(player_h), cx);
+        let over_page = comments_panel.take_if(|_| !two_col);
+        let beside_theater = comments_panel.take_if(|_| theater);
+        let theater_w = if beside_theater.is_some() { vp.width - side_w } else { vp.width };
         let info = match &self.info {
             Load::Ready(w) => Some(w.clone()),
             _ => None,
         };
         let primary_info: AnyElement = match (&self.info, &info) {
+            (_, Some(w)) if comments_panel_open() => self.render_info(w, cx),
             (_, Some(w)) => {
                 let i = self.render_info(w, cx);
                 let c = if !two_col && !self.comments_open { self.render_comments_card(w, cx) } else { self.render_comments(w, cx) };
@@ -2334,15 +2452,17 @@ impl Render for WatchPage {
             (Load::Error(e), _) => selectable_text("watch-err", tf!("Could not load video details: {0}", e)).py_4().text_color(p.text2).into_any_element(),
             _ => spinner(cx).into_any_element(),
         };
+        let primary_info = if info.is_some() { content_in("watch-info-in", div().relative().child(primary_info)) } else { primary_info };
         let chapters_panel = self.render_chapters_panel(cx);
         let queue_panel = self.render_queue_panel(window, cx);
         let chat_panel = self.render_chat((two_col && !theater).then_some(player_h), window, cx);
-        let related = info.as_ref().map(|w| self.render_related(w, cx));
+        let related = info.as_ref().map(|w| content_in("related-in", div().relative().child(self.render_related(w, cx))));
         let secondary = div()
             .flex()
             .flex_col()
             .w(if two_col { side_w } else { avail })
             .flex_none()
+            .children(comments_panel.map(|panel| div().mb_4().child(panel)))
             .children(chapters_panel)
             .children(chat_panel)
             .children(queue_panel)
@@ -2357,23 +2477,43 @@ impl Render for WatchPage {
                 h
             });
         let player_box = div()
-            .w(if theater { vp.width } else { primary_w })
+            .w(if theater { theater_w } else { primary_w })
             .h(player_h)
             .flex_none()
             .when(theater, |d| d.bg(black()))
             .when(!theater, |d| d.rounded_xl().overflow_hidden())
             .relative()
             .child(crate::ui::slot::scroll_probe())
-            .when(full_height, |d| d.w_full().h_full())
+            .when(full_height, |d| d.when(beside_theater.is_none(), |d| d.w_full()).h_full())
             .when_some(glow, |d, color| {
                 d.shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(90.), spread_radius: px(12.), inset: false }])
             })
             .child(crate::ui::slot::player_slot(cx));
 
+        let with_panel = |page: PageScroll| match over_page {
+            Some(panel) => div()
+                .relative()
+                .size_full()
+                .child(page)
+                .child(over_player(div().w(side_w.min(vp.width)).h_full().p_2().child(panel)))
+                .into_any_element(),
+            None => page.into_any_element(),
+        };
         let body = if theater {
-            return page_scroll("watch-scroll", &self.scroll)
+            let player_row = match beside_theater {
+                Some(panel) => div()
+                    .flex()
+                    .flex_none()
+                    .w_full()
+                    .h(player_h)
+                    .when(full_height, |d| d.h_full())
+                    .child(player_box)
+                    .child(div().w(side_w).h_full().flex_none().child(panel)),
+                None => player_box,
+            };
+            let page = page_scroll("watch-scroll", &self.scroll)
                 .flex_col()
-                .child(player_box)
+                .child(player_row)
                 .child(
                     div()
                         .flex()
@@ -2384,8 +2524,8 @@ impl Render for WatchPage {
                         .when(!two_col, |d| d.flex_col())
                         .child(div().w(primary_w).flex_none().child(primary_info))
                         .child(div().pt_3().child(secondary)),
-                )
-                .into_any_element();
+                );
+            return with_panel(page);
         } else {
             div()
                 .flex()
@@ -2398,8 +2538,19 @@ impl Render for WatchPage {
                 .child(div().flex().flex_col().w(primary_w).flex_none().child(player_box).child(primary_info))
                 .child(secondary)
         };
-        page_scroll("watch-scroll", &self.scroll).child(body).into_any_element()
+        with_panel(page_scroll("watch-scroll", &self.scroll).child(body))
     }
+}
+
+/// The width of the column beside the player, and of the comments panel.
+const PANEL_W: f32 = 402.;
+/// In full screen the comments panel sits beside the video from this width on, and
+/// over it below.
+const PANEL_BESIDE_FROM: f32 = 900.;
+
+/// Puts `panel` at the right edge, over the page and the player that `Shell` draws on it.
+fn over_player(panel: Div) -> impl IntoElement {
+    deferred(div().absolute().top_0().right_0().bottom_0().occlude().child(panel.shadow_2xl()))
 }
 
 /// The like (`value` 1) or dislike (-1) thumb, solid when it's the rating, as on

@@ -10,6 +10,7 @@ pub mod slot;
 pub mod transcript_menu;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod topbar_drag;
+pub mod touch;
 pub mod widgets;
 
 use gpui_kit::*;
@@ -123,6 +124,22 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         t.selection = p.accent.opacity(0.35);
         t.font_size = rem;
     });
+}
+
+/// Follows Windows' "Animation effects" setting.
+pub fn sync_reduce_motion(cx: &mut App) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW};
+        // a BOOL
+        let mut on = 1i32;
+        let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default()) };
+        if read.is_ok() {
+            cx.set_reduce_motion(on == 0);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = cx;
 }
 
 // ───────────────────────── icons ─────────────────────────
@@ -315,6 +332,22 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bo
         .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
         .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed())))
         .child(label.into())
+}
+
+/// Content that took a spinner's place fades in while rising a little. `el` is
+/// positioned (relative or absolute).
+pub fn content_in<E: IntoElement + Styled + 'static>(id: &'static str, el: E) -> AnyElement {
+    el.with_animation(
+        id,
+        Animation::new(std::time::Duration::from_millis(240)).with_easing(ease_out_cubic),
+        |el, t| el.opacity(t).top(px((1. - t) * 16.)),
+    )
+    .into_any_element()
+}
+
+/// Slows down evenly enough for the whole move to be seen, unlike `ease_out_quint`.
+pub fn ease_out_cubic(t: f32) -> f32 {
+    1. - (1. - t).powi(3)
 }
 
 pub fn spinner(cx: &App) -> impl IntoElement {

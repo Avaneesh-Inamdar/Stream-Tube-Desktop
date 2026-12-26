@@ -18,17 +18,18 @@
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
     DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
-    ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
-    HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero, KeyContext, KeyDownEvent,
+    ExternalDragPayloadSource, FileDropEvent, Fill, FocusHandle, Global, GlobalElementId, Hitbox,
+    HitboxBehavior, HitboxId, InspectorElementId, Interpolate, IntoElement, IsZero, KeyContext, KeyDownEvent,
     KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent,
     ModifiersChangedEvent, MouseButton, MouseClickEvent, MouseDownEvent, MouseExitEvent,
     MouseMoveEvent, MousePressureEvent, MouseUpEvent, OngoingScroll, Overflow, ParentElement,
-    PinchEvent, Pixels, Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement,
+    PinchEvent, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Size, Style, StyleRefinement,
     Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
 };
 use collections::HashMap;
 use gpui_util::ResultExt;
 use refineable::Refineable;
+use scheduler::Instant;
 use smallvec::SmallVec;
 use std::{
     any::{Any, TypeId},
@@ -3467,7 +3468,7 @@ impl Interactivity {
     fn compute_style_internal(
         &self,
         hitbox: Option<&Hitbox>,
-        element_state: Option<&mut InteractiveElementState>,
+        mut element_state: Option<&mut InteractiveElementState>,
         window: &mut Window,
         cx: &mut App,
     ) -> Style {
@@ -3530,8 +3531,18 @@ impl Interactivity {
                     false
                 };
 
+                let plain = style.background.clone();
                 if is_hovered {
                     style.refine(hover_style);
+                }
+                // Stream Tube patch: the background fades in and out on hover.
+                if hitbox.is_some()
+                    && let Some(element_state) = element_state.as_deref_mut()
+                    && let Some(hover_background) = hover_style.background.clone()
+                    && let Some(amount) = element_state.hover_fade.step(is_hovered, window, cx)
+                    && let Some(background) = mix_backgrounds(plain, hover_background, amount)
+                {
+                    style.background = Some(background);
                 }
             }
         }
@@ -3685,6 +3696,51 @@ pub struct InteractiveElementState {
     ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) active_tooltip: Option<Rc<RefCell<Option<ActiveTooltip>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
+    hover_fade: HoverFade,
+}
+
+/// Stream Tube patch: how long a hover background takes to fade in or out.
+const HOVER_FADE: Duration = Duration::from_millis(120);
+
+/// Stream Tube patch: the fade between an element's own background and its hover one.
+#[derive(Default)]
+struct HoverFade {
+    hovered: bool,
+    since: Option<Instant>,
+}
+
+impl HoverFade {
+    /// How much of the hover background shows, or `None` when no fade is running.
+    fn step(&mut self, hovered: bool, window: &Window, cx: &App) -> Option<f32> {
+        let now = Instant::now();
+        let progress = |since: Instant| {
+            now.saturating_duration_since(since).as_secs_f32() / HOVER_FADE.as_secs_f32()
+        };
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            // turning around halfway goes on from there
+            let left = self.since.map_or(0., |since| 1. - progress(since).min(1.));
+            self.since = Some(now.checked_sub(HOVER_FADE.mul_f32(left)).unwrap_or(now));
+        }
+        let shown = progress(self.since?);
+        if shown >= 1. || cx.reduce_motion() {
+            self.since = None;
+            return None;
+        }
+        window.request_animation_frame();
+        Some(if hovered { shown } else { 1. - shown })
+    }
+}
+
+/// Stream Tube patch: `None` unless both are plain colors.
+fn mix_backgrounds(plain: Option<Fill>, hover: Fill, amount: f32) -> Option<Fill> {
+    let hover = hover.color()?.as_solid()?;
+    let plain = match plain {
+        Some(fill) => fill.color()?.as_solid()?,
+        None => hover.opacity(0.),
+    };
+    let (plain, hover) = (Rgba::from(plain), Rgba::from(hover));
+    Some(Rgba::interpolate(plain, hover, amount).into())
 }
 
 /// Whether or not the element or a group that contains it is clicked by the mouse.

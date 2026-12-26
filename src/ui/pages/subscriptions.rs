@@ -363,7 +363,7 @@ impl Render for FeedPage {
                 empty_state("inbox", "No videos", "", cx).into_any_element()
             }
         } else {
-            list(self.scroll.clone(), move |index, _, cx| {
+            let list = list(self.scroll.clone(), move |index, _, cx| {
                 match &rows[index] {
                     SubscriptionRow::Heading(label) => div().pb_4().pt_2().child(section_title(t(label), cx)).into_any_element(),
                     SubscriptionRow::Videos(indices) => {
@@ -377,7 +377,8 @@ impl Render for FeedPage {
                         grid(cards, width).flex_nowrap().pb(grid_row_gap()).into_any_element()
                     }
                 }
-            }).absolute().inset_0().px_6().into_any_element()
+            });
+            content_in("subs-items-in", list.absolute().inset_0().px_6())
         };
         let can_load_older = self.profile.is_none()
             && self.account_feed.as_ref().is_some_and(|feed| feed.continuation.is_some());

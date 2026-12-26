@@ -401,14 +401,14 @@ impl Render for ChannelPage {
                     grid(items.iter().filter_map(|i| i.as_video()).map(|v| {
                         let page = cx.weak_entity();
                         shorts_card_from(v, w, move |cx| { let _ = page.update(cx, |page, cx| page.hand_over_shorts(cx)); }, cx)
-                    }).collect(), width).into_any_element()
+                    }).collect(), width).relative().map(|grid| content_in("ch-shorts-in", grid))
                 } else {
                     let (_, w) = grid_columns(width, 280.0, window.rem_size());
                     let mut col = div().flex().flex_col().gap_6().child(grid(items.iter().map(|i| grid_item(i, w, tab_kind == "featured" || self.searching.is_some(), cx)).collect(), width));
                     if self.loading_more {
                         col = col.child(spinner(cx));
                     }
-                    col.into_any_element()
+                    content_in("ch-items-in", col.relative())
                 }
             }
         };
@@ -420,12 +420,12 @@ impl Render for ChannelPage {
                     .px_6()
                     .pt_4()
                     .pb_24()
-                    .child(div().w(width).flex().flex_col().gap_4().child(header).child(tabs).when(self.searching.is_none() && !self.sort_chips.is_empty(), |d| {
+                    .child(content_in("ch-in", div().relative().w(width).flex().flex_col().gap_4().child(header).child(tabs).when(self.searching.is_none() && !self.sort_chips.is_empty(), |d| {
                         d.child(div().flex().gap_3().children(self.sort_chips.iter().enumerate().map(|(i, c)| {
                             chip(SharedString::from(format!("ch-sort-{i}")), c.title.clone(), c.selected, cx)
                                 .on_click(cx.listener(move |this, _, _, cx| this.select_sort(i, cx)))
                         })))
-                    }).child(body)),
+                    }).child(body))),
             )
             .into_any_element()
     }
