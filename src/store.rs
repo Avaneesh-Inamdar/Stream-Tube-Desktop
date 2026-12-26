@@ -443,7 +443,9 @@ fn load_settings() -> Settings {
     let s = settings_from_value(raw);
     // the file is the copy that survives; write it the first time
     if !settings_file().exists() {
-        let _ = write_settings_file(&s);
+        if let Err(error) = write_settings_file(&s) {
+            eprintln!("streamtube: could not write settings file: {error}");
+        }
     }
     s
 }
@@ -472,11 +474,22 @@ pub(crate) fn settings_from_value(raw: serde_json::Value) -> Settings {
     serde_json::from_value(serde_json::Value::Object(merged)).unwrap_or_default()
 }
 
+fn settings_temp_path(path: &std::path::Path, pid: u32, seq: u64) -> PathBuf {
+    path.with_file_name(format!("settings.json.{pid}.{seq}.tmp"))
+}
+
 fn write_settings_file(s: &Settings) -> Result<()> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let path = settings_file();
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
-    std::fs::rename(&tmp, &path)?;
+    let tmp = settings_temp_path(&path, std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+    if let Err(error) = std::fs::write(&tmp, serde_json::to_vec_pretty(s)?) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.into());
+    }
+    if let Err(error) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -522,6 +535,10 @@ pub(crate) fn history_recording_revision() -> Option<u64> {
     settings.history_enabled.then(|| HISTORY_RECORDING_REVISION.load(Ordering::Relaxed))
 }
 
+fn should_apply_settings(file_ok: bool, db_ok: bool) -> bool {
+    file_ok || db_ok
+}
+
 pub fn update_settings(f: impl FnOnce(&mut Settings)) {
     // one writer at a time, so two quick changes from different threads
     // can't both start from the same old copy and drop one of them
@@ -529,8 +546,18 @@ pub fn update_settings(f: impl FnOnce(&mut Settings)) {
     let _w = WRITE.lock();
     let mut s = (*settings_snapshot()).clone();
     f(&mut s);
-    let _ = write_settings_file(&s);
-    let _ = save_setting_json("settings", &s);
+    let file = write_settings_file(&s);
+    if let Err(error) = &file {
+        eprintln!("streamtube: could not write settings file: {error}");
+    }
+    let db = save_setting_json("settings", &s);
+    if let Err(error) = &db {
+        eprintln!("streamtube: could not save settings to the database: {error}");
+    }
+    // a change saved nowhere must not look applied until the next restart
+    if !should_apply_settings(file.is_ok(), db.is_ok()) {
+        return;
+    }
     let mut current = settings_lock().write();
     if current.history_enabled != s.history_enabled {
         HISTORY_RECORDING_REVISION.fetch_add(1, Ordering::Relaxed);
@@ -2175,5 +2202,24 @@ mod store_robustness_tests {
         assert!(delete_profile_in(&mut conn, 1).is_err());
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM profiles WHERE id=1"), 1);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM profile_channels WHERE profile_id=1"), 1);
+    }
+
+    #[test]
+    fn settings_temp_paths_are_unique_per_save() {
+        let base = std::path::Path::new("/data/settings.json");
+        let a = settings_temp_path(base, 42, 0);
+        let b = settings_temp_path(base, 42, 1);
+        let c = settings_temp_path(base, 43, 1);
+        assert_ne!(a, b);
+        assert_ne!(b, c);
+        assert_eq!(a.parent(), base.parent());
+        assert_ne!(a, base);
+    }
+
+    #[test]
+    fn settings_are_kept_only_when_a_save_succeeded() {
+        assert!(!should_apply_settings(false, false));
+        assert!(should_apply_settings(true, false));
+        assert!(should_apply_settings(false, true));
     }
 }
