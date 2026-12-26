@@ -44,8 +44,10 @@ pub enum SubscriptionFilter {
 pub struct Settings {
     // Appearance
     pub theme: String,
-    /// "none", "mica", "mica_alt" or "acrylic" (Windows 11)
+    /// "none", "mica", "mica_alt" or "acrylic" (Windows 11), "glass" or "frosted"
     pub window_material: String,
+    /// the page shows the material too, not only the top bar and the sidebar
+    pub see_through_page: bool,
     pub app_language: AppLanguage,
     pub accent: u32,
     pub start_page: String,
@@ -280,6 +282,7 @@ impl Default for Settings {
         Self {
             theme: "dark".into(),
             window_material: "none".into(),
+            see_through_page: false,
             app_language: AppLanguage::default(),
             accent: 0xff0033,
             start_page: "home".into(),

@@ -24,6 +24,8 @@ pub struct Pal {
     pub bg: Hsla,
     /// what the window itself is filled with: `bg`, or a tint over its material
     pub window: Hsla,
+    /// goes over `window` where the page is
+    pub page: Hsla,
     pub surface: Hsla,
     pub surface2: Hsla,
     pub hover: Hsla,
@@ -55,6 +57,7 @@ impl Pal {
                 dark,
                 bg: rgb(0x0f0f0f).into(),
                 window: rgb(0x0f0f0f).into(),
+                page: hsla(0., 0., 0., 0.),
                 surface: rgb(0x212121).into(),
                 surface2: rgb(0x282828).into(),
                 hover: rgb(0x3a3a3a).into(),
@@ -74,6 +77,7 @@ impl Pal {
                 dark,
                 bg: rgb(0xffffff).into(),
                 window: rgb(0xffffff).into(),
+                page: hsla(0., 0., 0., 0.),
                 surface: rgb(0xf2f2f2).into(),
                 surface2: rgb(0xffffff).into(),
                 hover: rgb(0xe5e5e5).into(),
@@ -119,28 +123,55 @@ pub fn material_supported() -> bool {
     false
 }
 
-/// The window material chosen in the settings, and how much of the page color goes over it.
-fn window_material(name: &str) -> Option<(WindowBackgroundAppearance, f32)> {
+/// The materials this Windows can draw, as setting values and names.
+pub fn window_materials() -> Vec<(String, &'static str)> {
+    let all = [("none", "None"), ("mica", "Mica"), ("mica_alt", "Mica Alt"), ("acrylic", "Acrylic"), ("glass", "Glass"), ("frosted", "Frosted")];
+    all.into_iter()
+        .filter(|(m, _)| material_supported() || matches!(*m, "none" | "glass" | "frosted"))
+        .map(|(m, name)| (m.to_string(), name))
+        .collect()
+}
+
+/// The chosen material, and how much of the page color goes over it. Windows tints Mica and
+/// Acrylic itself and draws them only behind the active window; Glass and Frosted are a plain
+/// blur that stays, so they bring their own tint.
+fn window_material(name: &str, dark: bool) -> Option<(WindowBackgroundAppearance, f32)> {
+    if !cfg!(windows) || !window_materials().iter().any(|(m, _)| m == name) {
+        return None;
+    }
     match name {
-        "mica" => Some((WindowBackgroundAppearance::MicaBackdrop, 0.3)),
-        "mica_alt" => Some((WindowBackgroundAppearance::MicaAltBackdrop, 0.2)),
-        // Acrylic shows the windows behind it: text needs more to stand on
-        "acrylic" => Some((WindowBackgroundAppearance::Blurred, 0.7)),
+        // GPUI has no name for Acrylic: `set_material` puts it in Mica's place
+        "mica" | "acrylic" => Some((WindowBackgroundAppearance::MicaBackdrop, 0.)),
+        "mica_alt" => Some((WindowBackgroundAppearance::MicaAltBackdrop, 0.)),
+        "glass" => Some((WindowBackgroundAppearance::Blurred, if dark { 0.31 } else { 0.40 })),
+        "frosted" => Some((WindowBackgroundAppearance::Blurred, if dark { 0.69 } else { 0.75 })),
         _ => None,
     }
 }
 
-/// Windows tints the material for the system's theme; the app may use the other one.
+/// Puts the material behind the window. Only when it changes: taking the old one off
+/// first shows for a frame.
+fn set_material(window: &Window, name: &str, material: Option<WindowBackgroundAppearance>) {
+    static SHOWN: parking_lot::Mutex<String> = parking_lot::Mutex::new(String::new());
+    if std::mem::replace(&mut *SHOWN.lock(), name.to_string()) == name {
+        return;
+    }
+    window.set_background_appearance(material.unwrap_or(WindowBackgroundAppearance::Opaque));
+    #[cfg(windows)]
+    if name == "acrylic" && material.is_some() {
+        use windows::Win32::Graphics::Dwm::{DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE};
+        set_dwm_attribute(window, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW.0);
+    }
+}
+
 #[cfg(windows)]
-fn set_material_theme(window: &Window, dark: bool) {
+fn set_dwm_attribute(window: &Window, attribute: windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE, value: i32) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    use windows::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
     if let RawWindowHandle::Win32(w) = handle.as_raw() {
-        // a BOOL
-        let dark = i32::from(dark);
-        let _ = unsafe { DwmSetWindowAttribute(HWND(w.hwnd.get() as *mut _), DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), size_of::<i32>() as u32) };
+        let _ = unsafe { DwmSetWindowAttribute(HWND(w.hwnd.get() as *mut _), attribute, (&raw const value).cast(), size_of::<i32>() as u32) };
     }
 }
 
@@ -152,15 +183,21 @@ pub fn apply_theme(mut window: Option<&mut Window>, cx: &mut App) {
         _ => true,
     };
     let mut p = Pal::new(dark, s.accent);
-    let material = window_material(&s.window_material).filter(|_| material_supported());
+    let material = window_material(&s.window_material, dark);
     if let Some((_, tint)) = material {
         p.window = p.bg.opacity(tint);
+        p.page = match (s.see_through_page, dark) {
+            (false, _) => p.bg,
+            (true, true) => p.bg.opacity(0.22),
+            (true, false) => p.bg.opacity(0.35),
+        };
     }
     cx.set_global(p);
     if let Some(window) = window.as_deref_mut() {
+        // Windows tints the material for the system's theme; the app may use the other one
         #[cfg(windows)]
-        set_material_theme(window, dark);
-        window.set_background_appearance(material.map_or(WindowBackgroundAppearance::Opaque, |m| m.0));
+        set_dwm_attribute(window, windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE, dark.into());
+        set_material(window, &s.window_material, material.map(|m| m.0));
     }
     let rem = rem_size_for_scale(s.ui_scale);
     gpui_kit::component::Theme::change(

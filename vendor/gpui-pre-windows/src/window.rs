@@ -938,9 +938,10 @@ impl PlatformWindow for WindowsWindow {
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
 
-        // Stream Tube patch: take the previous backdrop off (DWMSBT_NONE), which upstream
-        // leaves behind when Mica is turned off.
+        // Stream Tube patch: take the previous backdrop off (DWMSBT_NONE and no blur), which
+        // upstream leaves behind when Mica is turned off or follows a blur.
         dwm_set_window_composition_attribute(hwnd, 1);
+        set_window_composition_attribute(hwnd, None, 0);
 
         // using Dwm APIs for Mica and MicaAlt backdrops.
         // others follow the set_window_composition_attribute approach
@@ -952,10 +953,7 @@ impl PlatformWindow for WindowsWindow {
                 set_window_composition_attribute(hwnd, None, 2);
             }
             WindowBackgroundAppearance::Blurred => {
-                // Stream Tube patch: DWMSBT_TRANSIENTWINDOW => Windows 11's own Acrylic
-                if !dwm_set_window_composition_attribute(hwnd, 3) {
-                    set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
-                }
+                set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
             }
             WindowBackgroundAppearance::MicaBackdrop => {
                 // DWMSBT_MAINWINDOW => MicaBase
@@ -1632,15 +1630,14 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
-// Stream Tube patch: returns whether the backdrop was set.
-fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) -> bool {
+fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) {
     let mut version = unsafe { std::mem::zeroed() };
     let status = unsafe { windows::Wdk::System::SystemServices::RtlGetVersion(&mut version) };
 
     // DWMWA_SYSTEMBACKDROP_TYPE is available only on version 22621 or later
     // using SetWindowCompositionAttributeType as a fallback
     if !status.is_ok() || version.dwBuildNumber < 22621 {
-        return false;
+        return;
     }
 
     unsafe {
@@ -1651,7 +1648,9 @@ fn dwm_set_window_composition_attribute(hwnd: HWND, backdrop_type: u32) -> bool 
             std::mem::size_of_val(&backdrop_type) as u32,
         );
 
-        result.is_ok()
+        if !result.is_ok() {
+            return;
+        }
     }
 }
 
