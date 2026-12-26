@@ -135,8 +135,26 @@ class VoiceOverCaptionsTest {
         assertEquals(2, cues.size)
         assertEquals(1000L, cues[0].startMs)
         assertEquals(3500L, cues[0].endMs)
-        assertTrue(cues[0].text.contains("welcome"))
-        assertTrue("tags stripped", !cues[1].text.contains("<"))
+        assertEquals("Hello & welcome", cues[0].text)
+        assertEquals("Second <line>", cues[1].text)
+    }
+
+    @Test
+    fun parseTtmlDecodesYoutubeDoubleEscapedEntities() {
+        // YouTube's TTML arrives double-escaped: an apostrophe as &amp;#39;
+        val ttml = """
+            <transcript>
+              <p begin="0:00.000" end="0:02.000">I&amp;#39;m here &amp;amp; there</p>
+              <p begin="0:03.000" end="0:05.000">a &amp;lt;b&amp;gt; c&#39;d</p>
+              <p begin="0:06.000" end="0:08.000">x&amp;#xFFFFFFFF;y &amp;nbsp; z</p>
+            </transcript>
+        """.trimIndent()
+        val cues = VoiceOverCaptions.parseTtml(ttml)
+        assertEquals(3, cues.size)
+        assertEquals("I'm here & there", cues[0].text)
+        assertEquals("a <b> c'd", cues[1].text)
+        // out-of-range code point dropped, nbsp becomes a speakable space
+        assertEquals("xy z", cues[2].text)
     }
 
     @Test

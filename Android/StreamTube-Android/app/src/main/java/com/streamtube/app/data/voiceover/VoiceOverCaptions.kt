@@ -93,12 +93,16 @@ object VoiceOverCaptions {
                 if (attempt > 0) kotlinx.coroutines.delay(RETRY_BACKOFF_MS * (1L shl attempt - 1))
                 try {
                     // timedtext rejects bare requests with 429; the signed-in
-                    // session's cookies make the fetch read as a real client
+                    // session's cookies make the fetch read as a real client.
+                    // One Cookie header: a second put would drop the session.
                     val headers = buildMap {
                         put("User-Agent", Http.BROWSER_UA)
                         put("Accept", "*/*")
-                        if (cookies.isNotEmpty()) put("Cookie", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })
-                        put("Cookie", "CONSENT=YES+cb.20210318-17-p0.en+FX+419; SOCS=CAI")
+                        val jar = buildString {
+                            cookies.forEach { (k, v) -> append("$k=$v; ") }
+                            append("CONSENT=YES+cb.20210318-17-p0.en+FX+419; SOCS=CAI")
+                        }
+                        put("Cookie", jar)
                     }
                     val (code, bytes) = CronetFetcher.get(url, headers)
                     if (code == 429 && attempt < 2) continue
@@ -187,7 +191,7 @@ object VoiceOverCaptions {
             val e = m.value
             val b = begin.find(e)?.groupValues?.get(1) ?: continue
             val en = end.find(e)?.groupValues?.get(1) ?: continue
-            val text = e.substringAfter('>').substringBeforeLast('<').replace(tags, "").replace(Regex("\\s+"), " ").trim()
+            val text = unescapeXml(e.substringAfter('>').substringBeforeLast('<').replace(tags, "")).replace(Regex("\\s+"), " ").trim()
             if (text.isEmpty() || Regex("""^\[[^\]]*]$""").matches(text)) continue
             val bs = ttmlTime(b) ?: continue
             val es = ttmlTime(en) ?: continue
@@ -195,6 +199,32 @@ object VoiceOverCaptions {
         }
         return out
     }
+
+    /**
+     * Decodes XML entities in TTML text. YouTube double-escapes — an
+     * apostrophe arrives as "&amp;#39;" — so two passes: numeric/decimal
+     * forms first, "&amp;" always last within a pass so "&amp;lt;" resolves
+     * to "<" and not "l". A malformed numeric entity is dropped, not thrown on.
+     */
+    internal fun unescapeXml(s: String): String {
+        if ('&' !in s) return s
+        var out = s
+        repeat(2) {
+            out = out
+                .replace(Regex("&#x([0-9a-fA-F]+);")) { m -> m.groupValues[1].toIntOrNull(16)?.let(::codePoint)?.concatToString() ?: "" }
+                .replace(Regex("&#(\\d+);")) { m -> m.groupValues[1].toIntOrNull()?.let(::codePoint)?.concatToString() ?: "" }
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+        }
+        return out
+    }
+
+    /** The char(s) of a code point, or empty for values outside Unicode's range. */
+    private fun codePoint(cp: Int): CharArray? = if (cp in 0..0x10FFFF && !(cp in 0xD800..0xDFFF)) Character.toChars(cp) else null
 
     /** TTML time value: clock form [HH:]MM:SS(.mmm) with 1-2 digit minutes, or seconds, optionally suffixed s/m/h. Returns ms. */
     internal fun ttmlTime(v: String): Long? {
