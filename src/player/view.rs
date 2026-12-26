@@ -393,8 +393,6 @@ pub struct PlayerView {
     /// the video was tapped, and the mouse hasn't moved since: the big play button shows
     /// with the controls
     touched: bool,
-    /// a tap put the controls away, also while paused
-    tapped_away: bool,
     /// the finger's pan over the video, and whether it is kept from the page
     pan: touch::Pan,
     pan_kept: bool,
@@ -448,7 +446,6 @@ impl PlayerView {
             last_click: None,
             last_tap: None,
             touched: false,
-            tapped_away: false,
             pan: touch::Pan::default(),
             pan_kept: false,
             hold_boosted: false,
@@ -467,7 +464,6 @@ impl PlayerView {
     fn poke(&mut self, cx: &mut Context<Self>) {
         let hide = Duration::from_millis(store::settings_snapshot().controls_hide_ms.max(800));
         self.show_until = Instant::now() + hide;
-        self.tapped_away = false;
         cx.notify();
         let until = self.show_until;
         cx.spawn(async move |this, cx| {
@@ -510,11 +506,12 @@ impl PlayerView {
     }
 
     fn controls_visible(&self, paused: bool) -> bool {
-        paused && !self.tapped_away || self.menu.is_some() || self.drag_seek.is_some() || Instant::now() < self.show_until
+        paused || self.menu.is_some() || self.drag_seek.is_some() || Instant::now() < self.show_until
     }
 
-    /// A tap on the video shows or hides the controls at once, and tapping a side twice
-    /// (or more) skips 10 seconds each time.
+    /// A tap on the video shows the controls, and with them showing it plays or pauses.
+    /// Tapping a side twice (or more) skips 10 seconds each time, so there a pause waits
+    /// for a second tap.
     fn tap(&mut self, x: Pixels, cx: &mut Context<Self>) {
         self.touched = true;
         let side = tap_side(Self::frac_in(self.root_bounds.get(), x));
@@ -523,19 +520,22 @@ impl PlayerView {
         self.last_tap = Some((now, side));
         if side != 0 && again {
             self.player.update(cx, |p, cx| p.seek_by_with_feedback(f64::from(side) * 10., cx));
-        } else {
-            self.toggle_controls(cx);
+        } else if self.controls_visible(self.player.read(cx).paused) {
+            if side == 0 {
+                self.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
+            } else {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(DOUBLE_TAP).await;
+                    let _ = this.update(cx, |v, cx| {
+                        if v.last_tap == Some((now, side)) {
+                            v.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
+                        }
+                    });
+                })
+                .detach();
+            }
         }
-    }
-
-    fn toggle_controls(&mut self, cx: &mut Context<Self>) {
-        if self.controls_visible(self.player.read(cx).paused) {
-            self.tapped_away = true;
-            self.show_until = Instant::now();
-            cx.notify();
-        } else {
-            self.poke(cx);
-        }
+        self.poke(cx);
     }
 
     /// Swiping up on the video fills the screen with it. Swiping down leaves full screen,
