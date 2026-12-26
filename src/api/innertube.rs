@@ -191,12 +191,15 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
             // the TV's short forms ("830", "1 sa. önce") say it in full words in the
             // accessibility label ("830 görüntüleme", "1 saat önce"), which the
             // views/date reading below understands
-            let tx = r
+            let label = r
                 .pointer("/text/accessibility/accessibilityData/label")
                 .and_then(Value::as_str)
-                .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit()))
-                .map(str::to_string)
-                .unwrap_or(tx);
+                .filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit()));
+            let tx = match label {
+                Some(l) if parse_relative_time(l).is_some() => l.to_string(),
+                Some(l) => views_line(&tx, Some(l)),
+                None => tx,
+            };
             if channel_id.is_none() {
                 channel_id = find(r, "browseEndpoint").and_then(|b| b.get("browseId")).and_then(Value::as_str).map(str::to_string);
             }
@@ -374,6 +377,22 @@ fn parse_shorts_lockup(r: &Value) -> Option<VideoItem> {
     })
 }
 
+/// A view count as youtube.com writes it, "2.2M views", from the short text on the card
+/// ("2.2M views" or a bare "2.2M") and its label for screen readers ("2.2 million views").
+/// Other languages keep the label when the short text has no word of its own.
+fn views_line(short: &str, label: Option<&str>) -> String {
+    let short = short.trim();
+    let Some(label) = label.map(str::trim).filter(|l| !l.is_empty()) else { return short.to_string() };
+    let low = short.to_lowercase();
+    if low.contains("view") || low.contains("watching") || is_count_text(&low) {
+        return short.to_string();
+    }
+    match label.rsplit(' ').next() {
+        Some(word @ ("view" | "views" | "watching")) if short.starts_with(|c: char| c.is_ascii_digit()) => format!("{short} {word}"),
+        _ => label.to_string(),
+    }
+}
+
 /// View and viewer counts in the languages YouTube answers in, besides
 /// English ("61 Mn görüntüleme", "1,2 B izleyici", "3 M de vues").
 fn is_count_text(low: &str) -> bool {
@@ -431,10 +450,10 @@ fn parse_lockup(l: &Value) -> Option<Item> {
                 && (date.get("accessibilityLabel").is_some()
                     || parse_relative_time(&date_text).is_some())
             {
-                let mut label = opt_text(count.get("accessibilityLabel")).unwrap_or(count_text);
-                one_line(&mut label);
-                views = Some(label);
-                published = Some(date_text);
+                let mut line = views_line(&count_text, count.get("accessibilityLabel").and_then(Value::as_str));
+                one_line(&mut line);
+                views = Some(line);
+                published = Some(opt_text(date.get("accessibilityLabel")).filter(|l| parse_relative_time(l).is_some()).unwrap_or(date_text));
                 continue;
             }
             for part in parts {
@@ -1863,6 +1882,18 @@ mod tests {
         ]});
         let ids: Vec<String> = collect_items(&feed).items.iter().filter_map(|i| i.as_video().map(|v| v.id.clone())).collect();
         assert_eq!(ids, vec!["realVid0001", "realVid0002"]);
+    }
+
+    #[test]
+    fn views_read_like_youtube() {
+        assert_eq!(views_line("2.2M views", Some("2.2 million views")), "2.2M views");
+        assert_eq!(views_line("2.2M", Some("2.2 million views")), "2.2M views");
+        assert_eq!(views_line("1", Some("1 view")), "1 view");
+        assert_eq!(views_line("12K", Some("12 thousand watching")), "12K watching");
+        // a bare number in another language is spelled out by its label
+        assert_eq!(views_line("830", Some("830 görüntüleme")), "830 görüntüleme");
+        assert_eq!(views_line("61 Mn görüntüleme", Some("61 milyon görüntüleme")), "61 Mn görüntüleme");
+        assert_eq!(views_line("975K views", None), "975K views");
     }
 
     #[test]
