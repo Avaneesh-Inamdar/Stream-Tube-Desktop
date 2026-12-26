@@ -50,6 +50,7 @@
   "Transcript saved · {0}": "Transkript kaydedildi · {0}",
   "Subtitles saved · {0}": "Altyazılar kaydedildi · {0}",
   "Transcript (.txt)": "Transkript (.txt)",
+  "Text with timestamps (.txt)": "Zaman damgalı metin (.txt)",
   "Subtitles (.srt)": "Altyazılar (.srt)",
   "No transcript available": "Transkript mevcut değil",
   "Could not load captions": "Altyazılar yüklenemedi",

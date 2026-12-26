@@ -50,6 +50,7 @@
   "Transcript saved · {0}": "逐字稿已儲存 · {0}",
   "Subtitles saved · {0}": "字幕已儲存 · {0}",
   "Transcript (.txt)": "逐字稿 (.txt)",
+  "Text with timestamps (.txt)": "含時間戳記的逐字稿 (.txt)",
   "Subtitles (.srt)": "字幕 (.srt)",
   "No transcript available": "沒有可用的逐字稿",
   "Could not load captions": "無法載入字幕",

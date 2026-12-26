@@ -50,6 +50,7 @@
   "Transcript saved · {0}": "تم حفظ النص · {0}",
   "Subtitles saved · {0}": "تم حفظ الترجمة · {0}",
   "Transcript (.txt)": "النص الكامل (.txt)",
+  "Text with timestamps (.txt)": "نص بطوابع زمنية (.txt)",
   "Subtitles (.srt)": "ملف الترجمة (.srt)",
   "No transcript available": "لا يتوفر نص للفيديو",
   "Could not load captions": "تعذّر تحميل الترجمة والشرح",

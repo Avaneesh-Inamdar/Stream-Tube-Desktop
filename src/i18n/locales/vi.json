@@ -50,6 +50,7 @@
   "Transcript saved · {0}": "Đã lưu bản chép lời · {0}",
   "Subtitles saved · {0}": "Đã lưu phụ đề · {0}",
   "Transcript (.txt)": "Bản chép lời (.txt)",
+  "Text with timestamps (.txt)": "Văn bản có mốc thời gian (.txt)",
   "Subtitles (.srt)": "Phụ đề (.srt)",
   "No transcript available": "Không có bản chép lời",
   "Could not load captions": "Không tải được phụ đề",

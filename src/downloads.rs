@@ -42,7 +42,11 @@ pub struct Downloads {
 
 impl Global for Downloads {}
 
-pub const TRANSCRIPTS: &[(&str, &str)] = &[("txt", "Transcript (.txt)"), ("srt", "Subtitles (.srt)")];
+pub const TRANSCRIPTS: &[(&str, &str)] = &[
+    ("txt", "Transcript (.txt)"),
+    ("timed.txt", "Text with timestamps (.txt)"),
+    ("srt", "Subtitles (.srt)"),
+];
 
 /// Download formats: (id, label, whether the menu starts a new group with it).
 pub const FORMATS: &[(&str, &str, bool)] = &[
