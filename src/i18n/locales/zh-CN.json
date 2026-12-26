@@ -491,6 +491,8 @@
   "Video ID": "视频ID",
   "YouTube requested verification again when opening this video with your account.": "使用你的账号打开此视频时，YouTube 再次要求验证。",
   "YouTube requested verification before providing a video stream.": "YouTube 要求先完成验证才能提供视频流。",
+  "YouTube blocked anonymous playback for this video after trying {0}. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube 在尝试 {0} 后阻止了此视频的匿名播放。请尝试其他网络或 VPN 服务器、在设置中更换播放客户端、安装或更新 yt-dlp，或连接“YouTube 观看记录”以使用你的账号播放。",
+  "YouTube blocked anonymous playback for this video. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube 阻止了此视频的匿名播放。请尝试其他网络或 VPN 服务器、在设置中更换播放客户端、安装或更新 yt-dlp，或连接“YouTube 观看记录”以使用你的账号播放。",
   "Resolution": "分辨率",
   "Frames": "框架",
   "Video codec": "视频编码",

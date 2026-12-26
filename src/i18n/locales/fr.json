@@ -491,6 +491,8 @@
   "Video ID": "ID de vidéo",
   "YouTube requested verification again when opening this video with your account.": "YouTube a de nouveau demandé une vérification à l’ouverture de cette vidéo avec votre compte.",
   "YouTube requested verification before providing a video stream.": "YouTube a demandé une vérification avant de fournir le flux vidéo.",
+  "YouTube blocked anonymous playback for this video after trying {0}. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube a bloqué la lecture anonyme de cette vidéo après avoir essayé {0}. Essayez un autre réseau ou serveur VPN, changez de client de lecture dans les paramètres, installez ou mettez à jour yt-dlp, ou associez « Historique des vidéos regardées sur YouTube » pour la lire avec votre compte.",
+  "YouTube blocked anonymous playback for this video. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube a bloqué la lecture anonyme de cette vidéo. Essayez un autre réseau ou serveur VPN, changez de client de lecture dans les paramètres, installez ou mettez à jour yt-dlp, ou associez « Historique des vidéos regardées sur YouTube » pour la lire avec votre compte.",
   "Resolution": "Résolution",
   "Frames": "Frames",
   "Video codec": "Codec vidéo",
