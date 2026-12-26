@@ -590,6 +590,8 @@ impl WatchPage {
                             channel_name: w.channel.name.clone(),
                             channel_id: Some(w.channel.id.clone()).filter(|c| !c.is_empty()),
                             channel_avatar: w.channel.avatar.clone(),
+                            channel_badge: w.channel_badge,
+                            collaborators: w.collaborators.clone(),
                             thumbnail: innertube::default_thumb(&w.id),
                             views_text: Some(w.views_text.clone()),
                             published_text: Some(w.date_text.clone()),
@@ -868,6 +870,17 @@ impl WatchPage {
         let share_id = w.id.clone();
         let channel = w.channel.clone();
         let ch_menu = w.channel.clone();
+        let collaborators = w.collaborators.clone();
+        // the owner line is drawn like a card's: several channels show their pictures and names
+        let owner = VideoItem {
+            id: w.id.clone(),
+            channel_name: w.channel.name.clone(),
+            channel_id: Some(w.channel.id.clone()).filter(|c| !c.is_empty()),
+            channel_avatar: w.channel.avatar.clone(),
+            channel_badge: w.channel_badge,
+            collaborators: w.collaborators.clone(),
+            ..Default::default()
+        };
         div()
             .flex()
             .flex_col()
@@ -894,11 +907,15 @@ impl WatchPage {
                                     .gap_3()
                                     .cursor_pointer()
                                     .on_aux_click(middle_click_tab(ch_route.clone()))
-                                    .on_click(move |_, window, cx| {
+                                    .on_click(move |ev, window, cx| {
                                         if has_text_selection(window, cx) {
                                             return;
                                         }
-                                        navigate(Route::Channel(cid.clone()), window, cx)
+                                        if collaborators.is_empty() {
+                                            navigate(Route::Channel(cid.clone()), window, cx)
+                                        } else {
+                                            open_collaborators(&collaborators, ev.position(), window, cx);
+                                        }
                                     })
                                     .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
                                         cx.stop_propagation();
@@ -906,19 +923,19 @@ impl WatchPage {
                                         let items = channel_menu_items(&ch_menu, subscribed);
                                         open_menu(ev.position, items, window, cx);
                                     })
-                                    .child(avatar(w.channel.avatar.as_deref(), px(40.), &w.channel.name, cx))
+                                    .child(channel_picture(&owner, px(40.), cx))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_col()
                                             .child(
-                                                div()
+                                                channel_names("w-chan-name", &owner, cx)
                                                     .text_base()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(p.text)
-                                                    .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("w-chan-name-{}", w.id)), w.channel.name.clone())),
+                                                    .text_color(p.text),
                                             )
-                                            .when_some(w.channel.subscribers_text.clone().filter(|_| !s.hide_subscriber_counts), |d, t| d.child(div().text_xs().text_color(p.text2).child(t))),
+                                            // one channel's count says nothing about the others
+                                            .when_some(w.channel.subscribers_text.clone().filter(|_| !s.hide_subscriber_counts && w.collaborators.is_empty()), |d, t| d.child(div().text_xs().text_color(p.text2).child(t))),
                                     ),
                             )
                             .child(div().ml_3().child(subscribe_button("w-sub".into(), &channel, subscribed, cx))),
