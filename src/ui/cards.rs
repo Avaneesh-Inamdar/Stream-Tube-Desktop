@@ -109,7 +109,7 @@ fn meta_line_with(v: &VideoItem, s: &store::Settings) -> String {
     } else if let Some(ts) = v.published_ts {
         parts.push(crate::api::json::relative_from_ts(ts));
     }
-    parts.join(", ")
+    parts.join(" • ")
 }
 
 /// youtube.com's green "Members only" line under a video's details.
