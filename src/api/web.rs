@@ -162,6 +162,16 @@ pub fn write_cookies_file() -> Option<PathBuf> {
     Some(path)
 }
 
+/// A cookie file stays only while another live window might be using it, and
+/// never past a day: a live window holds one only during a yt-dlp run, so an
+/// older file is stale even when its pid was reused by an unrelated process.
+fn should_sweep_cookie(pid_alive_other: bool, age: Option<std::time::Duration>) -> bool {
+    match age {
+        Some(age) if age > std::time::Duration::from_secs(24 * 60 * 60) => true,
+        _ => !pid_alive_other,
+    }
+}
+
 /// Deletes cookie files a crashed run left behind (they hold the sign-in).
 pub fn sweep_cookie_files() {
     let Ok(dir) = std::fs::read_dir(crate::store::data_dir()) else { return };
@@ -169,9 +179,15 @@ pub fn sweep_cookie_files() {
         let name = e.file_name();
         let name = name.to_string_lossy();
         let Some(rest) = name.strip_prefix("yt-dlp-cookies-").filter(|_| name.ends_with(".txt")) else { continue };
-        // a file of another window that is still running stays
+        // a file of another window that is still running stays, unless stale
         let pid = rest.split('-').next().and_then(|p| p.parse::<u32>().ok());
-        if pid.is_none_or(|p| p == std::process::id() || !crate::links::process_alive(p)) {
+        let alive_other = pid.is_some_and(|p| p != std::process::id() && crate::links::process_alive(p));
+        let age = e
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| std::time::SystemTime::now().duration_since(t).ok());
+        if should_sweep_cookie(alive_other, age) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -1139,5 +1155,21 @@ mod devtools_pipe_tests {
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&profile);
         assert!(ok.is_some(), "no reply over the DevTools pipe");
+    }
+}
+
+#[cfg(test)]
+mod cookie_sweep_tests {
+    use super::should_sweep_cookie;
+    use std::time::Duration;
+
+    #[test]
+    fn stale_cookie_files_are_swept_even_for_a_live_pid() {
+        let fresh = Some(Duration::from_secs(60));
+        let old = Some(Duration::from_secs(25 * 60 * 60));
+        assert!(!should_sweep_cookie(true, fresh));
+        assert!(should_sweep_cookie(true, old));
+        assert!(should_sweep_cookie(false, fresh));
+        assert!(!should_sweep_cookie(true, None));
     }
 }
