@@ -47,16 +47,6 @@ enum class SbCategory(val key: String, val label: String, val description: Strin
     }
 }
 
-val ACCENTS = listOf(
-    0xFFFF0033 to "Red",
-    0xFF3EA6FF to "Blue",
-    0xFF2BA640 to "Green",
-    0xFFFFA000 to "Amber",
-    0xFFAB47BC to "Purple",
-    0xFF00BFA5 to "Teal",
-    0xFFF0307E to "Pink",
-)
-
 @Immutable
 data class AppSettings(
     // Appearance
@@ -119,11 +109,12 @@ data class AppSettings(
     val voiceOverOriginalVolume: Float = 0.3f,
     val voiceOverAdaptiveRate: Boolean = true,
     val seekbarThumbnails: Boolean = true,
+    val progressWhenHidden: Boolean = true,
     val seekbarChapters: Boolean = true,
     val rotateToFullscreen: Boolean = true,
     val controlsTimeoutSec: Int = 3,
     val showTitleInPlayer: Boolean = true,
-    val miniPlayerStyle: String = "classic",
+    val miniPlayerStyle: String = "youtube",
     // Swipe controls
     val swipeBrightness: Boolean = true,
     val swipeVolume: Boolean = true,
@@ -223,6 +214,7 @@ object K {
     val voiceOverOriginalVolume = floatPreferencesKey("voiceover_original_volume")
     val voiceOverAdaptiveRate = booleanPreferencesKey("voiceover_adaptive_rate")
     val seekbarThumbnails = booleanPreferencesKey("seekbar_thumbnails")
+    val progressWhenHidden = booleanPreferencesKey("progress_when_hidden")
     val seekbarChapters = booleanPreferencesKey("seekbar_chapters")
     val rotateToFullscreen = booleanPreferencesKey("rotate_fullscreen")
     val controlsTimeoutSec = intPreferencesKey("controls_timeout")
@@ -331,6 +323,7 @@ fun Preferences.toSettings(): AppSettings {
         voiceOverOriginalVolume = this[K.voiceOverOriginalVolume] ?: d.voiceOverOriginalVolume,
         voiceOverAdaptiveRate = this[K.voiceOverAdaptiveRate] ?: d.voiceOverAdaptiveRate,
         seekbarThumbnails = this[K.seekbarThumbnails] ?: d.seekbarThumbnails,
+        progressWhenHidden = this[K.progressWhenHidden] ?: d.progressWhenHidden,
         seekbarChapters = this[K.seekbarChapters] ?: d.seekbarChapters,
         rotateToFullscreen = this[K.rotateToFullscreen] ?: d.rotateToFullscreen,
         controlsTimeoutSec = this[K.controlsTimeoutSec] ?: d.controlsTimeoutSec,
