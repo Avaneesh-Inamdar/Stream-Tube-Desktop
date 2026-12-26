@@ -340,6 +340,29 @@ class ScreensTest {
         shot("library")
     }
 
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun libraryRussian() {
+        seedLibrary()
+        host { LibraryScreen() }
+        settle(1000)
+        compose.onAllNodes(hasText("История")).onFirst().assertExists()
+        compose.onNodeWithText("Плейлисты").assertExists()
+        compose.onAllNodes(hasText("Посмотреть позже")).onFirst().assertExists()
+        compose.onAllNodes(hasText("Понравившиеся видео")).onFirst().assertExists()
+        compose.onNodeWithText("Вы не вошли в аккаунт").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
+    fun localPlaylistRussian() {
+        seedLibrary()
+        host { LocalPlaylistScreen(AppDatabase.WATCH_LATER) }
+        settle(1000)
+        compose.onAllNodes(hasText("Посмотреть позже")).onFirst().assertExists()
+        compose.onAllNodes(hasText("Приватный", substring = true)).onFirst().assertExists()
+    }
+
     @Test fun history() {
         seedLibrary()
         host { HistoryScreen() }
