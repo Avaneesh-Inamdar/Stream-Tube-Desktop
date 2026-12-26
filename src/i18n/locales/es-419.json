@@ -1037,5 +1037,14 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "Traducir automáticamente",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube no está traduciendo los subtítulos en este momento; se muestran los originales"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube no está traduciendo los subtítulos en este momento; se muestran los originales",
+  "Window material": "Material de la ventana",
+  "Lets the desktop show through the window's background": "Deja ver el escritorio a través del fondo de la ventana",
+  "Glass": "Cristal",
+  "Frosted": "Esmerilado",
+  "Windows shows it while the window is active": "Windows lo muestra mientras la ventana está activa",
+  "See-through area": "Área translúcida",
+  "Menus and dialogs stay solid": "Los menús y diálogos siguen opacos",
+  "Top bar and sidebar": "Barra superior y lateral",
+  "Whole window": "Toda la ventana"
 }

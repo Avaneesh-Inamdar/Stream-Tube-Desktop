@@ -1037,5 +1037,14 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "自動翻譯",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
+  "Window material": "視窗材質",
+  "Lets the desktop show through the window's background": "讓桌面透過視窗背景顯示出來",
+  "Glass": "玻璃",
+  "Frosted": "霧面",
+  "Windows shows it while the window is active": "僅在視窗使用中時由 Windows 顯示",
+  "See-through area": "透明區域",
+  "Menus and dialogs stay solid": "選單和對話框保持不透明",
+  "Top bar and sidebar": "頂端列和側邊欄",
+  "Whole window": "整個視窗"
 }

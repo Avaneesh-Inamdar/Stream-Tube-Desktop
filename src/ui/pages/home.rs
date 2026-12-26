@@ -538,7 +538,6 @@ impl HomePage {
 
 impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
         let s = store::settings_snapshot();
         if self.feed_hidden != (self.chip == 0 && s.hide_home_feed) {
             self.load(cx);
@@ -632,7 +631,7 @@ impl Render for HomePage {
             .size_full()
             .flex()
             .flex_col()
-            .child(chip_row("home-chips", &self.chip_scroll, chips, cx.entity_id(), cx).py_3().bg(p.bg))
+            .child(chip_row("home-chips", &self.chip_scroll, chips, cx.entity_id(), cx).py_3())
             .child(scroll_viewport("home-scroll", &self.scroll, body, window, cx))
     }
 }

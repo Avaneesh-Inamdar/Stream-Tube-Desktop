@@ -938,6 +938,11 @@ impl PlatformWindow for WindowsWindow {
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
 
+        // Stream Tube patch: take the previous backdrop off (DWMSBT_NONE and no blur), which
+        // upstream leaves behind when Mica is turned off or follows a blur.
+        dwm_set_window_composition_attribute(hwnd, 1);
+        set_window_composition_attribute(hwnd, None, 0);
+
         // using Dwm APIs for Mica and MicaAlt backdrops.
         // others follow the set_window_composition_attribute approach
         match background_appearance {
