@@ -118,10 +118,21 @@ fn branding_cache() -> &'static Mutex<HashMap<String, Option<Branding>>> {
 }
 
 pub fn branding_cached(video_id: &str) -> Option<Option<Branding>> {
+    if crate::incognito::active() {
+        return None;
+    }
     branding_cache().lock().get(video_id).cloned()
 }
 
+/// Empties the DeArrow branding cache so no entries survive an Incognito toggle.
+pub fn clear_branding_cache() {
+    branding_cache().lock().clear();
+}
+
 pub fn dearrow_branding(video_id: &str) -> Option<Branding> {
+    if crate::incognito::active() {
+        return None;
+    }
     if let Some(b) = branding_cached(video_id) {
         return b;
     }
@@ -293,6 +304,16 @@ mod tests {
         assert!(sponsor_segments("dQw4w9WgXcQ", "https://sponsor.ajay.app", &["sponsor".into()]).unwrap().is_empty());
         assert!(ryd_votes("dQw4w9WgXcQ").unwrap_err().to_string().contains("Incognito"));
         sponsor_viewed("https://sponsor.ajay.app", "uuid");
+        assert!(dearrow_branding("dQw4w9WgXcQ").is_none());
+        assert!(branding_cached("dQw4w9WgXcQ").is_none());
+    }
+
+    #[test]
+    fn clearing_the_branding_cache_forgets_entries() {
+        branding_cache().lock().insert("sample".into(), Some(Branding { title: Some("T".into()), thumbnail_time: Some(1.0) }));
+        assert!(branding_cached("sample").is_some());
+        clear_branding_cache();
+        assert!(branding_cached("sample").is_none());
     }
 
     #[test]
