@@ -124,6 +124,8 @@ fn main() {
         return;
     }
     store::init();
+    // "Continue watching" offers only what was left part way before this run
+    store::session_start();
     api::web::sweep_cookie_files();
     if store::settings_snapshot().start_with_windows {
         store::sync_autostart();

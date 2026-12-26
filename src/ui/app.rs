@@ -4100,6 +4100,30 @@ impl AppView {
                 .child(rail("r-subs", "tv", "Subscriptions", Route::Subscriptions, route == Route::Subscriptions, cx))
                 .child(rail("r-you", "circle-user", "You", Route::Library, route == Route::Library, cx))
                 .child(rail("r-dl", "download", "Downloads", Route::Downloads, route == Route::Downloads, cx))
+                // picks up the video left part way (see "Continue watching" on Home)
+                .children(store::continue_watching().map(|entry| {
+                    let target = Route::Watch { id: entry.video.id.clone(), playlist: None, start: Some(entry.progress) };
+                    Self::bind_sidebar_nav(
+                        div()
+                            .id("r-continue")
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_1p5()
+                            .py_3p5()
+                            .w_full()
+                            .px_1()
+                            .rounded_xl()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.hover))
+                            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(entry.video.title.clone()).build(window, cx))
+                            .child(icon("play").size_5().text_color(p.accent))
+                            .child(div().w_full().truncate().text_center().text_size(px(10.)).text_color(p.text).child(t("Continue"))),
+                        target,
+                        None,
+                        cx,
+                    )
+                }))
                 .into_any_element();
         }
         // one row: icon (or avatar) + label, YouTube-like density

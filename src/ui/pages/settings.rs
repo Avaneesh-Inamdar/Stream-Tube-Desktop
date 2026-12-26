@@ -930,6 +930,12 @@ impl SettingsPage {
             .child(row("Picture button on the player", "Brightness and tint, with preset effects", switch("picture-btn", s.picture_button, |s, v| s.picture_button = v, cx), cx))
             .child(row("Resume where you left off", "", switch("resume", s.resume_playback, |s, v| s.resume_playback = v, cx), cx))
             .child(row(
+                "Show “Continue watching”",
+                "A card at the top of Home and a button in the compact menu for the video you left part way",
+                switch("contw", s.continue_watching, |s, v| s.continue_watching = v, cx),
+                cx,
+            ))
+            .child(row(
                 "Read further ahead",
                 "Buffer about 20 minutes of the video instead of 40 seconds, so it keeps playing through a slow connection. Uses more memory; applies from the next video",
                 switch("read-ahead", s.read_ahead, |s, v| s.read_ahead = v, cx),
