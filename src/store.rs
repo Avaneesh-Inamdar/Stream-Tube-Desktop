@@ -46,6 +46,8 @@ pub struct Settings {
     pub theme: String,
     pub app_language: AppLanguage,
     pub accent: u32,
+    /// use Windows' accent colour in place of `accent`
+    pub accent_system: bool,
     pub start_page: String,
     pub minimize_to_tray: bool,
     /// start the app when Windows starts (an entry under HKCU\...\Run)
@@ -279,6 +281,7 @@ impl Default for Settings {
             theme: "dark".into(),
             app_language: AppLanguage::default(),
             accent: 0xff0033,
+            accent_system: false,
             start_page: "home".into(),
             minimize_to_tray: false,
             start_with_windows: false,
