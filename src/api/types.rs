@@ -260,7 +260,7 @@ impl Storyboard {
             0
         };
         let idx = idx.min(self.count - 1);
-        let per = self.cols * self.rows;
+        let per = self.cols.checked_mul(self.rows).filter(|p| *p > 0)?;
         let sheet = idx / per;
         let within = idx % per;
         Some((self.url_template.replace("$M", &sheet.to_string()), within % self.cols, within / self.cols))

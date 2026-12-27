@@ -217,12 +217,16 @@ pub fn ryd_votes(video_id: &str) -> Result<Votes> {
 /// Fetches a channel's latest uploads via RSS (fast, light, 15 items).
 pub fn channel_rss(channel_id: &str) -> Result<(String, Vec<VideoItem>)> {
     let xml = http::get_text(&format!("https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"))?;
+    Ok(parse_rss(&xml, channel_id))
+}
+
+fn parse_rss(xml: &str, channel_id: &str) -> (String, Vec<VideoItem>) {
     let tag = |s: &str, t: &str| -> Option<String> {
         let start = s.find(&format!("<{t}"))?;
         let after = &s[start..];
         let open_end = after.find('>')? + 1;
         let close = after.find(&format!("</{t}>"))?;
-        Some(unescape(&after[open_end..close]))
+        Some(unescape(after.get(open_end..close)?))
     };
     let attr = |s: &str, t: &str, a: &str| -> Option<String> {
         let start = s.find(&format!("<{t} "))?;
@@ -257,7 +261,7 @@ pub fn channel_rss(channel_id: &str) -> Result<(String, Vec<VideoItem>)> {
             ..Default::default()
         });
     }
-    Ok((channel_name, out))
+    (channel_name, out)
 }
 
 fn unescape(s: &str) -> String {
@@ -277,6 +281,16 @@ pub fn parse_iso8601(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_malformed_rss_title_gives_no_title() {
+        let xml = "<feed><title</title><entry><yt:videoId>abcdefghijk</yt:videoId><title</title><published>2024-01-02T03:04:05+00:00</published></entry></feed>";
+        let (name, vids) = parse_rss(xml, "UCtest");
+        assert_eq!(name, "");
+        assert_eq!(vids.len(), 1);
+        assert_eq!(vids[0].title, "");
+        assert_eq!(vids[0].id, "abcdefghijk");
+    }
+
     #[test]
     #[ignore]
     fn live_services() {
