@@ -1520,7 +1520,7 @@ const LIVE_EDGE_SLACK: f64 = 20.0;
 
 /// The video's right-click menu: youtube.com's items in youtube.com's order,
 /// then the app's own actions below a divider.
-fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui::app::MenuItem> {
+pub(crate) fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui::app::MenuItem> {
     use crate::ui::app::MenuItem;
     let pl = player.read(cx);
     let ui = *cx.global::<UiState>();
@@ -1556,7 +1556,8 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
                     cx.notify()
                 })
             })
-            .checked(looping),
+            .checked(looping)
+            .quick(),
         );
         // A-B repeat: mark the start and end of the section to loop
         let label_a = match ab_a {
@@ -1564,16 +1565,16 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             None => translate("Mark A (start)").to_string(),
         };
         let p_a = player.clone();
-        items.push(MenuItem::new("flag", label_a, move |_, cx| p_a.update(cx, |p, cx| p.ab_mark_a(cx))));
+        items.push(MenuItem::new("flag", label_a, move |_, cx| p_a.update(cx, |p, cx| p.ab_mark_a(cx))).more());
         let label_b = match ab_b {
             Some(b) => tf!("Mark B ({0})", crate::api::json::format_duration(b as u64)),
             None => translate("Mark B (end)").to_string(),
         };
         let p_b = player.clone();
-        items.push(MenuItem::new("flag", label_b, move |_, cx| p_b.update(cx, |p, cx| p.ab_mark_b(cx))));
+        items.push(MenuItem::new("flag", label_b, move |_, cx| p_b.update(cx, |p, cx| p.ab_mark_b(cx))).more());
         if ab_a.is_some() || ab_b.is_some() {
             let p_clear = player.clone();
-            items.push(MenuItem::new("x", translate("Clear A-B repeat"), move |_, cx| p_clear.update(cx, |p, cx| p.ab_clear(cx))));
+            items.push(MenuItem::new("x", translate("Clear A-B repeat"), move |_, cx| p_clear.update(cx, |p, cx| p.ab_clear(cx))).more());
         }
     }
     // the control bar's Miniplayer button
@@ -1585,7 +1586,7 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             } else {
                 crate::ui::app::go_back_keep_playing(window, cx);
             }
-        }));
+        }).quick());
     }
     if !id.is_empty() {
         let id1 = id.clone();
@@ -1607,11 +1608,11 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
                 ),
                 cx,
             );
-        }));
+        }).more().divider(true));
     }
-    items.push(MenuItem::new("bug", translate("Copy debug info"), move |_, cx| {
+    let debug_item = MenuItem::new("bug", translate("Copy debug info"), move |_, cx| {
         crate::ui::copy_text_to_clipboard(debug.clone(), cx);
-    }));
+    }).more();
     {
         // fetch the streams again and carry on from the same moment
         let player = player.clone();
@@ -1624,8 +1625,9 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
                     crate::ui::toast(cx, translate("Reloading the video"));
                 }
             })
-        }));
+        }).more().divider(true));
     }
+    items.push(debug_item);
     {
         let player = player.clone();
         items.push(MenuItem::new("info", translate("Stats for nerds"), move |_, cx| {
@@ -1635,16 +1637,14 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             })
         }).checked(stats));
     }
-    // the app's own actions
-    let first_extra = items.len();
     {
         let player = player.clone();
-        items.push(MenuItem::new("camera", translate("Screenshot"), move |_, cx| player.update(cx, |p, cx| p.screenshot(cx))));
+        items.push(MenuItem::new("camera", translate("Screenshot"), move |_, cx| player.update(cx, |p, cx| p.screenshot(cx))).quick());
     }
     if !title.is_empty() {
         items.push(MenuItem::new("copy", translate("Copy title"), move |_, cx| {
             crate::ui::copy_text_to_clipboard(title.clone(), cx);
-        }));
+        }).more());
     }
     let music = crate::ui::music::on(cx);
     items.push(
@@ -1654,12 +1654,13 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
             }
             crate::ui::music::set(!music, cx);
         })
-        .checked(music),
+        .checked(music)
+        .quick(),
     );
     if !pip {
         items.push(MenuItem::new(if fill { "shrink" } else { "expand" }, translate(if fill { "Exit full window" } else { "Fill the window" }), |window, cx| {
             crate::ui::app::toggle_windowed_fullscreen(window, cx);
-        }));
+        }).checked(fill).quick());
     }
     {
         let player = player.clone();
@@ -1688,11 +1689,33 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
                     p.frame_step(forward);
                     cx.notify();
                 });
-            }));
+            }).more().divider(!forward));
         }
     }
-    if let Some(first) = items.get_mut(first_extra) {
-        first.divider = true;
+    // The everyday rows come first in the list, in this order.
+    let order = |it: &MenuItem| match it.icon {
+        "link" => 0,
+        "info" => 2,
+        "external-link" => 3,
+        _ => 1,
+    };
+    // The More page in groups: A-B repeat, frame by frame, copying, then troubleshooting.
+    let group = |it: &MenuItem| match it.icon {
+        "flag" | "x" => 0,
+        "chevron-left" | "chevron-right" => 1,
+        "code" | "copy" | "bug" => 2,
+        _ => 3,
+    };
+    items.sort_by_key(|it| match it.place {
+        crate::ui::app::MenuPlace::List => order(it),
+        crate::ui::app::MenuPlace::More => group(it),
+        crate::ui::app::MenuPlace::Quick => 0,
+    });
+    let mut last = None;
+    for it in items.iter_mut().filter(|it| it.place == crate::ui::app::MenuPlace::More) {
+        let g = group(it);
+        it.divider = last.is_some_and(|l| l != g);
+        last = Some(g);
     }
     items
 }
