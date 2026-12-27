@@ -277,6 +277,14 @@ class ScreensTest {
         compose.onAllNodes(hasContentDescription("Subscriptions")).onFirst().assertExists()
     }
 
+    @Test
+    fun shortsRemembersThePageItWasOn() {
+        val list = (0 until 10).map { VideoItem("short$it", "Short $it", durationSec = 30) }
+        val vm = com.streamtube.app.ui.screens.shorts.ShortsViewModel(c, com.streamtube.app.ui.ShortsSession(list, 1))
+        vm.extendFrom(4)
+        org.junit.Assert.assertEquals(4, vm.page)
+    }
+
     @Test fun settingsPages() {
         host { SettingsScreen(null) }
         shot("settings_root")
