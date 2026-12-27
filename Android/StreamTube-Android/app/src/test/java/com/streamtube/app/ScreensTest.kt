@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -307,6 +308,33 @@ class ScreensTest {
         }
         compose.waitForIdle()
         org.junit.Assert.assertEquals(before + 1, opened.size)
+    }
+
+    @Test
+    fun onlyAPullFromTheTopRefreshes() {
+        var refreshes = 0
+        val list = androidx.compose.foundation.lazy.LazyListState(firstVisibleItemIndex = 3)
+        host {
+            com.streamtube.app.ui.components.RefreshBox(false, { refreshes++ }, 0.dp, Modifier.fillMaxSize().testTag("feed")) {
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), list) {
+                    items(30) { Box(Modifier.fillMaxWidth().height(100.dp)) }
+                }
+            }
+        }
+        fun pull() {
+            compose.onNodeWithTag("feed").performTouchInput {
+                down(androidx.compose.ui.geometry.Offset(centerX, height * 0.05f))
+                repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(0f, height * 0.045f)) }
+                up()
+            }
+            compose.waitForIdle()
+        }
+        pull()
+        org.junit.Assert.assertEquals(0, list.firstVisibleItemIndex)
+        org.junit.Assert.assertEquals(0, list.firstVisibleItemScrollOffset)
+        org.junit.Assert.assertEquals(0, refreshes)
+        pull()
+        org.junit.Assert.assertEquals(1, refreshes)
     }
 
     @Test
