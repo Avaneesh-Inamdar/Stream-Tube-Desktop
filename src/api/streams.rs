@@ -1993,7 +1993,7 @@ mod kids_tests {
 
 #[cfg(test)]
 mod playability_tests {
-    use super::{attempted_clients, bot_check, needs_sign_in, playability_error};
+    use super::{OutputBuffer, OutputEnd, attempted_clients, bot_check, needs_sign_in, playability_error};
     use serde_json::json;
 
     #[test]
