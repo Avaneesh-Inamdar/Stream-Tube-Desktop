@@ -121,9 +121,9 @@ internal fun warmUpNativeGraphics() {
 }
 
 /**
- * Screens that wait for YouTube content need the live service and a reliable network, so PR CI
- * skips them. Run the whole Android test task with `-PliveScreens=true` (or dispatch the Android
- * workflow with "live screens" enabled) to exercise them.
+ * Tests that talk to live YouTube need the live service and a reliable network, so PR CI skips
+ * them. Run the whole Android test task with `-PliveScreens=true` (or dispatch the Android
+ * workflow with live tests enabled) to exercise them.
  */
 internal fun assumeLiveScreens() {
     org.junit.Assume.assumeTrue(

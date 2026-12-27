@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -559,19 +560,21 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
         Box(Modifier.fillMaxWidth().height(260.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))))
 
         // Right action rail.
-        Column(Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ShortRailGap)) {
-            val liked = rating == com.streamtube.app.data.Rating.Liked
-            val disliked = rating == com.streamtube.app.data.Rating.Disliked
-            RailButton(Icons.Filled.ThumbUp, (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: "Like", active = liked) {
-                rate(if (liked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Liked)
-            }
-            RailButton(Icons.Filled.ThumbDown, votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: "Dislike", active = disliked) {
-                rate(if (disliked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Disliked)
-            }
-            if (!settings.hideComments) RailButton(Icons.AutoMirrored.Filled.Comment, "Comments") { onComments(video) }
-            RailButton(Icons.Filled.Share, "Share") { actions.share(video.title, "https://youtube.com/shorts/${video.id}") }
-            RailButton(Icons.Filled.MoreVert, "") { actions.showVideoMenu(details?.toVideoItem()?.copy(isShort = true) ?: video) }
-        }
+        val liked = rating == com.streamtube.app.data.Rating.Liked
+        val disliked = rating == com.streamtube.app.data.Rating.Disliked
+        ShortsActionRail(
+            likeLabel = (details?.likeCount?.takeIf { it >= 0 } ?: votes?.likes)?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (liked) 1 else 0) } ?: "Like",
+            likeActive = liked,
+            dislikeLabel = votes?.dislikes?.takeIf { it >= 0 }?.let { Format.compact(LocalResources.current, it + if (disliked) 1 else 0) } ?: "Dislike",
+            dislikeActive = disliked,
+            showComments = !settings.hideComments,
+            onLike = { rate(if (liked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Liked) },
+            onDislike = { rate(if (disliked) com.streamtube.app.data.Rating.None else com.streamtube.app.data.Rating.Disliked) },
+            onComments = { onComments(video) },
+            onShare = { actions.share(video.title, "https://youtube.com/shorts/${video.id}") },
+            onMore = { actions.showVideoMenu(details?.toVideoItem()?.copy(isShort = true) ?: video) },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 28.dp),
+        )
 
         // Channel and title.
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(0.8f).padding(start = 14.dp, bottom = 24.dp)) {
@@ -605,16 +608,52 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
     }
 }
 
-private val ShortRailGap = 6.dp
+/** The right-hand action rail of a Short, bottom-anchored and compact enough to leave the video clear. */
+@Composable
+internal fun ShortsActionRail(
+    likeLabel: String,
+    likeActive: Boolean,
+    dislikeLabel: String,
+    dislikeActive: Boolean,
+    showComments: Boolean,
+    onLike: () -> Unit,
+    onDislike: () -> Unit,
+    onComments: () -> Unit,
+    onShare: () -> Unit,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ShortRailGap)) {
+        RailButton(Icons.Filled.ThumbUp, likeLabel, active = likeActive, onClick = onLike)
+        RailButton(Icons.Filled.ThumbDown, dislikeLabel, active = dislikeActive, onClick = onDislike)
+        if (showComments) RailButton(Icons.AutoMirrored.Filled.Comment, "Comments", onClick = onComments)
+        RailButton(Icons.Filled.Share, "Share", onClick = onShare)
+        RailButton(Icons.Filled.MoreVert, "", onClick = onMore)
+    }
+}
+
+private val ShortRailGap = 4.dp
+private val ShortRailButton = 34.dp
+private val ShortRailIcon = 20.dp
+private val ShortRailPadding = 2.dp
+private val ShortRailLabelLine = 14.sp
+/** The label line reserved between skeleton circles (matches [ShortRailLabelLine] at 1x font scale). */
+private val ShortRailLabelSpace = 14.dp
+/** Keeps every rail button a comfortable touch target even without a label. */
+private val ShortRailTouchTarget = 48.dp
 
 /** The shape of a Short while the feed loads: rail buttons, channel and title placeholders. */
 @Composable
 private fun ShortSkeleton(showComments: Boolean) {
     val shimmer = Color.White.copy(alpha = 0.12f)
     Box(Modifier.fillMaxSize()) {
-        // The placeholders have no labels; reserve space for them between circles.
-        Column(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(ShortRailGap + 10.dp)) {
-            repeat(if (showComments) 5 else 4) { Box(Modifier.size(44.dp).clip(CircleShape).background(shimmer)) }
+        // The placeholders have no labels; reserve the label line between circles. Their
+        // padding and circle size match the real rail, including the unlabeled menu button.
+        Column(
+            Modifier.align(Alignment.BottomEnd).padding(end = 15.dp, bottom = 35.dp),
+            verticalArrangement = Arrangement.spacedBy(ShortRailGap + ShortRailLabelSpace + ShortRailPadding * 2),
+        ) {
+            repeat(if (showComments) 5 else 4) { Box(Modifier.size(ShortRailButton).clip(CircleShape).background(shimmer)) }
         }
         Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -688,11 +727,21 @@ private fun RailButton(icon: ImageVector, label: String, active: Boolean = false
     LaunchedEffect(active) {
         if (active) { pop.animateTo(1.25f, androidx.compose.animation.core.tween(110)); pop.animateTo(1f, androidx.compose.animation.core.spring(androidx.compose.animation.core.Spring.DampingRatioMediumBouncy)) }
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(3.dp)) {
-        Surface(shape = CircleShape, color = if (active) Color.White else Color.Black.copy(alpha = 0.3f), modifier = Modifier.size(40.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, label, tint = if (active) Color.Black else Color.White, modifier = Modifier.size(22.dp)) }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .sizeIn(minWidth = ShortRailTouchTarget, minHeight = ShortRailTouchTarget)
+            .padding(ShortRailPadding),
+    ) {
+        Surface(shape = CircleShape, color = if (active) Color.White else Color.Black.copy(alpha = 0.3f), modifier = Modifier.size(ShortRailButton).graphicsLayer { scaleX = pop.value; scaleY = pop.value }) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, label, tint = if (active) Color.Black else Color.White, modifier = Modifier.size(ShortRailIcon)) }
         }
-        if (label.isNotEmpty()) Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        // An explicit line height keeps the button compact: without it the label can
+        // inherit the theme's taller body line height and waste vertical space.
+        if (label.isNotEmpty()) Text(label, color = Color.White, fontSize = 10.sp, lineHeight = ShortRailLabelLine, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

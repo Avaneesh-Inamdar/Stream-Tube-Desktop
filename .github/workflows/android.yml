@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       live_screens:
-        description: "Run screenshot tests against live YouTube"
+        description: "Run tests that talk to live YouTube"
         type: boolean
         default: false
   push:
@@ -16,6 +16,9 @@ on:
 
 jobs:
   android:
+    # Scheduled workflows are for live tests only; keep the signed-release steps
+    # below unreachable from a schedule event.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,7 +40,9 @@ jobs:
           LIVE_SCREENS: ${{ inputs.live_screens || 'false' }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest --tests "com.streamtube.app.AppUpdaterTest" --tests "com.streamtube.app.LibraryDbTest" --tests "com.streamtube.app.LogicTest" --tests "com.streamtube.app.NewFeaturesTest" --tests "com.streamtube.app.ScreensTest" --tests "com.streamtube.app.AccountSyncTest" --tests "com.streamtube.app.LiveChatTest" --tests "com.streamtube.app.EndScreenTest" --tests "com.streamtube.app.LocaleParseTest" --tests "com.streamtube.app.RotationExitTest" --tests "com.streamtube.app.VideoMetadataLocaleTest" -PliveScreens=$LIVE_SCREENS --no-daemon
+          # Discover every unit test under app/src/test. Tests that call live YouTube use
+          # assumeLiveScreens() and skip unless live_screens is enabled.
+          ./gradlew testDebugUnitTest -PliveScreens=$LIVE_SCREENS --no-daemon
 
       - name: Decode release keystore
         if: github.event_name != 'pull_request'
