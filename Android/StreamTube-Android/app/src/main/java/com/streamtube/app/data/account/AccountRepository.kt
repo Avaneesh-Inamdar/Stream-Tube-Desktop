@@ -296,6 +296,36 @@ class AccountRepository(private val store: SecureStore) {
         return Items.collect(r).items.filterIsInstance<ChannelItem>()
     }
 
+    /** Reads a YouTube playlist for the signed-in account (e.g. `VLWL` Watch later, `VLLL` Liked videos). */
+    suspend fun playlistVideos(browseId: String, limit: Int = 200): List<VideoItem> {
+        val (client, auth) = historyReader() ?: return emptyList()
+        val out = LinkedHashMap<String, VideoItem>()
+        var cont: String? = null
+        for (pageIdx in 0 until 3) {
+            val token = cont
+            val r = if (pageIdx == 0) {
+                InnerTube.call("browse", client, auth) { put("browseId", browseId) }
+            } else {
+                runCatching {
+                    InnerTube.call("browse", client, auth) { put("continuation", token!!) }
+                }.getOrElse { break }
+            }
+            if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
+                throw IOException("YouTube refused the Google session. Sign in again.")
+            }
+            val page = Items.collect(r)
+            for (item in page.items) {
+                if (item is VideoItem && item.id.isNotBlank()) out.putIfAbsent(item.id, item)
+            }
+            cont = page.continuation?.takeIf { it != token }
+            if (cont == null || out.size >= limit) break
+        }
+        return out.values.take(limit)
+    }
+
+    suspend fun watchLater(limit: Int = 200): List<VideoItem> = playlistVideos("VLWL", limit)
+    suspend fun likedVideos(limit: Int = 200): List<VideoItem> = playlistVideos("VLLL", limit)
+
     /** The account's YouTube watch history, most recent first. */
     suspend fun watchHistory(limit: Int = 200): List<VideoItem> {
         val (client, auth) = historyReader() ?: return emptyList()

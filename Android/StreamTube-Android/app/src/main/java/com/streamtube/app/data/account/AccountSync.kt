@@ -1,6 +1,7 @@
 package com.streamtube.app.data.account
 
 import com.streamtube.app.data.LibraryRepository
+import com.streamtube.app.data.db.AppDatabase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,11 +14,15 @@ class SyncResult(
     val history: Int,
     val searches: Int,
     val errors: List<String>,
+    val watchLater: Int = 0,
+    val liked: Int = 0,
 ) {
     fun summary(): String {
         val parts = buildList {
             add("$subscriptions subscription${if (subscriptions == 1) "" else "s"}")
             add("$history new watched video${if (history == 1) "" else "s"}")
+            if (watchLater > 0) add("$watchLater watch later")
+            if (liked > 0) add("$liked liked")
             add("$searches new search${if (searches == 1) "" else "es"}")
         }
         val head = "Synced " + parts.joinToString(", ")
@@ -56,10 +61,14 @@ class AccountSync(private val account: AccountRepository, private val library: L
                     .onFailure { errors += "Subscriptions: ${it.message ?: "failed"}" }.getOrDefault(0)
                 val history = runCatching { library.importHistory(account.watchHistory()) }
                     .onFailure { errors += "Watch history: ${it.message ?: "failed"}" }.getOrDefault(0)
+                val watchLater = runCatching { library.importPlaylist(AppDatabase.WATCH_LATER, account.watchLater()) }
+                    .onFailure { errors += "Watch later: ${it.message ?: "failed"}" }.getOrDefault(0)
+                val liked = runCatching { library.importPlaylist(AppDatabase.LIKED, account.likedVideos()) }
+                    .onFailure { errors += "Liked videos: ${it.message ?: "failed"}" }.getOrDefault(0)
                 val searches = runCatching { library.importSearches(account.searchHistory()) }
                     .onFailure { errors += "Search history: ${it.message ?: "failed"}" }.getOrDefault(0)
                 lastSync = System.currentTimeMillis()
-                SyncResult(subs, history, searches, errors).also { if (report) _results.tryEmit(it) }
+                SyncResult(subs, history, searches, errors, watchLater = watchLater, liked = liked).also { if (report) _results.tryEmit(it) }
             } finally {
                 _running.value = false
             }

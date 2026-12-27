@@ -284,7 +284,7 @@ private fun SignedIn(
             if (tv != null) "Connected · likes, subscriptions and your home feed" else "Optional · used for your home feed and likes",
             action = if (tv != null) "Sign out" else if (busy) "…" else "Add", onAction = if (tv != null) onSignOutTv else onCode,
         )
-        SessionRow(Icons.Outlined.CloudSync, "Sync account", "Bring in subscriptions, watch history and searches", action = "Sync", onAction = onImport)
+        SessionRow(Icons.Outlined.CloudSync, "Sync account", "Bring in subscriptions, watch history, watch later, liked videos and searches", action = "Sync", onAction = onImport)
         Spacer(Modifier.height(12.dp))
         Box(Modifier.padding(horizontal = 20.dp)) { PrivacyNote() }
         Spacer(Modifier.height(12.dp))
