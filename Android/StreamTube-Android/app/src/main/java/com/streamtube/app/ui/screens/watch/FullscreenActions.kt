@@ -49,6 +49,7 @@ import com.streamtube.app.util.Format
 fun FullscreenActions(vm: WatchViewModel, state: PlayerState, onComments: () -> Unit, onSave: () -> Unit, onMore: () -> Unit = {}, commentsOpen: Boolean = false) {
     val actions = LocalActions.current
     val settings = LocalSettings.current
+    if (settings.hidePlayerActions) return
     val rating by vm.rating.collectAsState()
     val votes by vm.votes.collectAsState()
     val comments by vm.comments.collectAsState()
