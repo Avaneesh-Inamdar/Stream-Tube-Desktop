@@ -65,7 +65,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
-import androidx.compose.material3.CircularProgressIndicator
+import com.streamtube.app.ui.components.Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -167,6 +167,29 @@ fun PlayerControls(
     var swipe by remember { mutableStateOf<Pair<ImageVector, Float>?>(null) }
     val step = settings.doubleTapSeekSec
     val autoplayLabel = stringResource(R.string.player_autoplay)
+
+    // Precise seeking: scrubMs is then the place under the filmstrip's line.
+    var precise by remember(state.current?.id) { mutableStateOf(false) }
+    var playAfterPrecise by remember { mutableStateOf(false) }
+    val board = remember(state.details?.storyboards) { state.details?.storyboards.orEmpty().forPreview() }
+    val film = remember(board, progress.durationMs) { FilmScale(board, progress.durationMs) }
+    val filmFrame = filmFrameWidthPx(film)
+    fun startPrecise() {
+        playAfterPrecise = manager.player.playWhenReady
+        manager.player.pause()
+        precise = true
+    }
+    fun movePrecise(dx: Float) {
+        val from = scrubMs ?: return
+        scrubMs = film.moved(from, dx, filmFrame, progress.durationMs)
+    }
+    fun endPrecise(seek: Boolean) {
+        val to = scrubMs
+        precise = false
+        scrubMs = null
+        if (seek && to != null) manager.seekTo(to)
+        if (seek || playAfterPrecise) manager.player.play()
+    }
 
     // Auto-hide while playing.
     LaunchedEffect(visible, interaction, state.isPlaying, scrubMs) {
@@ -349,11 +372,13 @@ fun PlayerControls(
             modifier = Modifier.fillMaxSize(),
         ) {
             val fsPad = if (fullscreen) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier
+            // Only the picture and the seek bar while scrubbing.
+            val chrome by animateFloatAsState(if (scrubMs != null) 0f else 1f, tween(120), label = "chrome")
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
                 // Top row
                 Row(
-                    fsPad.fillMaxWidth().align(Alignment.TopStart).padding(horizontal = 4.dp, vertical = if (fullscreen) 12.dp else 2.dp),
+                    Modifier.graphicsLayer { alpha = chrome }.then(fsPad).fillMaxWidth().align(Alignment.TopStart).padding(horizontal = 4.dp, vertical = if (fullscreen) 12.dp else 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.padding(6.dp)) {
@@ -407,11 +432,11 @@ fun PlayerControls(
                 }
 
                 // Center row
-                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 56.dp else 36.dp)) {
+                Row(Modifier.align(Alignment.Center).graphicsLayer { alpha = chrome }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 56.dp else 36.dp)) {
                     CircleButton(Icons.Rounded.SkipPrevious, stringResource(R.string.player_previous), 52.dp, enabled = state.hasPrevious || progress.positionMs > 3000) { manager.previous(); interaction++ }
                     Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
                         if (state.buffering || state.loading) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
+                            Spinner(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
                         } else {
                             val playSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                             Box(Modifier.size(68.dp).pressScale(playSource, 0.9f).clip(CircleShape).background(ControlBg).clickable(interactionSource = playSource, indication = androidx.compose.material3.ripple()) { manager.togglePlay(); interaction++ }, contentAlignment = Alignment.Center) {
@@ -438,7 +463,7 @@ fun PlayerControls(
                     else -> SeekbarHeight
                 }
                 Column(fsPad.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = bottomPadding)) {
-                    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.graphicsLayer { alpha = chrome }.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                             val live = state.current?.isLive == true
                             if (live) {
@@ -472,12 +497,12 @@ fun PlayerControls(
                             segments = if (settings.sbEnabled) state.segments else emptyList(),
                             chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
                             showThumb = true, scrubMs = scrubMs,
-                            onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) },
+                            onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) }, onPullUp = ::startPrecise, onFineDrag = ::movePrecise,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
-                    if (fullscreen && fullscreenActions != null) {
-                        Box(Modifier.padding(top = 6.dp)) { fullscreenActions() }
+                    if (fullscreen && fullscreenActions != null && !settings.hidePlayerActions) {
+                        Box(Modifier.graphicsLayer { alpha = chrome }.padding(top = 6.dp)) { fullscreenActions() }
                     }
                 }
             }
@@ -491,13 +516,13 @@ fun PlayerControls(
                 segments = if (settings.sbEnabled) state.segments else emptyList(),
                 chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
                 showThumb = seekable, scrubMs = scrubMs, resting = !seekable,
-                onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) },
+                onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) }, onPullUp = ::startPrecise, onFineDrag = ::movePrecise,
                 modifier = Modifier.align(Alignment.BottomStart),
             )
         }
 
         // Scrub preview.
-        scrubMs?.let { ms ->
+        scrubMs?.takeIf { !precise }?.let { ms ->
             val frac = (ms.toFloat() / progress.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val previewW = 170.dp
@@ -510,9 +535,19 @@ fun PlayerControls(
             }
         }
 
+        AnimatedVisibility(scrubMs != null && !precise, Modifier.align(Alignment.TopCenter).padding(top = 14.dp), enter = fadeIn(tween(200, delayMillis = 250)), exit = fadeOut(tween(100))) {
+            Pill { Text(stringResource(R.string.player_pull_up), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium) }
+        }
+        AnimatedVisibility(precise, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            PreciseSeek(
+                scrubMs ?: progress.positionMs, progress.durationMs, board, bottomPadding = if (fullscreen) 40.dp else 14.dp,
+                onDrag = ::movePrecise, onPlay = { endPrecise(true) }, onCancel = { endPrecise(false) },
+            )
+        }
+
         // SponsorBlock skip prompt.
         AnimatedVisibility(
-            state.skipPrompt != null,
+            state.skipPrompt != null && scrubMs == null,
             Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (fullscreen) 140.dp else if (visible) 72.dp else 40.dp),
             enter = slideInHorizontally { it / 2 } + fadeIn(), exit = slideOutHorizontally { it / 2 } + fadeOut(),
         ) {

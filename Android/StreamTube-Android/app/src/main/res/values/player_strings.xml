@@ -14,6 +14,7 @@
     <string name="player_retry">Retry</string>
     <string name="player_up_next_in">Up next in %1$d</string>
     <string name="player_cancel">Cancel</string>
+    <string name="player_pull_up">Pull up for precise seeking</string>
     <string name="player_play_now">Play now</string>
     <string name="player_skip_highlight">Skip to highlight</string>
     <string name="player_skip_segment">Skip %1$s</string>

@@ -70,7 +70,6 @@ import androidx.compose.material.icons.outlined.WatchLater
 import androidx.compose.material.icons.filled.WatchLater
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +84,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -275,7 +275,11 @@ fun WatchDetails(
         }
         if (!settings.hideRelated) {
             if (d == null && state.error == null) items(3) { VideoCardSkeleton() }
-            items(related, key = { "r" + it.id }) { r -> VideoCard(r, Modifier.animateItem()) }
+            items(related, key = { "r" + it.id }) { r ->
+                // Clicking a recommendation keeps this video as the previous entry, so Previous returns here.
+                val queue = remember(state.queue, state.queueIndex, r.id) { state.withRecommended(r).queue }
+                VideoCard(r, Modifier.animateItem(), queue = queue)
+            }
         }
     }
 }
@@ -452,6 +456,9 @@ fun PanelScaffold(title: String, subtitle: String? = null, onClose: () -> Unit, 
             .onSizeChanged { height = it.height.coerceAtLeast(1) }
             .graphicsLayer { translationY = offset.value.coerceAtLeast(0f) }
             .background(MaterialTheme.colorScheme.background)
+            // Without a touch handler of its own, a tap between the panel's controls would reach
+            // the page under it and play a video there.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
             .nestedScroll(connection)
     ) {
         Column(dragHeader) {

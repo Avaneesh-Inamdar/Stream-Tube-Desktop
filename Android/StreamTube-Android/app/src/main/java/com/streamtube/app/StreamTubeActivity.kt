@@ -38,7 +38,7 @@ import com.streamtube.app.ui.StreamTubeRoot
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity(), ActivityHooks {
+class StreamTubeActivity : ComponentActivity(), ActivityHooks {
     private val container get() = (application as StreamTubeApp).container
     private val links = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
     private val openPlayer = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
@@ -64,6 +64,14 @@ class MainActivity : ComponentActivity(), ActivityHooks {
 
     override val isInPictureInPicture: Boolean get() = pip
 
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            updatePipParams()
+            updateKeepScreenOn()
+        }
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = updatePipParams()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -71,13 +79,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         setContent {
             StreamTubeRoot(container, this, links, openPlayer, openDownloads)
         }
-        container.player.player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                updatePipParams()
-                updateKeepScreenOn()
-            }
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = updatePipParams()
-        })
+        container.player.player.addListener(playerListener)
         lifecycleScope.launch {
             container.player.state.collect {
                 updatePipParams()
@@ -246,6 +248,7 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pip = isInPictureInPictureMode
         container.player.inPictureInPicture = isInPictureInPictureMode
+        if (isInPictureInPictureMode) updateAppIcon()
         updateKeepScreenOn()
     }
 
@@ -286,8 +289,19 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         return landscape != turned
     }
 
+    // Launchers redraw the app's icon when it changes: do it as the app leaves the screen,
+    // which with a video in picture-in-picture isn't a stop.
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) updateAppIcon()
+    }
+
+    private fun updateAppIcon() = AppIcon.apply(this, container.settings.current.iconAccent)
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipReceiver) }
+        // the player outlives this screen, and would keep it in memory
+        container.player.player.removeListener(playerListener)
         orientationListener?.disable()
         exitListener?.disable()
         controllerFuture?.let { MediaController.releaseFuture(it) }
