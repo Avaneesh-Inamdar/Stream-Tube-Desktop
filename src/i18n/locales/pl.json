@@ -1029,6 +1029,7 @@
   "Turn off Incognito to post comments": "Wyłącz tryb incognito, aby dodawać komentarze",
   "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account.": "YouTube zablokował anonimowe odtwarzanie tego filmu. Wyłącz tryb incognito, aby odtworzyć go na swoim koncie.",
   "Delete downloaded installer after update": "Usuń pobrany instalator po aktualizacji",
+  "Downloaded installers": "Pobrane instalatory",
   "Frees disk space once the update finishes installing": "Zwalnia miejsce na dysku po zakończeniu instalacji aktualizacji",
   "Full-resolution rendering": "Renderowanie w pełnej rozdzielczości",
   "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU": "Renderuj wideo w jego natywnym rozmiarze, do 4K, zamiast zmniejszać je do rozmiaru odtwarzacza. Wyraźniejszy obraz, ale większe zużycie CPU i GPU",

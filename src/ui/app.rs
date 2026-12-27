@@ -4597,7 +4597,7 @@ impl AppView {
             body = body.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t("WHAT'S NEW"))).child(
                 div()
                     .id("upd-notes")
-                    .when(notes.len() > 280, |d| d.h(px(230.)))
+                    .when(notes.len() > 280, |d| d.h(px(if has_installer { 186. } else { 230. })))
                     .flex_none()
                     .overflow_y_scroll()
                     .pr_2()
@@ -4650,6 +4650,37 @@ impl AppView {
                     .child(div().text_xs().text_color(p.text2).child(t("Stream Tube restarts by itself when it's done."))),
             );
             return div().flex().flex_col().child(hero).child(body).into_any_element();
+        }
+        if has_installer {
+            let on = store::settings_snapshot().delete_installer_after_update;
+            body = body.child(
+                div()
+                    .id("upd-delete-installer")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(p.text2)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(p.text))
+                    .child(
+                        div()
+                            .size(px(18.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.text2 })
+                            .when(on, |d| d.bg(p.accent).child(icon("check").size(px(14.)).text_color(white()))),
+                    )
+                    .child(t("Delete downloaded installer after update"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        store::update_settings(|s| s.delete_installer_after_update = !on);
+                        cx.notify();
+                    })),
+            );
         }
         body = body.child(
             div()
