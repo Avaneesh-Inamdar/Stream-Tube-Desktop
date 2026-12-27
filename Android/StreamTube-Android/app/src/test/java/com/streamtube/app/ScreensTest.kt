@@ -297,6 +297,16 @@ class ScreensTest {
         org.junit.Assert.assertEquals(0, feedClicks)
         compose.onNodeWithContentDescription("Search").performClick()
         org.junit.Assert.assertEquals("search:null", opened.last())
+        // a finger rarely stays still during a tap
+        val before = opened.size
+        compose.onNodeWithContentDescription("Search").performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(3f, 2f))
+            moveBy(androidx.compose.ui.geometry.Offset(2f, 1f))
+            up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(before + 1, opened.size)
     }
 
     @Test

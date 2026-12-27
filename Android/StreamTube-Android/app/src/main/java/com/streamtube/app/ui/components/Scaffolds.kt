@@ -142,12 +142,9 @@ fun MainTopBar(extraActions: @Composable RowScope.() -> Unit = {}) {
     val actions = LocalActions.current
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().height(56.dp)
-            // The bar sits over the feed: keep taps on its empty and logo areas from reaching it.
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                }
-            }
+            // The bar sits over the feed: taking part in touches keeps taps on its empty and logo areas
+            // from reaching it. Nothing is consumed, or a tap on a button that moves a little is lost.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
             .padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
