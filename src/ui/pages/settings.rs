@@ -795,7 +795,15 @@ impl SettingsPage {
                 self.app_language(s.app_language, cx),
                 cx,
             ))
-            .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
+            .child(row("Theme", "", self.choice("theme", &[
+                ("dark".to_string(), "Dark"),
+                ("light".to_string(), "Light"),
+                ("system".to_string(), "System"),
+                ("catppuccin-mocha".to_string(), "Catppuccin Mocha"),
+                ("catppuccin-macchiato".to_string(), "Catppuccin Macchiato"),
+                ("catppuccin-frappe".to_string(), "Catppuccin Frappé"),
+                ("catppuccin-latte".to_string(), "Catppuccin Latte"),
+            ], s.theme.clone(), |s, v| s.theme = v, cx), cx))
             .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
             .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
             .child(row(

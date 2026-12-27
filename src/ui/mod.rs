@@ -36,6 +36,9 @@ pub struct Pal {
     pub chip_active_fg: Hsla,
     /// youtube.com's green for the "Members only" label
     pub members: Hsla,
+    /// Background of text inputs and the search box
+    pub input_bg: Hsla,
+    pressed_bg: Hsla,
 }
 
 impl Global for Pal {}
@@ -44,7 +47,7 @@ impl Pal {
     /// A button while it's held down: a step past `hover`, like youtube.com's
     /// press feedback.
     pub fn pressed(&self) -> Hsla {
-        if self.dark { rgb(0x4a4a4a).into() } else { rgb(0xd4d4d4).into() }
+        self.pressed_bg
     }
 
     pub fn new(dark: bool, accent: u32) -> Self {
@@ -65,6 +68,8 @@ impl Pal {
                 chip_active_bg: rgb(0xf1f1f1).into(),
                 chip_active_fg: rgb(0x0f0f0f).into(),
                 members: rgb(0x2ba640).into(),
+                input_bg: rgb(0x121212).into(),
+                pressed_bg: rgb(0x4a4a4a).into(),
             }
         } else {
             Self {
@@ -83,8 +88,83 @@ impl Pal {
                 chip_active_bg: rgb(0x0f0f0f).into(),
                 chip_active_fg: rgb(0xffffff).into(),
                 members: rgb(0x2ba640).into(),
+                input_bg: rgb(0xffffff).into(),
+                pressed_bg: rgb(0xd4d4d4).into(),
             }
         }
+    }
+
+    /// Picks the palette for a saved theme setting; unknown names fall back to dark.
+    pub fn for_theme(theme: &str, system_dark: bool, accent: u32) -> Self {
+        if let Some(p) = Self::catppuccin(theme, accent) {
+            return p;
+        }
+        let dark = match theme {
+            "light" => false,
+            "system" => system_dark,
+            _ => true,
+        };
+        Self::new(dark, accent)
+    }
+
+    fn catppuccin(theme: &str, accent: u32) -> Option<Self> {
+        struct Flavor {
+            dark: bool,
+            base: u32,
+            mantle: u32,
+            surface0: u32,
+            surface1: u32,
+            surface2: u32,
+            text: u32,
+            subtext0: u32,
+            overlay1: u32,
+            blue: u32,
+            green: u32,
+        }
+        let f = match theme {
+            "catppuccin-mocha" => Flavor {
+                dark: true,
+                base: 0x1e1e2e, mantle: 0x181825, surface0: 0x313244, surface1: 0x45475a, surface2: 0x585b70,
+                text: 0xcdd6f4, subtext0: 0xa6adc8, overlay1: 0x7f849c, blue: 0x89b4fa, green: 0xa6e3a1,
+            },
+            "catppuccin-macchiato" => Flavor {
+                dark: true,
+                base: 0x24273a, mantle: 0x1e2030, surface0: 0x363a4f, surface1: 0x494d64, surface2: 0x5b6078,
+                text: 0xcad3f5, subtext0: 0xa5adcb, overlay1: 0x8087a2, blue: 0x8aadf4, green: 0xa6da95,
+            },
+            "catppuccin-frappe" => Flavor {
+                dark: true,
+                base: 0x303446, mantle: 0x292c3c, surface0: 0x414559, surface1: 0x51576d, surface2: 0x626880,
+                text: 0xc6d0f5, subtext0: 0xa5adce, overlay1: 0x838ba7, blue: 0x8caaee, green: 0xa6d189,
+            },
+            "catppuccin-latte" => Flavor {
+                dark: false,
+                base: 0xeff1f5, mantle: 0xe6e9ef, surface0: 0xccd0da, surface1: 0xbcc0cc, surface2: 0xacb0be,
+                text: 0x4c4f69, subtext0: 0x6c6f85, overlay1: 0x8c8fa1, blue: 0x1e66f5, green: 0x40a02b,
+            },
+            _ => return None,
+        };
+        // The dimmest text is `overlay1`, not `overlay0`: on Latte, overlay0 on base
+        // is 2.3:1 where the classic light theme's dimmest text is 3.2:1.
+        Some(Self {
+            dark: f.dark,
+            bg: rgb(f.base).into(),
+            surface: rgb(f.mantle).into(),
+            surface2: rgb(f.surface0).into(),
+            hover: rgb(f.surface1).into(),
+            border: rgb(f.surface1).into(),
+            text: rgb(f.text).into(),
+            text2: rgb(f.subtext0).into(),
+            text3: rgb(f.overlay1).into(),
+            accent: rgb(accent).into(),
+            link: rgb(f.blue).into(),
+            chip: rgb(f.surface0).into(),
+            chip_active_bg: rgb(f.text).into(),
+            chip_active_fg: rgb(f.base).into(),
+            members: rgb(f.green).into(),
+            input_bg: rgb(f.mantle).into(),
+            pressed_bg: rgb(f.surface2).into(),
+        })
     }
 }
 
@@ -102,12 +182,9 @@ pub fn ui_rem_size() -> Pixels {
 
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     let s = crate::store::settings_snapshot();
-    let dark = match s.theme.as_str() {
-        "light" => false,
-        "system" => window.as_ref().map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)).unwrap_or(true),
-        _ => true,
-    };
-    let p = Pal::new(dark, s.accent);
+    let system_dark = window.as_ref().map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)).unwrap_or(true);
+    let p = Pal::for_theme(&s.theme, system_dark, s.accent);
+    let dark = p.dark;
     cx.set_global(p);
     let rem = rem_size_for_scale(s.ui_scale);
     gpui_kit::component::Theme::change(
@@ -524,8 +601,48 @@ pub fn wordmark(cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::rem_size_for_scale;
-    use gpui_kit::px;
+    use super::{Pal, rem_size_for_scale};
+    use gpui_kit::{Hsla, px, rgb};
+
+    fn hsla(c: u32) -> Hsla {
+        rgb(c).into()
+    }
+
+    #[test]
+    fn catppuccin_themes_have_their_own_palettes() {
+        let mocha = Pal::for_theme("catppuccin-mocha", false, 0xff0033);
+        assert!(mocha.dark);
+        assert_eq!(mocha.bg, hsla(0x1e1e2e));
+        assert_eq!(mocha.text, hsla(0xcdd6f4));
+        assert_eq!(mocha.link, hsla(0x89b4fa));
+        assert_eq!(mocha.accent, hsla(0xff0033));
+
+        let macchiato = Pal::for_theme("catppuccin-macchiato", false, 0xff0033);
+        assert_eq!(macchiato.bg, hsla(0x24273a));
+        let frappe = Pal::for_theme("catppuccin-frappe", false, 0xff0033);
+        assert_eq!(frappe.bg, hsla(0x303446));
+
+        let latte = Pal::for_theme("catppuccin-latte", true, 0xff0033);
+        assert!(!latte.dark);
+        assert_eq!(latte.bg, hsla(0xeff1f5));
+        assert_eq!(latte.link, hsla(0x1e66f5));
+
+        // the dimmest text is overlay1 of each flavor (see `Pal::catppuccin`)
+        assert_eq!(mocha.text3, hsla(0x7f849c));
+        assert_eq!(macchiato.text3, hsla(0x8087a2));
+        assert_eq!(frappe.text3, hsla(0x838ba7));
+        assert_eq!(latte.text3, hsla(0x8c8fa1));
+        assert_eq!(latte.text2, hsla(0x6c6f85));
+    }
+
+    #[test]
+    fn classic_themes_and_system_follow_the_system_when_asked() {
+        assert!(Pal::for_theme("dark", false, 0xff0033).dark);
+        assert!(!Pal::for_theme("light", true, 0xff0033).dark);
+        assert!(!Pal::for_theme("system", false, 0xff0033).dark);
+        assert!(Pal::for_theme("system", true, 0xff0033).dark);
+        assert!(Pal::for_theme("unknown", false, 0xff0033).dark);
+    }
 
     #[test]
     fn rem_size_clamps_and_scales_base_16() {
