@@ -1745,7 +1745,7 @@ mod tests {
         let url = info.hls_url.clone().or_else(|| info.video.first().map(|f| f.url.clone())).expect("a stream url");
         let fam = http::family_of_url(&url);
         eprintln!("stream url bound to {fam:?}");
-        let r = crate::player::proxy::agent(&url).get(&url).header("User-Agent", http::BROWSER_UA).header("Range", "bytes=0-1023").call().expect("fetch");
+        let r = crate::player::proxy::agent(&url).expect("agent").get(&url).header("User-Agent", http::BROWSER_UA).header("Range", "bytes=0-1023").call().expect("fetch");
         eprintln!("fetch status {}", r.status());
         assert!(r.status().as_u16() < 400);
         if first.is_err() {

@@ -576,7 +576,11 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        if let Ok(mut r) = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).call() {
+        let agent = match agent(url) {
+            Ok(agent) => agent,
+            Err(e) => return write_proxy_error(conn, &e),
+        };
+        if let Ok(mut r) = agent.get(url).header("User-Agent", crate::api::http::BROWSER_UA).call() {
             if r.status().as_u16() < 400 {
                 if let Ok(body) = r.body_mut().with_config().limit(16 << 20).read_to_string() {
                     let body: Arc<str> = body.into();
@@ -743,11 +747,15 @@ fn serve_pass(conn: &mut TcpStream, url: &str, range: Option<(u64, Option<u64>)>
             return conn.flush();
         }
     }
-    let Some(r) = open_pass(url, range) else {
-        // Same fallback as for playlists: redirect the segment to mpv's
-        // libcurl instead of returning 502 when our agent cannot reach the CDN.
-        write!(conn, "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
-        return conn.flush();
+    let r = match open_pass(url, range) {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            // Same fallback as for playlists: redirect the segment to mpv's
+            // libcurl instead of returning 502 when our agent cannot reach the CDN.
+            write!(conn, "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+            return conn.flush();
+        }
+        Err(e) => return write_proxy_error(conn, &e),
     };
     relay_pass(conn, url, range, head_only, r)
 }
@@ -830,7 +838,7 @@ fn relay_pass(
         let offset = span.start.checked_add(sent)
             .ok_or_else(|| invalid_pass("media resume offset overflow"))?;
         let end = expected.map(|len| span.start + (len - 1));
-        let Some(r) = open_pass(url, Some((offset, end))) else { return Err(error) };
+        let Some(r) = open_pass(url, Some((offset, end))).map_err(|e| invalid_pass(&format!("{e:#}")))? else { return Err(error) };
         if let Some(tag) = etag.as_deref() {
             if r.headers().get("etag").is_some_and(|v| v.to_str().ok() != Some(tag)) {
                 return Err(invalid_pass("media ETag changed during resume"));
@@ -851,12 +859,13 @@ fn relay_pass(
 }
 
 /// Requests `url` (optionally a byte range), retrying a few times on errors.
-fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> Option<ureq::http::Response<ureq::Body>> {
+fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> anyhow::Result<Option<ureq::http::Response<ureq::Body>>> {
+    let agent = agent(url)?;
     for attempt in 0..3u64 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
-        let mut req = agent(url).get(url)
+        let mut req = agent.get(url)
             .header("User-Agent", crate::api::http::BROWSER_UA)
             .header("Accept-Encoding", "identity");
         let rg;
@@ -868,16 +877,16 @@ fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> Option<ureq::http:
             req = req.header("Range", &rg);
         }
         match req.call() {
-            Ok(r) if r.status().as_u16() < 400 => return Some(r),
+            Ok(r) if r.status().as_u16() < 400 => return Ok(Some(r)),
             _ => continue,
         }
     }
-    None
+    Ok(None)
 }
 
 /// The agent to fetch `url` with: over the address family a googlevideo URL was
 /// handed out to (it only plays from that address), else the current one.
-pub(crate) fn agent(url: &str) -> ureq::Agent {
+pub(crate) fn agent(url: &str) -> anyhow::Result<ureq::Agent> {
     static AGENT: crate::api::http::NetworkAgent = crate::api::http::NetworkAgent::new();
     let settings = crate::store::settings_snapshot();
     let family = crate::api::http::family_of_url(url)
@@ -895,18 +904,34 @@ pub(crate) fn agent(url: &str) -> ureq::Agent {
 }
 
 /// Learns the total size with a 1-byte request when the API didn't provide it.
-fn probe_len(url: &str) -> Option<u64> {
-    let r = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).header("Range", "bytes=0-0").call().ok()?;
-    let cr = r.headers().get("content-range")?.to_str().ok()?.to_string();
-    cr.rsplit('/').next()?.trim().parse().ok()
+fn probe_len(url: &str) -> anyhow::Result<Option<u64>> {
+    let Some(r) = agent(url)?.get(url).header("User-Agent", crate::api::http::BROWSER_UA).header("Range", "bytes=0-0").call().ok() else {
+        return Ok(None);
+    };
+    let Some(cr) = r.headers().get("content-range").and_then(|v| v.to_str().ok()) else {
+        return Ok(None);
+    };
+    Ok(cr.rsplit('/').next().and_then(|v| v.trim().parse().ok()))
 }
 
-fn fetch_range(url: &str, start: u64, end: u64) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    agent(url)
+fn fetch_range(url: &str, start: u64, end: u64) -> anyhow::Result<ureq::http::Response<ureq::Body>> {
+    Ok(agent(url)?
         .get(url)
         .header("User-Agent", crate::api::http::BROWSER_UA)
         .header("Range", &format!("bytes={start}-{end}"))
-        .call()
+        .call()?)
+}
+
+/// Reports an agent build failure (an invalid proxy setting) as a normal 502
+/// response instead of falling back to a direct connection.
+fn write_proxy_error(conn: &mut TcpStream, error: &anyhow::Error) -> std::io::Result<()> {
+    let message = format!("{error:#}");
+    write!(
+        conn,
+        "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{message}",
+        message.len()
+    )?;
+    conn.flush()
 }
 
 fn serve(mut conn: TcpStream) -> std::io::Result<()> {
@@ -979,7 +1004,13 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
     };
     let cached = super::shorts_preload::cached(&url);
     if len.is_none() {
-        len = cached.as_ref().map(|m| m.total).or_else(|| probe_len(&url));
+        len = match cached.as_ref().map(|m| m.total) {
+            Some(l) => Some(l),
+            None => match probe_len(&url) {
+                Ok(l) => l,
+                Err(e) => return write_proxy_error(&mut conn, &e),
+            },
+        };
         if let (Some(id), Some(l)) = (id, len) {
             p.table.lock().set_len(id, l);
         }
@@ -1195,7 +1226,7 @@ pub(super) fn prefetch_opening(
                         continue;
                     }
                     std::thread::spawn(move || {
-                        let body = open_pass(&media, None).map(|r| Slot::Segment(Box::new(r)));
+                        let body = open_pass(&media, None).ok().flatten().map(|r| Slot::Segment(Box::new(r)));
                         finish(generation, &media, body);
                     });
                 }
@@ -1312,11 +1343,12 @@ fn fetch_text(url: &str) -> Option<Arc<str>> {
 }
 
 fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    let agent = agent(url).ok()?;
     for attempt in 0..3u64 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
         }
-        let Ok(mut r) = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).call() else { continue };
+        let Ok(mut r) = agent.get(url).header("User-Agent", crate::api::http::BROWSER_UA).call() else { continue };
         if r.status().as_u16() >= 400 {
             continue;
         }
