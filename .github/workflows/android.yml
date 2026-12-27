@@ -58,7 +58,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           ./gradlew assembleRelease --no-daemon
-          version=$(grep -m1 'versionName' app/build.gradle.kts | cut -d'"' -f2)
+          version=$(grep -m1 '^[[:space:]]*versionName = ' app/build.gradle.kts | cut -d'"' -f2)
           mkdir -p ../../dist
           apk=$(find app/build/outputs/apk/release -name "*.apk" | head -n1)
           cp "$apk" "../../dist/StreamTube-Android-${version}.apk"
