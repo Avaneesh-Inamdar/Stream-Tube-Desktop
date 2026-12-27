@@ -71,16 +71,18 @@ class LogicTest {
 
     @Test fun recommendedVideoKeepsTheCurrentOneForPrevious() {
         fun v(id: String) = VideoItem(id, id)
-        val current = v("a")
-        val related = listOf(v("b"), v("c"), v("b"))
-        val next = PlayerState(current = current, queue = listOf(current), queueIndex = 0).withRecommended(v("b"), related)
-        assertEquals(listOf("a", "b", "c"), next.queue.map { it.id })
-        assertEquals(1, next.queueIndex)
-        assertTrue(next.hasPrevious)
-        val direct = PlayerState(current = current).withRecommended(v("c"), related)
-        assertEquals(1, direct.queueIndex)
-        assertEquals("c", direct.queue[direct.queueIndex].id)
-        assertTrue(direct.hasPrevious)
+        val a = PlayerState(current = v("a"), queue = listOf(v("a")), queueIndex = 0)
+        val b = a.withRecommended(v("b"))
+        assertEquals(listOf("a", "b"), b.queue.map { it.id })
+        assertEquals(1, b.queueIndex)
+        assertTrue(b.hasPrevious)
+        // a second pick keeps the whole way back, and nothing is queued after it: autoplay decides what follows
+        val c = b.copy(current = v("b")).withRecommended(v("c"))
+        assertEquals(listOf("a", "b", "c"), c.queue.map { it.id })
+        assertEquals(c.queue.lastIndex, c.queueIndex)
+        // picking an earlier video again moves it instead of repeating it
+        assertEquals(listOf("b", "c", "a"), c.copy(current = v("c")).withRecommended(v("a")).queue.map { it.id })
+        assertEquals(listOf("a", "b"), PlayerState(current = v("a")).withRecommended(v("b")).queue.map { it.id })
     }
 
     @Test fun downloadNamesFitTheFileSystem() {

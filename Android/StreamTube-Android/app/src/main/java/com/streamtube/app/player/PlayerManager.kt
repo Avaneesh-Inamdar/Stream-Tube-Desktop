@@ -97,15 +97,14 @@ data class PlayerState(
 
     val upNext: VideoItem? get() = queue.getOrNull(queueIndex + 1) ?: details?.related?.filterIsInstance<VideoItem>()?.firstOrNull { !it.isLive }
 
-    /** Queue for a video picked from the current video's recommendations: the current one stays right before it. */
-    fun withRecommended(video: VideoItem, related: List<VideoItem>): PlayerState {
-        val q = ArrayList<VideoItem>()
-        val seen = HashSet<String>()
-        fun add(v: VideoItem) { if (seen.add(v.id)) q += v }
-        current?.let(::add)
-        add(video)
-        related.forEach(::add)
-        return copy(queue = q, queueIndex = q.indexOfFirst { it.id == video.id }.coerceAtLeast(0), queueTitle = null)
+    /**
+     * Queue for a video picked from the current video's recommendations: what played before stays
+     * ahead of it. It goes last, so Up next still counts down and follows the autoplay setting.
+     */
+    fun withRecommended(video: VideoItem): PlayerState {
+        val before = queue.take(queueIndex + 1).ifEmpty { listOfNotNull(current) }
+        val q = before.filterNot { it.id == video.id } + video
+        return copy(queue = q, queueIndex = q.lastIndex, queueTitle = null)
     }
 }
 
@@ -261,8 +260,8 @@ class PlayerManager(
     }
 
     /** Plays a video from the current video's recommendations, keeping the current video for Previous. */
-    fun playRecommended(video: VideoItem, related: List<VideoItem> = emptyList()) {
-        _state.update { it.withRecommended(video, related) }
+    fun playRecommended(video: VideoItem) {
+        _state.update { it.withRecommended(video) }
         load(video, null)
     }
 
