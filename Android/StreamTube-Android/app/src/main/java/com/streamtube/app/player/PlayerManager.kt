@@ -96,6 +96,17 @@ data class PlayerState(
     }
 
     val upNext: VideoItem? get() = queue.getOrNull(queueIndex + 1) ?: details?.related?.filterIsInstance<VideoItem>()?.firstOrNull { !it.isLive }
+
+    /** Queue for a video picked from the current video's recommendations: the current one stays right before it. */
+    fun withRecommended(video: VideoItem, related: List<VideoItem>): PlayerState {
+        val q = ArrayList<VideoItem>()
+        val seen = HashSet<String>()
+        fun add(v: VideoItem) { if (seen.add(v.id)) q += v }
+        current?.let(::add)
+        add(video)
+        related.forEach(::add)
+        return copy(queue = q, queueIndex = q.indexOfFirst { it.id == video.id }.coerceAtLeast(0), queueTitle = null)
+    }
 }
 
 @Immutable
@@ -247,6 +258,12 @@ class PlayerManager(
         val index = q.indexOfFirst { it.id == video.id }.coerceAtLeast(0)
         _state.update { it.copy(queue = q, queueIndex = index, queueTitle = if (queue != null) queueTitle else null) }
         load(video, startMs)
+    }
+
+    /** Plays a video from the current video's recommendations, keeping the current video for Previous. */
+    fun playRecommended(video: VideoItem, related: List<VideoItem> = emptyList()) {
+        _state.update { it.withRecommended(video, related) }
+        load(video, null)
     }
 
     fun playQueueIndex(index: Int) {

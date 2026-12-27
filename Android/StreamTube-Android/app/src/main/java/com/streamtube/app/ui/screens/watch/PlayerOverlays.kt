@@ -172,7 +172,7 @@ fun MoreVideosShelf(related: List<VideoItem>, onPlay: (VideoItem) -> Unit, onClo
 /** Opens what an end screen card points to. */
 fun EndScreenElement.open(manager: PlayerManager, actions: com.streamtube.app.ui.AppActions, leaveFullscreen: () -> Unit) {
     when (val t = target) {
-        is EndScreenTarget.Video -> manager.play(VideoItem(t.id, title))
+        is EndScreenTarget.Video -> manager.playRecommended(VideoItem(t.id, title))
         is EndScreenTarget.Playlist -> { leaveFullscreen(); actions.openPlaylist("https://www.youtube.com/playlist?list=${t.id}") }
         is EndScreenTarget.Channel -> { leaveFullscreen(); actions.openChannel("https://www.youtube.com/channel/${t.id}", title) }
     }

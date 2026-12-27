@@ -275,7 +275,11 @@ fun WatchDetails(
         }
         if (!settings.hideRelated) {
             if (d == null && state.error == null) items(3) { VideoCardSkeleton() }
-            items(related, key = { "r" + it.id }) { r -> VideoCard(r, Modifier.animateItem()) }
+            items(related, key = { "r" + it.id }) { r ->
+                // Clicking a recommendation keeps this video as the previous entry, so Previous returns here.
+                val queue = remember(v.id, r.id, related) { PlayerState(current = v).withRecommended(r, related).queue }
+                VideoCard(r, Modifier.animateItem(), queue = queue)
+            }
         }
     }
 }

@@ -69,6 +69,20 @@ class LogicTest {
         assertEquals("e", s.withQueued(v("e"), next = false).queue.last().id)
     }
 
+    @Test fun recommendedVideoKeepsTheCurrentOneForPrevious() {
+        fun v(id: String) = VideoItem(id, id)
+        val current = v("a")
+        val related = listOf(v("b"), v("c"), v("b"))
+        val next = PlayerState(current = current, queue = listOf(current), queueIndex = 0).withRecommended(v("b"), related)
+        assertEquals(listOf("a", "b", "c"), next.queue.map { it.id })
+        assertEquals(1, next.queueIndex)
+        assertTrue(next.hasPrevious)
+        val direct = PlayerState(current = current).withRecommended(v("c"), related)
+        assertEquals(1, direct.queueIndex)
+        assertEquals("c", direct.queue[direct.queueIndex].id)
+        assertTrue(direct.hasPrevious)
+    }
+
     @Test fun downloadNamesFitTheFileSystem() {
         assertEquals("a_b", DownloadRepository.sanitize("a/b"))
         assertEquals("video", DownloadRepository.sanitize("  "))

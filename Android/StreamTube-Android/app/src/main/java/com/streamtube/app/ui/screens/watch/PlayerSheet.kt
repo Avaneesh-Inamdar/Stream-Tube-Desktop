@@ -549,7 +549,7 @@ fun PlayerSheet(
                         exit = androidx.compose.animation.slideOutVertically { it } + fadeOut(),
                     ) {
                         val related = state.details?.related.orEmpty().filterIsInstance<com.streamtube.app.data.model.VideoItem>().filter { !it.isShort }
-                        MoreVideosShelf(related, onPlay = { v -> moreVideos = false; manager.play(v) }, onClose = { moreVideos = false })
+                        MoreVideosShelf(related, onPlay = { v -> moreVideos = false; manager.playRecommended(v, related) }, onClose = { moreVideos = false })
                     }
                 }
                 // Fullscreen: chapters, comments and the rest open beside the video, as on YouTube.
