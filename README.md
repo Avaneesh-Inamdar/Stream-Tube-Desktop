@@ -28,6 +28,11 @@
   <img src="docs/screenshots/home.png" alt="Home feed" width="900">
 </p>
 
+> [!IMPORTANT]
+> **Not affiliated with Google or YouTube.** Stream Tube is an independent, unofficial project. It isn't
+> affiliated with, endorsed by or connected to Google LLC or YouTube in any way. "Google" and "YouTube" are
+> trademarks of Google LLC and are used here only to say what the app works with.
+
 ## Why
 
 I wanted YouTube on my desktop without keeping a browser tab open, and without the
@@ -357,8 +362,6 @@ Stream Tube leans on a lot of other people's work:
 
 Thanks also to everyone who has sent fixes and features; each release's notes name
 who did what, and the full list is on the [contributors page](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/graphs/contributors).
-
-It's an independent project and isn't affiliated with or endorsed by YouTube or Google.
 
 ## License
 
