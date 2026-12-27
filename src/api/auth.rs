@@ -725,8 +725,18 @@ fn plan_account_switch(previous: Option<&AccountSubscriptions>, account: &str, c
     match previous {
         Some(prev) if prev.account != account => {
             remove = prev.channels.iter().filter(|c| !current.contains(c) && !prev.local.contains(c)).cloned().collect();
+            // YouTube can return an empty or partial list mid-switch; losing more
+            // than half of the previous account's channels is taken as that glitch
+            if current.is_empty() || remove.len() * 2 > prev.channels.len() {
+                remove.clear();
+                for c in &prev.channels {
+                    if !channels.contains(c) {
+                        channels.push(c.clone());
+                    }
+                }
+            }
             // the local list's own channels: not added by the previous account's sync
-            local = current.iter().filter(|c| subscribed(c) && (!prev.channels.contains(c) || prev.local.contains(c))).cloned().collect();
+            local = channels.iter().filter(|c| subscribed(c) && (!prev.channels.contains(c) || prev.local.contains(c))).cloned().collect();
         }
         // the same account: keep what it followed before (the list YouTube
         // returns may not hold every channel) as long as it's still subscribed
@@ -759,7 +769,7 @@ pub fn sync_subscriptions() -> Result<(usize, usize)> {
             eprintln!("[subs] {} from the account, {} of the previous account's removed", ids.len(), remove.len());
         }
         for id in &remove {
-            crate::store::unsubscribe(id);
+            crate::store::unsubscribe_from_sync(id);
         }
         removed = remove.len();
         save_account_subscriptions(&record);
@@ -1037,9 +1047,45 @@ mod account_switch_tests {
     #[test]
     fn another_account_takes_the_previous_accounts_channels_away() {
         let prev = AccountSubscriptions { account: "@old".into(), channels: ids(&["UCa", "UCb", "UCshared"]), local: vec![] };
-        let (remove, record) = plan_account_switch(Some(&prev), "@new", &ids(&["UCshared", "UCc"]), &none);
+        let (remove, record) = plan_account_switch(Some(&prev), "@new", &ids(&["UCshared", "UCb", "UCc"]), &none);
+        assert_eq!(remove, ids(&["UCa"]));
+        assert_eq!(record, AccountSubscriptions { account: "@new".into(), channels: ids(&["UCshared", "UCb", "UCc"]), local: vec![] });
+    }
+
+    #[test]
+    fn an_empty_fetched_list_removes_nothing() {
+        let prev = AccountSubscriptions { account: "@old".into(), channels: ids(&["UCa", "UCb"]), local: vec![] };
+        let (remove, record) = plan_account_switch(Some(&prev), "@new", &[], &none);
+        assert!(remove.is_empty());
+        assert_eq!(record.channels, ids(&["UCa", "UCb"]));
+    }
+
+    #[test]
+    fn a_list_missing_most_previous_channels_removes_nothing() {
+        let prev = AccountSubscriptions { account: "@old".into(), channels: ids(&["UCa", "UCb", "UCc", "UCd"]), local: vec![] };
+        let (remove, record) = plan_account_switch(Some(&prev), "@new", &ids(&["UCa"]), &none);
+        assert!(remove.is_empty());
+        assert_eq!(record.channels, ids(&["UCa", "UCb", "UCc", "UCd"]));
+    }
+
+    #[test]
+    fn a_complete_list_from_another_account_still_removes_its_old_channels() {
+        let prev = AccountSubscriptions { account: "@old".into(), channels: ids(&["UCa", "UCb", "UCc", "UCd"]), local: vec![] };
+        let (remove, record) = plan_account_switch(Some(&prev), "@new", &ids(&["UCc", "UCd", "UCe"]), &none);
         assert_eq!(remove, ids(&["UCa", "UCb"]));
-        assert_eq!(record, AccountSubscriptions { account: "@new".into(), channels: ids(&["UCshared", "UCc"]), local: vec![] });
+        assert_eq!(record.channels, ids(&["UCc", "UCd", "UCe"]));
+    }
+
+    #[test]
+    fn sync_removal_keeps_profile_memberships() {
+        let cid = "UCsyncguardtest000000000";
+        crate::store::subscribe(cid, "Sync guard test", None);
+        let pid = crate::store::create_profile("Sync guard folder", 0x3ea6ff);
+        crate::store::set_profile_channel(pid, cid, true);
+        crate::store::unsubscribe_from_sync(cid);
+        assert!(!crate::store::is_subscribed(cid));
+        let profile = crate::store::profiles().into_iter().find(|p| p.id == pid).unwrap();
+        assert!(profile.channels.contains(&cid.to_string()));
     }
 
     #[test]

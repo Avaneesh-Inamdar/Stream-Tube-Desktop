@@ -884,6 +884,15 @@ pub fn unsubscribe(channel_id: &str) {
     bump_generation();
 }
 
+/// Drops a channel an account no longer follows. Its profile memberships stay,
+/// so re-adding the channel brings its folders back.
+pub fn unsubscribe_from_sync(channel_id: &str) {
+    let conn = db().lock();
+    let _ = conn.execute("DELETE FROM subscriptions WHERE channel_id=?1", [channel_id]);
+    let _ = conn.execute("DELETE FROM feed_cache WHERE channel_id=?1", [channel_id]);
+    bump_generation();
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub id: i64,
