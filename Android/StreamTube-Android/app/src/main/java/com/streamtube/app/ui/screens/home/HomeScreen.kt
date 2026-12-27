@@ -71,6 +71,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -136,6 +138,24 @@ class HomeViewModel(private val c: AppContainer) : ViewModel() {
         c.db, c.account,
         search = { q -> c.youtube.search(q, SearchFilter.Videos).items },
     )
+
+    init {
+        viewModelScope.launch {
+            combine(c.account.web, c.account.webPageId) { w, pid -> w?.name to pid }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    val pager = pagers[HomeTab.ForYou]
+                    if (pager?.state?.value?.loaded == true) pager.load(refresh = true)
+                }
+        }
+        viewModelScope.launch {
+            c.accountSync.results.collect {
+                val pager = pagers[HomeTab.ForYou]
+                if (pager?.state?.value?.loaded == true) pager.load(refresh = true)
+            }
+        }
+    }
 
     /**
      * Rebuilds "All" when something new was watched since it was built (like YouTube's Home after

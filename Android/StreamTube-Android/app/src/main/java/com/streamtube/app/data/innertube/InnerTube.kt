@@ -22,7 +22,7 @@ sealed interface InnerTubeAuth {
     data class Bearer(val token: String) : InnerTubeAuth
 
     /** youtube.com's own session cookies, from the in-app browser sign-in. */
-    data class Cookies(val cookies: Map<String, String>, val pageId: String?) : InnerTubeAuth
+    data class Cookies(val cookies: Map<String, String>, val pageId: String?, val sessionIndex: Int = 0) : InnerTubeAuth
 }
 
 /** YouTube's internal API, as youtube.com and the TV app call it (port of the desktop app's innertube.rs). */
@@ -30,7 +30,10 @@ object InnerTube {
     const val WEB_VERSION = "2.20251120.01.00"
     const val TV_VERSION = "7.20251120.13.00"
     const val TV_UA = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
-    private const val ORIGIN = "https://www.youtube.com"
+    internal const val ORIGIN = "https://www.youtube.com"
+
+    fun isValidPageId(id: String?): Boolean =
+        !id.isNullOrEmpty() && id.length <= 32 && id.all { it in '0'..'9' }
 
     enum class Client(val clientName: String, val id: String, val version: String, val userAgent: String) {
         WEB("WEB", "1", WEB_VERSION, Http.BROWSER_UA),
@@ -78,10 +81,9 @@ object InnerTube {
                         sapisidHash(auth.cookies)?.let { header("Authorization", it) }
                         header("X-Origin", ORIGIN)
                         header("Referer", "$ORIGIN/")
-                        header("X-Goog-AuthUser", "0")
+                        header("X-Goog-AuthUser", auth.sessionIndex.coerceAtLeast(0).toString())
                         header("X-Youtube-Bootstrap-Logged-In", "true")
-                        auth.pageId?.takeIf { id -> id.isNotEmpty() && id.length <= 32 && id.all(Char::isDigit) }
-                            ?.let { header("X-Goog-PageId", it) }
+                        auth.pageId?.takeIf { isValidPageId(it) }?.let { header("X-Goog-PageId", it) }
                     }
                     null -> Unit
                 }

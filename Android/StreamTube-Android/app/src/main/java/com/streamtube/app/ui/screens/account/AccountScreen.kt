@@ -29,11 +29,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SwitchAccount
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,11 +63,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.streamtube.app.data.account.AccountInfo
 import com.streamtube.app.data.account.DeviceCode
 import com.streamtube.app.data.account.PollResult
+import com.streamtube.app.data.account.WebChannel
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.components.AppLogo
@@ -83,10 +87,33 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val web by c.account.web.collectAsState()
+    val webPageId by c.account.webPageId.collectAsState()
     val tv by c.account.tv.collectAsState()
     var code by remember { mutableStateOf<DeviceCode?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
+    var showChannelPicker by remember { mutableStateOf(false) }
+    var channels by remember { mutableStateOf<List<WebChannel>>(emptyList()) }
+    var channelsLoading by remember { mutableStateOf(false) }
+    var channelsError by remember { mutableStateOf<String?>(null) }
+    var switchingChannel by remember { mutableStateOf(false) }
+
+    fun loadChannels() {
+        showChannelPicker = true
+        channelsLoading = true
+        channelsError = null
+        scope.launch {
+            runCatching { c.account.listWebChannels() }
+                .onSuccess {
+                    channels = it
+                    channelsLoading = false
+                }
+                .onFailure {
+                    channelsError = describe(it)
+                    channelsLoading = false
+                }
+        }
+    }
 
     fun startCode() {
         if (busy) return
@@ -109,11 +136,12 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
                         CodeSignIn(dc, onCancel = { code = null }, onApproved = { a ->
                             code = null
                             actions.toast("Signed in as ${a.name}")
+                            scope.launch { c.accountSync.sync(replace = true) }
                         }, onRestart = { code = null; startCode() })
                     }
                     1 -> SignedIn(
-                        web, tv,
-                        onWebSignIn = onWebSignIn, onCode = ::startCode, busy = busy,
+                        web, webPageId, tv,
+                        onWebSignIn = onWebSignIn, onSwitchChannel = ::loadChannels, onCode = ::startCode, busy = busy,
                         onImport = { scope.launch { if (c.accountSync.sync() == null) actions.toast("Not signed in") } },
                         onDisconnectWeb = { scope.launch { c.account.disconnectWeb(); actions.toast("Google session removed") } },
                         onSignOutTv = { scope.launch { c.account.signOutTv(); actions.toast("Signed out") } },
@@ -123,6 +151,80 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
                 }
             }
         }
+    }
+    if (showChannelPicker) {
+        AlertDialog(
+            onDismissRequest = { if (!switchingChannel) showChannelPicker = false },
+            title = { Text("Choose a channel") },
+            text = {
+                when {
+                    channelsLoading || switchingChannel -> Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                    channelsError != null -> Column {
+                        Text(channelsError!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = ::loadChannels) { Text("Retry") }
+                    }
+                    else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        channels.forEach { ch ->
+                            val selected = ch.pageId == webPageId
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(enabled = !switchingChannel) {
+                                    if (selected) {
+                                        showChannelPicker = false
+                                        return@clickable
+                                    }
+                                    switchingChannel = true
+                                    scope.launch {
+                                        runCatching { c.account.switchWebChannel(ch) }
+                                            .onSuccess { info ->
+                                                switchingChannel = false
+                                                showChannelPicker = false
+                                                actions.toast("Switched to ${info.name}")
+                                                scope.launch { c.accountSync.sync(replace = true) }
+                                            }
+                                            .onFailure { e ->
+                                                switchingChannel = false
+                                                actions.toast(describe(e))
+                                            }
+                                    }
+                                }.padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Avatar(ch.avatar, 40.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(ch.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        channelSubtitle(ch),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (selected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(Icons.Filled.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                        if (channels.size <= 1) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "No other channels or brand accounts found on this Google account.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !switchingChannel, onClick = { showChannelPicker = false }) { Text("Close") }
+            },
+        )
     }
     if (confirmSignOut) {
         AlertDialog(
@@ -260,7 +362,7 @@ private fun copy(context: Context, text: String) {
 
 @Composable
 private fun SignedIn(
-    web: AccountInfo?, tv: AccountInfo?, onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean,
+    web: AccountInfo?, webPageId: String?, tv: AccountInfo?, onWebSignIn: () -> Unit, onSwitchChannel: () -> Unit, onCode: () -> Unit, busy: Boolean,
     onImport: () -> Unit, onDisconnectWeb: () -> Unit, onSignOutTv: () -> Unit, onSignOutAll: () -> Unit,
 ) {
     val main = web ?: tv ?: return
@@ -279,6 +381,13 @@ private fun SignedIn(
             if (web != null) "Connected · comments, replies and comment likes" else "Needed to comment and reply",
             action = if (web != null) "Remove" else "Sign in", onAction = if (web != null) onDisconnectWeb else onWebSignIn,
         )
+        if (web != null) {
+            SessionRow(
+                Icons.Outlined.SwitchAccount, "Channel",
+                if (webPageId != null) "${web.name} · Brand account" else "${web.name} · Main account",
+                action = "Switch", onAction = onSwitchChannel,
+            )
+        }
         SessionRow(
             Icons.Outlined.Tv, "TV sign-in",
             if (tv != null) "Connected · likes, subscriptions and your home feed" else "Optional · used for your home feed and likes",
