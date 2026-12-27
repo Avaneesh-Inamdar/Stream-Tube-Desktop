@@ -189,6 +189,8 @@ pub struct HomePage {
 
 #[derive(PartialEq)]
 enum FeedRow {
+    /// "Continue watching": the video left part way, above the feed
+    Continue { gap: Pixels },
     Cards { indices: Vec<usize>, gap: Pixels },
     Shorts { indices: Vec<usize>, gap: Pixels },
     Loading { gap: Pixels },
@@ -245,8 +247,75 @@ fn feed_rows(items: &[Item], settings: &store::Settings, columns: usize, width: 
     rows
 }
 
-fn render_feed_row(row: &FeedRow, items: &[Item], card_width: Pixels, cx: &mut App) -> AnyElement {
+/// The "Continue watching" card: the video as a wide row, how far it got, and a
+/// button that picks it up where it stopped. The x hides it until another video
+/// is left part way.
+fn continue_card(entry: &store::HistoryEntry, gap: Pixels, cx: &mut App) -> AnyElement {
+    let p = pal(cx);
+    let v = entry.video.clone();
+    let fraction = if entry.duration > 0.0 { (entry.progress / entry.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let at = crate::api::json::format_duration(entry.progress as u64);
+    let total = (entry.duration > 0.0).then(|| crate::api::json::format_duration(entry.duration as u64));
+    let route = crate::ui::app::Route::Watch { id: v.id.clone(), playlist: None, start: Some(entry.progress) };
+    let dismissed_id = v.id.clone();
+    div()
+        .pb(gap)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .bg(p.surface)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon("history").size_5().text_color(p.accent))
+                        .child(section_title(t("Continue watching"), cx))
+                        .child(div().flex_1())
+                        .child(icon_button("continue-hide", "x", cx).on_click(move |_, _, cx| {
+                            store::kv_set("continue_dismissed", &dismissed_id);
+                            cx.refresh_windows();
+                        })),
+                )
+                .child(video_row(&v, px(320.), cx))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .child(
+                            pill("continue-play", Some("play"), "Continue", cx)
+                                .bg(p.accent)
+                                .text_color(white())
+                                .on_click(move |_, window, cx| crate::ui::app::navigate(route.clone(), window, cx)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .h(px(4.))
+                                .rounded_full()
+                                .bg(p.chip)
+                                .child(div().h_full().rounded_full().w(relative(fraction)).bg(p.accent)),
+                        )
+                        .child(div().flex_none().text_sm().text_color(p.text2).child(match total {
+                            Some(total) => format!("{at} / {total}"),
+                            None => at,
+                        })),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_feed_row(row: &FeedRow, items: &[Item], card_width: Pixels, cont: Option<&store::HistoryEntry>, cx: &mut App) -> AnyElement {
     match row {
+        FeedRow::Continue { gap } => match cont {
+            Some(entry) => continue_card(entry, *gap, cx),
+            None => div().into_any_element(),
+        },
         FeedRow::Cards { indices, gap } => grid(
             indices.iter().map(|&index| grid_item(&items[index], card_width, true, cx)).collect(),
             card_width,
@@ -606,6 +675,11 @@ impl Render for HomePage {
             Load::Ready(items) => {
                 let items = items.clone();
                 let mut rows = feed_rows(&items, &s, columns, width, rem, cx);
+                // the video left part way goes first on the main feed
+                let cont = if self.chip == 0 { store::continue_watching().map(Arc::new) } else { None };
+                if cont.is_some() && !rows.is_empty() {
+                    rows.insert(0, FeedRow::Continue { gap: rem * 2.0 });
+                }
                 if rows.is_empty() && self.continuation.is_none() {
                     message(empty_state("tv", "Nothing here yet", "", cx).into_any_element())
                 } else {
@@ -623,7 +697,7 @@ impl Render for HomePage {
                         cx.notify();
                     }
                     let rows = self.rows.clone();
-                    list(self.scroll.clone(), move |index, _, cx| render_feed_row(&rows[index], &items, card_width, cx))
+                    list(self.scroll.clone(), move |index, _, cx| render_feed_row(&rows[index], &items, card_width, cont.as_deref(), cx))
                         .absolute().inset_0().px_6().pt_2().into_any_element()
                 }
             }
