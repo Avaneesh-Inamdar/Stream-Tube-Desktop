@@ -399,6 +399,7 @@ private fun captionItems(s: AppSettings, e: SettingsEnv): List<PrefItem> = listO
     PrefItem.Toggle("Captions on by default", "Captions turn on when a video has them", "Turn captions on from the player", s.captionsByDefault) { e.set(K.captionsByDefault, it) },
     PrefItem.Choice("Preferred language", LANGUAGES.map { if (it.first.isEmpty()) "Same as the app" else it.second }, idx(LANGUAGES, s.captionLanguage), description = "Used when captions turn on automatically. Auto-generated captions are used if no others exist.") { e.set(K.captionLanguage, LANGUAGES[it].first) },
     floatChoice("Caption size", CAPTION_SIZES, s.captionScale, { if (it == 1f) "100% (default)" else "${(it * 100).toInt()}%" }) { e.set(K.captionScale, it) },
+    PrefItem.Choice("Caption alignment", CAPTION_ALIGNS.map { it.replaceFirstChar(Char::uppercase) }, CAPTION_ALIGNS.indexOf(s.captionAlign).coerceAtLeast(0), description = "Where captions sit on the video.") { e.set(K.captionAlign, CAPTION_ALIGNS[it]) },
     PrefItem.Toggle("Caption background", "Captions sit on a dark box", "Captions have an outline and no box", s.captionBackground) { e.set(K.captionBackground, it) },
     PrefItem.Custom("Preview", "") { CaptionPreview(s) },
 )
@@ -625,15 +626,25 @@ internal fun UpdateStatusRow(state: com.streamtube.app.data.update.UpdateState, 
 
 @Composable
 private fun CaptionPreview(s: AppSettings) {
+    val align = com.streamtube.app.ui.screens.watch.normalizeCaptionAlign(s.captionAlign)
     Box(
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().height(120.dp).clip(RoundedCornerShape(12.dp))
             .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF3A4A5A), Color(0xFF1B2530)))),
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = when (align) {
+            "left" -> Alignment.BottomStart
+            "right" -> Alignment.BottomEnd
+            else -> Alignment.BottomCenter
+        },
     ) {
         Text(
             "Captions look like this",
             color = Color.White,
             fontSize = MaterialTheme.typography.bodyLarge.fontSize * s.captionScale,
+            textAlign = when (align) {
+                "left" -> androidx.compose.ui.text.style.TextAlign.Start
+                "right" -> androidx.compose.ui.text.style.TextAlign.End
+                else -> androidx.compose.ui.text.style.TextAlign.Center
+            },
             style = if (s.captionBackground) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyLarge.copy(
                 shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f),
             ),
@@ -920,6 +931,7 @@ suspend fun importSubscriptions(c: AppContainer, context: Context, uri: Uri): St
 private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 private val HOLD_SPEEDS = listOf(1.5f, 2f, 2.5f, 3f, 4f)
 private val CAPTION_SIZES = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+private val CAPTION_ALIGNS = listOf("left", "center", "right")
 
 /** A choice between fixed numbers; a stored value between two steps selects the nearest. */
 private fun floatChoice(

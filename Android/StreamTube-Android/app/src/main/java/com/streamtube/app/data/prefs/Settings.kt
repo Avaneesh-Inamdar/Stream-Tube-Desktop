@@ -112,6 +112,7 @@ data class AppSettings(
     val captionLanguage: String = "",
     val captionScale: Float = 1f,
     val captionBackground: Boolean = true,
+    val captionAlign: String = "center",
     val seekbarThumbnails: Boolean = true,
     val progressWhenHidden: Boolean = true,
     val seekbarChapters: Boolean = true,
@@ -214,6 +215,7 @@ object K {
     val captionLanguage = stringPreferencesKey("caption_language")
     val captionScale = floatPreferencesKey("caption_scale")
     val captionBackground = booleanPreferencesKey("caption_background")
+    val captionAlign = stringPreferencesKey("caption_align")
     val seekbarThumbnails = booleanPreferencesKey("seekbar_thumbnails")
     val progressWhenHidden = booleanPreferencesKey("progress_when_hidden")
     val seekbarChapters = booleanPreferencesKey("seekbar_chapters")
@@ -321,6 +323,7 @@ fun Preferences.toSettings(): AppSettings {
         captionLanguage = this[K.captionLanguage] ?: d.captionLanguage,
         captionScale = this[K.captionScale] ?: d.captionScale,
         captionBackground = this[K.captionBackground] ?: d.captionBackground,
+        captionAlign = this[K.captionAlign] ?: d.captionAlign,
         seekbarThumbnails = this[K.seekbarThumbnails] ?: d.seekbarThumbnails,
         progressWhenHidden = this[K.progressWhenHidden] ?: d.progressWhenHidden,
         seekbarChapters = this[K.seekbarChapters] ?: d.seekbarChapters,

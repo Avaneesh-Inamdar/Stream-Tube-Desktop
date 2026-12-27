@@ -534,7 +534,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
             }
         }
     ) {
-        if (active) VideoSurface(shorts.player, Modifier.fillMaxSize())
+        if (active) VideoSurface(shorts.player, Modifier.fillMaxSize(), captionAlign = settings.captionAlign)
         AnimatedVisibility(!active || !ready, enter = androidx.compose.animation.EnterTransition.None, exit = fadeOut()) {
             AsyncImage("https://i.ytimg.com/vi/${video.id}/oar2.jpg", null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }

@@ -491,6 +491,16 @@ class ScreensTest {
         compose.onNode(hasText("5 seconds")).assertExists()
     }
 
+    fun settingsCaptionAlignmentCanBeChanged() {
+        host { SettingsScreen("captions") }
+        compose.onNode(hasText("Caption alignment")).performClick()
+        settle(600)
+        compose.onNode(hasText("Left") and hasClickAction()).performClick()
+        waitFor(10_000, "the caption alignment setting") { c.settings.settings.value.captionAlign == "left" }
+        runBlocking { c.settings.set(K.captionAlign, "center") }
+        waitFor(10_000, "the setting reset") { c.settings.settings.value.captionAlign == "center" }
+    }
+
     @Test fun settingsChoiceDialog() {
         host { SettingsScreen("player") }
         compose.onNode(hasText("Preferred codec")).performClick()
