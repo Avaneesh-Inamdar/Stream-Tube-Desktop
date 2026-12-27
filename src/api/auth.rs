@@ -314,6 +314,12 @@ pub fn access_token() -> Option<String> {
     access_token_for(cur)
 }
 
+/// The token endpoint answers 400 with `invalid_grant` when the grant was revoked
+/// from the Google account page; only then does signing out make sense.
+fn refresh_grant_revoked(status: u16, error: Option<&str>) -> bool {
+    status == 400 && error == Some("invalid_grant")
+}
+
 fn access_token_for(cur: Stored) -> Option<String> {
     if cur.expires_at > crate::api::json::now() && !cur.access_token.is_empty() {
         return Some(cur.access_token);
@@ -335,8 +341,8 @@ fn access_token_for(cur: Stored) -> Option<String> {
         persist(&s);
         return Some(tok.to_string());
     }
-    // the grant was revoked from the Google account page
-    if status == 400 || status == 401 {
+    let error = v.get("error").and_then(Value::as_str);
+    if refresh_grant_revoked(status, error) {
         let mut s = state().lock();
         if s.as_ref().is_some_and(|st| Arc::ptr_eq(&st.session, &cur.session)) {
             *s = None;
@@ -1089,5 +1095,20 @@ mod saved_account_tests {
         assert!(!same_account(&stored("a", "Me", Some("@me")), &stored("b", "Me", Some("@me2"))));
         assert!(!same_account(&stored("a", "Me", Some("@me")), &stored("b", "Me", None)));
         assert!(!same_account(&stored("a", "", None), &stored("b", "", None)));
+    }
+}
+
+#[cfg(test)]
+mod token_refresh_tests {
+    use super::refresh_grant_revoked;
+
+    #[test]
+    fn only_a_revoked_grant_signs_the_account_out() {
+        assert!(refresh_grant_revoked(400, Some("invalid_grant")));
+        assert!(!refresh_grant_revoked(400, Some("invalid_request")));
+        assert!(!refresh_grant_revoked(400, None));
+        assert!(!refresh_grant_revoked(401, None));
+        assert!(!refresh_grant_revoked(401, Some("invalid_client")));
+        assert!(!refresh_grant_revoked(500, Some("invalid_grant")));
     }
 }
