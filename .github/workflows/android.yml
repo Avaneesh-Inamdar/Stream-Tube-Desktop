@@ -12,26 +12,56 @@ on:
     branches: ["main"]
     paths: ["Android/**", ".github/workflows/android.yml"]
   pull_request:
-    paths: ["Android/**", ".github/workflows/android.yml"]
+    paths: ["Android/**", "tools/android_i18n/**", ".github/workflows/android.yml"]
+
+permissions:
+  contents: read
 
 jobs:
   android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # HEAD^1 is the base of the PR merge commit.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check whether the PR needs Android tests
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- Android/ .github/workflows/android.yml; then
+            echo 'tools_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Test localization tools
+        run: python3 -B -m unittest discover -s tools/android_i18n -v
+
+      - name: Validate translations and new UI strings
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            python3 tools/android_i18n/locales.py check --base HEAD^1
+          else
+            python3 tools/android_i18n/locales.py check
+          fi
 
       - uses: actions/setup-java@v6
+        if: steps.changes.outputs.tools_only != 'true'
         with:
           distribution: temurin
           java-version: "21"
 
       - uses: android-actions/setup-android@v4
+        if: steps.changes.outputs.tools_only != 'true'
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0
 
       - uses: gradle/actions/setup-gradle@v5
+        if: steps.changes.outputs.tools_only != 'true'
 
       - name: Run Android unit tests
+        if: steps.changes.outputs.tools_only != 'true'
         working-directory: Android/StreamTube-Android
         env:
           LIVE_SCREENS: ${{ inputs.live_screens || 'false' }}
