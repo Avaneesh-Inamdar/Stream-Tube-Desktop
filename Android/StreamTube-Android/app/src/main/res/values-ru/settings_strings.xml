@@ -44,8 +44,9 @@
     <string name="settings_youtube_language_summary">Язык названий видео, дат и текста YouTube. Не меняет язык приложения.</string>
     <string name="settings_device_language">Язык устройства</string>
     <string name="settings_region">Регион</string>
-    <string name="settings_region_summary">Влияет на разделы «В тренде» и «Навигатор», а также на результаты поиска.</string>
+    <string name="settings_region_summary">Влияет на разделы «В тренде» и «Навигатор», а также на результаты поиска. «Все регионы» позволяет YouTube выбирать регион по подключению.</string>
     <string name="settings_automatic">Автоматически</string>
+    <string name="settings_all_regions">Все регионы</string>
 
     <string name="settings_group_appearance">Оформление</string>
     <string name="settings_group_layout">Компоновка</string>

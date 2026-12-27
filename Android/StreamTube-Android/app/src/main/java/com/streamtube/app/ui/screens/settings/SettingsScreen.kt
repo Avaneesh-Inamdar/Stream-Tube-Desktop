@@ -170,7 +170,7 @@ private val LANGUAGES = listOf(
     "id" to "Bahasa Indonesia", "vi" to "Tiếng Việt", "th" to "ไทย",
 )
 private val REGION_CODES = listOf(
-    "", "US", "GB", "IN", "CA", "AU", "DE", "FR", "ES", "IT", "NL", "PL", "SE", "BR", "MX",
+    "", AppSettings.ALL_REGIONS, "US", "GB", "IN", "CA", "AU", "DE", "FR", "ES", "IT", "NL", "PL", "SE", "BR", "MX",
     "AR", "JP", "KR", "TW", "RU", "UA", "TR", "ID", "PH", "VN", "TH", "EG", "SA", "ZA", "NG",
 )
 
@@ -295,8 +295,11 @@ private fun generalItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
         PrefItem.Choice(
             context.getString(R.string.settings_region),
             REGION_CODES.map { code ->
-                if (code.isEmpty()) context.getString(R.string.settings_automatic)
-                else Locale.Builder().setRegion(code).build().getDisplayCountry(appLocale)
+                when {
+                    code.isEmpty() -> context.getString(R.string.settings_automatic)
+                    code == AppSettings.ALL_REGIONS -> context.getString(R.string.settings_all_regions)
+                    else -> Locale.Builder().setRegion(code).build().getDisplayCountry(appLocale)
+                }
             },
             REGION_CODES.indexOf(s.region).coerceAtLeast(0), description = context.getString(R.string.settings_region_summary),
             icon = Icons.Outlined.Public,

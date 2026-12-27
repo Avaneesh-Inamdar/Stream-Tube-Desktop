@@ -78,14 +78,20 @@ class YouTubeRepository {
     }
     private val channelAvatarCache = ConcurrentHashMap<String, String>()
 
-    fun setLocale(language: String, country: String) {
+    fun setLocale(language: String, country: String?) {
         // With no explicit content language, follow the device like InnerTube does. Falling back to
         // Localization.DEFAULT (English) made NewPipe's titles differ from InnerTube's in the same feed.
         val device = Locale.getDefault()
         val deviceLocalization = Localization.fromLocale(device).takeIf { it.languageCode != "und" } ?: Localization.DEFAULT
         val loc = if (language.isBlank()) deviceLocalization
         else Localization.fromLocalizationCode(language).orElse(deviceLocalization)
-        NewPipe.setupLocalization(loc, ContentCountry(country.ifBlank { device.country.ifBlank { "US" } }))
+        // A null country is the "All regions" setting: send no country so YouTube chooses by connection.
+        val contentCountry = when {
+            country == null -> ContentCountry("")
+            country.isBlank() -> ContentCountry(device.country.ifBlank { "US" })
+            else -> ContentCountry(country)
+        }
+        NewPipe.setupLocalization(loc, contentCountry)
     }
 
     suspend fun search(query: String, filter: SearchFilter): PagedResult<ContentItem> = io {
