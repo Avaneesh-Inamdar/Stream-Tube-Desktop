@@ -4,7 +4,7 @@
 //! its video, with the queue beside it. It is offered when a mix starts and can
 //! be left from the bar.
 use crate::i18n::t as translate;
-use crate::player::controller::{Player, PlayerHandle, player};
+use crate::player::controller::{KeyboardFeedback, Player, PlayerHandle, player};
 use crate::player::view::{chapter_spans, hovered_sb_categories, sb_segment_bg, visible_sb_spans};
 use crate::store;
 use crate::ui::app::{Route, navigate};
@@ -148,14 +148,16 @@ pub fn wheel_notch(ev: &ScrollEvent) -> Option<f64> {
     })
 }
 
-pub fn scroll_volume_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App) -> bool {
+/// One vertical wheel event's step, keeping the wheel from scrolling whatever
+/// lies behind the control even between notches. Returns `None` between notches.
+fn wheel_event_step(ev: &ScrollEvent, cx: &mut App) -> Option<f64> {
     let delta = WHEEL_ACC.with(|cell| {
         let mut acc = cell.get();
         let step = wheel_step(ev.delta, &mut acc);
         cell.set(acc);
         step
     });
-    let Some(delta) = delta else {
+    if delta.is_none() {
         let vertical = match ev.delta {
             ScrollDelta::Lines(pt) => pt.y != 0.0,
             ScrollDelta::Pixels(pt) => f32::from(pt.y) != 0.0,
@@ -163,9 +165,14 @@ pub fn scroll_volume_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App)
         if vertical {
             cx.stop_propagation();
         }
-        return false;
-    };
-    cx.stop_propagation();
+    } else {
+        cx.stop_propagation();
+    }
+    delta
+}
+
+pub fn scroll_volume_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App) -> bool {
+    let Some(delta) = wheel_event_step(ev, cx) else { return false };
     target.update(cx, |p, cx| {
         if p.muted && delta < 0.0 {
             return false;
@@ -177,6 +184,42 @@ pub fn scroll_volume_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App)
         };
         p.set_volume(next);
         cx.notify();
+        true
+    })
+}
+
+/// Seconds to seek for one wheel notch in `dir`: up goes back, down goes forward.
+pub fn wheel_seek_delta(notch: f64, step: f64) -> f64 {
+    -notch.signum() * step
+}
+
+/// One wheel event over the video seeks `target` by `step` seconds and keeps the
+/// wheel from scrolling whatever lies behind it. Returns whether the video moved,
+/// which it does not at the start or end.
+pub fn scroll_seek_of(ev: &ScrollEvent, target: &Entity<Player>, step: f64, cx: &mut App) -> bool {
+    let Some(notch) = wheel_event_step(ev, cx) else { return false };
+    target.update(cx, |p, cx| {
+        let before = p.time;
+        p.seek_by_with_feedback(wheel_seek_delta(notch, step), cx);
+        p.time != before
+    })
+}
+
+/// Playback speed after one wheel notch in `dir` (+1 up, -1 down): 0.1x a
+/// notch, kept between 0.1x and 4x.
+pub fn wheel_speed(current: f64, dir: f64) -> f64 {
+    let next = ((current + dir * 0.1) * 10.0).round() / 10.0;
+    next.clamp(0.1, 4.0)
+}
+
+/// One wheel event over the video changes the playback speed of `target` and
+/// keeps the wheel from scrolling whatever lies behind it. Returns whether the
+/// speed was set.
+pub fn scroll_speed_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App) -> bool {
+    let Some(delta) = wheel_event_step(ev, cx) else { return false };
+    target.update(cx, |p, cx| {
+        p.set_speed(wheel_speed(p.speed, delta.signum()));
+        p.show_keyboard_feedback(KeyboardFeedback::Speed(p.speed), cx);
         true
     })
 }
@@ -781,7 +824,7 @@ impl Render for MusicBar {
 
 #[cfg(test)]
 mod wheel_tests {
-    use super::wheel_step;
+    use super::{wheel_seek_delta, wheel_speed, wheel_step};
     use gpui_kit::{ScrollDelta, point, px};
 
     #[test]
@@ -791,6 +834,23 @@ mod wheel_tests {
         assert_eq!(acc, 0.0);
         assert_eq!(wheel_step(ScrollDelta::Lines(point(0.0, -1.0)), &mut acc), Some(-5.0));
         assert_eq!(wheel_step(ScrollDelta::Lines(point(2.0, 0.0)), &mut acc), None);
+    }
+
+    #[test]
+    fn wheel_speed_steps_by_a_tenth_and_stays_in_range() {
+        assert_eq!(wheel_speed(1.0, 1.0), 1.1);
+        assert_eq!(wheel_speed(1.0, -1.0), 0.9);
+        assert_eq!(wheel_speed(0.3, -1.0), 0.2);
+        assert_eq!(wheel_speed(4.0, 1.0), 4.0);
+        assert_eq!(wheel_speed(0.1, -1.0), 0.1);
+    }
+
+    #[test]
+    fn wheel_seek_goes_back_on_up_and_forward_on_down() {
+        assert_eq!(wheel_seek_delta(5.0, 5.0), -5.0);
+        assert_eq!(wheel_seek_delta(-5.0, 5.0), 5.0);
+        assert_eq!(wheel_seek_delta(5.0, 30.0), -30.0);
+        assert_eq!(wheel_seek_delta(-5.0, 10.0), 10.0);
     }
 
     #[test]

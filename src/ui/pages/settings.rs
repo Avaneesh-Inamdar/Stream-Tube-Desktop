@@ -677,6 +677,7 @@ impl SettingsPage {
 
     fn tweaks(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
+        let wheel: Vec<(String, &str)> = store::WHEEL_ACTIONS.iter().map(|&(action, label)| (action.to_string(), label)).collect();
         card(cx)
             .child(row("Shorts: play next automatically", "Move to the next Short when one ends", switch("sha", s.shorts_autoadvance, |s, v| s.shorts_autoadvance = v, cx), cx))
             .child(row(
@@ -710,7 +711,7 @@ impl SettingsPage {
             })
             .child(row("Remember last quality", "Use the quality you picked last as the default", switch("rq", s.remember_quality, |s, v| s.remember_quality = v, cx), cx))
             .child(row("Double-click for fullscreen", "", switch("dcf", s.double_click_fullscreen, |s, v| s.double_click_fullscreen = v, cx), cx))
-            .child(row("Scroll over video to change volume", "", switch("video-wheel-volume", s.video_wheel_volume, |s, v| s.video_wheel_volume = v, cx), cx))
+            .child(row("Mouse wheel over video", "Scrolling over the video changes the volume or the playback speed, or seeks", self.choice("video-wheel", &wheel, s.video_wheel.clone(), |s, v| s.video_wheel = v, cx), cx))
             .child(row("Exit fullscreen when a video ends", "", switch("efe", s.exit_fullscreen_at_end, |s, v| s.exit_fullscreen_at_end = v, cx), cx))
             .child(row(
                 "Controls shade",

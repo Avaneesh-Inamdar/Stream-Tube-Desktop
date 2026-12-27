@@ -504,7 +504,6 @@
   "Connection speed": "Bağlantı hızı",
   "Buffered data": "Arabellekteki veri",
   "Read from Shorts preload": "Shorts ön yüklemesinden okunan veri",
-  "Scroll over video to change volume": "Sesi değiştirmek için videonun üzerinde kaydırın",
   "Volume": "Ses",
   "Speed": "Hız",
   "A/V sync": "Ses ve görüntü eşitlemesi",
@@ -1041,5 +1040,8 @@
   "Start with Windows": "Windows açılışında başlat",
   "Open Stream Tube in the notification area when you sign in to Windows": "Windows'ta oturum açtığında Stream Tube'u bildirim alanında aç",
   "Auto-translate": "Otomatik çeviri",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube şu anda altyazıları çevirmiyor, bu yüzden özgün altyazılar gösteriliyor"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube şu anda altyazıları çevirmiyor, bu yüzden özgün altyazılar gösteriliyor",
+  "Mouse wheel over video": "Mouse wheel over video",
+  "Scrolling over the video changes the volume or the playback speed, or seeks": "Scrolling over the video changes the volume or the playback speed, or seeks",
+  "Seek": "Seek"
 }

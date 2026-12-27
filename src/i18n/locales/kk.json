@@ -504,7 +504,6 @@
   "Connection speed": "Байланыс жылдамдығы",
   "Buffered data": "Буферленген деректер",
   "Read from Shorts preload": "Shorts алдын ала жүктеуінен оқылған деректер",
-  "Scroll over video to change volume": "Дыбыс деңгейін өзгерту үшін бейне үстінен жылжытыңыз",
   "Volume": "Дыбыс деңгейі",
   "Speed": "Жылдамдығы",
   "A/V sync": "Дыбыс пен бейнені синхрондау",
@@ -1041,5 +1040,8 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "Автоматты аударма",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
+  "Mouse wheel over video": "Mouse wheel over video",
+  "Scrolling over the video changes the volume or the playback speed, or seeks": "Scrolling over the video changes the volume or the playback speed, or seeks",
+  "Seek": "Seek"
 }
