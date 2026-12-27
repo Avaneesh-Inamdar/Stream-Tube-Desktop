@@ -363,6 +363,25 @@ class ScreensTest {
         org.junit.Assert.assertEquals(0, compose.onAllNodes(hasText("Like")).fetchSemanticsNodes().size)
         org.junit.Assert.assertEquals(0, compose.onAllNodes(hasText("Dislike")).fetchSemanticsNodes().size)
         runBlocking { c.settings.set(K.hidePlayerActions, false) }
+    fun settingsControlsTimeoutShowsTwoSeconds() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Hide controls after")
+        compose.onAllNodes(hasText("Hide controls after") and hasClickAction()).onLast().performClick()
+        settle(600)
+        compose.onNode(hasText("2 seconds") and hasClickAction()).performClick()
+        waitFor(10_000, "the controls timeout setting") { c.settings.settings.value.controlsTimeoutSec == 2 }
+        compose.onNode(hasText("2 seconds")).assertExists()
+    }
+
+    @Test
+    fun settingsDoubleTapSeekShowsFiveSeconds() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Double-tap to seek")
+        compose.onAllNodes(hasText("Double-tap to seek") and hasClickAction()).onLast().performClick()
+        settle(600)
+        compose.onNode(hasText("5 seconds") and hasClickAction()).performClick()
+        waitFor(10_000, "the double-tap seek setting") { c.settings.settings.value.doubleTapSeekSec == 5 }
+        compose.onNode(hasText("5 seconds")).assertExists()
     }
 
     @Test fun settingsChoiceDialog() {
