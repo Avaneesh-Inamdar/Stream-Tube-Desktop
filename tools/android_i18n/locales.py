@@ -183,9 +183,11 @@ TOKENS = re.compile(r'''//.*|/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"?| '(?:\\.|[^'\\])
 PREF_ITEMS = {'Group', 'Toggle', 'Choice', 'Action', 'Custom', 'Input'}
 
 
-def direct_ui_literal(line):
+def direct_ui_literals(line):
+    """The string literals on this line that reach the user as they are written."""
     tokens = [t for t in TOKENS.findall(line) if not t.startswith(('//', '/*'))]
     stack = []
+    found = []
     for i, token in enumerate(tokens):
         if token in ('(', '[', '{'):
             call = tokens[i - 1] if i and token == '(' else None
@@ -199,19 +201,23 @@ def direct_ui_literal(line):
             stack[-1] = (call, index + 1, i + 1)
         elif token.startswith('"'):
             if i >= 2 and tokens[i - 2:i] == ['contentDescription', '=']:
-                return True
+                found.append(token)
             if stack:
                 call, index, start = stack[-1]
                 if call in ('Text', 'pref-title'):
                     name = 'text' if call == 'Text' else 'title'
                     if (index == 0 and i == start) or (i == start + 2 and tokens[start:i] == [name, '=']):
-                        return True
+                        found.append(token)
                 if call == 'Icon' and index == 1 and i == start:
-                    return True
-    return False
+                    found.append(token)
+    return found
 
 
-def ui_errors(diff):
+def ui_errors(diff, known=None):
+    """Literals shown to the user on added lines. `known` maps a path to the
+    literals its version at the merge base already had: a line that only changes
+    around one of those adds no text, so it is not flagged."""
+    known = known or {}
     errors = []
     for line in diff.splitlines():
         if line.startswith('+++ '):
@@ -220,7 +226,7 @@ def ui_errors(diff):
             number = int(re.match(r'@@ -[\d,]+ \+(\d+)', line)[1])
         elif line.startswith('+'):
             code = line[1:].lstrip()
-            if not code.startswith(('//', '/*', '*')) and direct_ui_literal(code):
+            if not code.startswith(('//', '/*', '*')) and any(literal not in known.get(path, ()) for literal in direct_ui_literals(code)):
                 errors.append(f'{path}:{number}: use a string resource for this UI literal')
             number += 1
         elif line.startswith(' '):
@@ -235,7 +241,12 @@ def added_ui_errors(base):
     diff = subprocess.check_output(['git', 'diff', '--no-ext-diff', '--no-color', '--unified=0',
                                     '--dst-prefix=b/', '--end-of-options', merge_base, '--',
                                     f'{MAIN}/**/*.kt'], cwd=ROOT, text=True)
-    return ui_errors(diff)
+    known = {}
+    for path in dict.fromkeys(line[4:].removeprefix('b/').rstrip() for line in diff.splitlines() if line.startswith('+++ ')):
+        before = subprocess.run(['git', 'show', f'{merge_base}:{path}'], cwd=ROOT, capture_output=True, text=True)
+        if before.returncode == 0:
+            known[path] = {token for token in TOKENS.findall(before.stdout) if token.startswith('"')}
+    return ui_errors(diff, known)
 
 
 def main():

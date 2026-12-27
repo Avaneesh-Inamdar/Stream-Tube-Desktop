@@ -130,6 +130,16 @@ class CatalogTest(unittest.TestCase):
         errors = locales.ui_errors(diff)
         self.assertEqual([e.split(': ')[0] for e in errors], ['App.kt:6', 'App.kt:7', 'App.kt:8'])
 
+    def test_literal_the_base_already_had_is_not_new_text(self):
+        line = '+++ b/App.kt\n@@ -9,1 +9,1 @@\n+PrefItem.Choice("Hide controls after", list, list.indexOf(v).coerceAtLeast(0)) {}'
+        self.assertEqual(locales.ui_errors(line, {'App.kt': {'"Hide controls after"'}}), [])
+        errors = locales.ui_errors(line)
+        self.assertEqual(errors, ['App.kt:9: use a string resource for this UI literal'])
+        # only the known literal is excused; a new one on the same line still counts
+        both = '+++ b/App.kt\n@@ -9,1 +9,1 @@\n+Text("Hide controls after"); Icon(i, "New")'
+        self.assertEqual(locales.ui_errors(both, {'App.kt': {'"Hide controls after"'}}),
+                         ['App.kt:9: use a string resource for this UI literal'])
+
     def test_direct_ui_arguments(self):
         for line in (
             'PrefItem.Group("Settings")', 'PrefItem.Toggle("New setting", "On", "Off", false) {}',
@@ -182,6 +192,19 @@ class AddedUiErrorsTest(unittest.TestCase):
     def git(self, *args):
         subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', *args],
                        cwd=self.repo, check=True, capture_output=True)
+
+    def test_line_changed_around_an_old_literal_is_not_new_text(self):
+        old = self.repo / self.main / 'java/Old.kt'
+        old.write_text('Text("Old", color = Red)\nPrefItem.Toggle("New", "On", "Off", false) {}\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'change around an old literal')
+        with unittest.mock.patch.object(locales, 'ROOT', self.repo), \
+                unittest.mock.patch.object(locales, 'MAIN', self.main):
+            errors = locales.added_ui_errors('base')
+        self.assertEqual(errors, [
+            f'{self.main}/java/Added.kt:1: use a string resource for this UI literal',
+            f'{self.main}/java/Old.kt:2: use a string resource for this UI literal',
+        ])
 
     def test_stale_branch_ignores_literals_fixed_on_base(self):
         with unittest.mock.patch.object(locales, 'ROOT', self.repo), \
