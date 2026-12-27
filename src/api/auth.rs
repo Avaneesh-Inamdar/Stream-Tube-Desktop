@@ -230,6 +230,19 @@ mod sign_in_url_tests {
         .unwrap();
         assert_eq!(dc.interval, 60);
         assert_eq!(dc.expires_in, 86_400);
+
+        for (interval, expires_in) in [(0, 0), (1, 1)] {
+            let dc = device_code_from(&serde_json::json!({
+                "device_code": "d", "user_code": "u", "interval": interval, "expires_in": expires_in
+            }))
+            .unwrap();
+            assert_eq!(dc.interval, 1, "interval {interval} is raised to one second");
+            assert_eq!(dc.expires_in, 60, "lifetime {expires_in} is raised to sixty seconds");
+        }
+
+        let dc = device_code_from(&serde_json::json!({ "device_code": "d", "user_code": "u" })).unwrap();
+        assert_eq!(dc.interval, 5);
+        assert_eq!(dc.expires_in, 1800);
     }
 }
 
@@ -248,9 +261,10 @@ pub fn start_login() -> Result<DeviceCode> {
 }
 
 /// Server-supplied lifetimes for the device flow and access tokens, clamped so a
-/// bogus reply cannot overflow deadlines or stall polling.
-fn clamp_secs(v: Option<u64>, default: u64, max: u64) -> u64 {
-    v.unwrap_or(default).min(max)
+/// bogus reply cannot overflow deadlines, stall polling or force a refresh on
+/// every call.
+fn clamp_secs(v: Option<u64>, default: u64, min: u64, max: u64) -> u64 {
+    v.unwrap_or(default).clamp(min, max)
 }
 
 fn device_code_from(v: &Value) -> Result<DeviceCode> {
@@ -258,8 +272,8 @@ fn device_code_from(v: &Value) -> Result<DeviceCode> {
     Ok(DeviceCode {
         device_code: s("device_code").ok_or_else(|| anyhow!("no device code"))?,
         user_code: s("user_code").ok_or_else(|| anyhow!("no user code"))?,
-        interval: clamp_secs(v.get("interval").and_then(Value::as_u64), 5, 60),
-        expires_in: clamp_secs(v.get("expires_in").and_then(Value::as_u64), 1800, 86_400),
+        interval: clamp_secs(v.get("interval").and_then(Value::as_u64), 5, 1, 60),
+        expires_in: clamp_secs(v.get("expires_in").and_then(Value::as_u64), 1800, 60, 86_400),
     })
 }
 
@@ -315,7 +329,7 @@ pub fn poll_login(dc: &DeviceCode) -> Result<PollResult> {
         .and_then(Value::as_str)
         .filter(|token| !token.is_empty())
         .ok_or_else(|| anyhow!("Sign-in failed: no refresh token"))?;
-    let expires = clamp_secs(v.get("expires_in").and_then(Value::as_u64), 3600, 86_400) as i64;
+    let expires = clamp_secs(v.get("expires_in").and_then(Value::as_u64), 3600, 60, 86_400) as i64;
     let expires_at = crate::api::json::now() + expires - 60;
     let account = fetch_account(access).unwrap_or_else(|_| Account { name: "YouTube account".into(), ..Default::default() });
     Ok(PollResult::Approved(LoginGrant {
@@ -348,7 +362,7 @@ fn access_token_for(cur: Stored) -> Option<String> {
     )
     .ok()?;
     if let Some(tok) = v.get("access_token").and_then(Value::as_str) {
-        let exp = clamp_secs(v.get("expires_in").and_then(Value::as_u64), 3600, 86_400) as i64;
+        let exp = clamp_secs(v.get("expires_in").and_then(Value::as_u64), 3600, 60, 86_400) as i64;
         let mut s = state().lock();
         let st = s.as_mut().filter(|st| Arc::ptr_eq(&st.session, &cur.session))?;
         st.access_token = tok.to_string();
