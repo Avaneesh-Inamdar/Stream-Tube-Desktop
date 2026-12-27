@@ -207,7 +207,7 @@ jobs:
         run: |
           # libmpv (and everything it links against) goes inside, so the AppImage
           # plays video on any distribution without installing anything
-          sudo apt-get install -y --no-install-recommends file desktop-file-utils appstream
+          sudo apt-get install -y --no-install-recommends file desktop-file-utils appstream zsync
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           out="dist/StreamTube-${version}-x86_64.AppImage"
           wget -q -O linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
@@ -218,7 +218,16 @@ jobs:
           strip "$app/usr/bin/streamtube"
           # inside the AppImage the desktop entry and metadata are named after the app id
           cid=io.github.avaneesh_inamdar.StreamTube
-          install -Dm644 packaging/linux/streamtube.desktop "$app/usr/share/applications/$cid.desktop"
+          desktop="$app/usr/share/applications/$cid.desktop"
+          install -Dm644 packaging/linux/streamtube.desktop "$desktop"
+          # AppImage managers read the app metadata from the embedded desktop entry
+          cat >> "$desktop" <<EOF
+          X-AppImage-Homepage=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop
+          X-AppImage-Name=StreamTube
+          X-AppImage-Version=$version
+          X-AppImage-Arch=x86_64
+          X-AppImage-UpdateURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop
+          EOF
           install -Dm644 assets/logo.png "$app/usr/share/icons/hicolor/256x256/apps/streamtube.png"
           install -Dm644 assets/logo.svg "$app/usr/share/icons/hicolor/scalable/apps/streamtube.svg"
           install -Dm644 LICENSE "$app/usr/share/doc/streamtube/LICENSE"
@@ -226,14 +235,22 @@ jobs:
           install -Dm644 subrandr/LICENSE "$app/usr/share/doc/subrandr/LICENSE"
           mkdir -p "$app/usr/share/metainfo"
           sed "s|>streamtube.desktop<|>$cid.desktop<|" "packaging/linux/$cid.metainfo.xml" > "$app/usr/share/metainfo/$cid.metainfo.xml"
-          desktop-file-validate "$app/usr/share/applications/$cid.desktop" || true
+          desktop-file-validate "$desktop" || true
           appstreamcli validate --no-net "$app/usr/share/metainfo/$cid.metainfo.xml" || true
 
           mpv=/usr/local/lib/libmpv.so.2
           echo "bundling $mpv"
-          # no FUSE on the runner: let the tool unpack itself
-          export APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 LDAI_OUTPUT="$out"
+          # no FUSE on the runner: let the tool unpack itself.
+          # LDAI_UPDATE_INFORMATION embeds the GitHub release update info and makes
+          # appimagetool write a .zsync with zsyncmake (from the zsync package).
+          export APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 LDAI_OUTPUT="$out" \
+            LINUXDEPLOY_OUTPUT_VERSION="$version" \
+            LDAI_UPDATE_INFORMATION="gh-releases-zsync|Avaneesh-Inamdar|Stream-Tube-Desktop|latest|StreamTube-*-x86_64.AppImage.zsync"
           ./linuxdeploy --appdir "$app" --library "$mpv" --output appimage
+          # zsyncmake names the file after the AppImage basename in the current directory
+          zsync="$(basename "$out").zsync"
+          test -f "$zsync"
+          mv "$zsync" "$out.zsync"
 
           # libmpv and its libraries are inside, and nothing it needs is missing
           ls "$app/usr/lib" | grep -E '^libmpv\.so'
@@ -242,8 +259,10 @@ jobs:
             echo "libmpv is missing libraries"; exit 1
           fi
           chmod +x "$out"
-          ls -l "$out"
+          test -f "$out.zsync"
+          ls -l "$out" "$out.zsync"
           echo "file=$out" >> "$GITHUB_OUTPUT"
+          echo "zsync=$out.zsync" >> "$GITHUB_OUTPUT"
 
       - name: Check the .deb installs
         run: |
@@ -259,5 +278,6 @@ jobs:
             ${{ steps.native.outputs.deb }}
             ${{ steps.native.outputs.rpm }}
             ${{ steps.appimage.outputs.file }}
+            ${{ steps.appimage.outputs.zsync }}
           if-no-files-found: error
 
