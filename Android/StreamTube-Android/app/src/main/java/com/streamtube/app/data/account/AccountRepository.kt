@@ -296,6 +296,35 @@ class AccountRepository(private val store: SecureStore) {
         return Items.collect(r).items.filterIsInstance<ChannelItem>()
     }
 
+    /** The account's own subscriptions feed (`FEsubscriptions`), carrying durations and upload times. */
+    suspend fun subscriptionsFeed(maxPages: Int = 2): List<VideoItem> {
+        val (client, auth) = historyReader() ?: return emptyList()
+        val out = LinkedHashMap<String, VideoItem>()
+        var cont: String? = null
+        for (pageIdx in 0 until maxPages) {
+            val token = cont
+            val r = if (pageIdx == 0) {
+                InnerTube.call("browse", client, auth) { put("browseId", "FEsubscriptions") }
+            } else {
+                runCatching {
+                    InnerTube.call("browse", client, auth) { put("continuation", token!!) }
+                }.getOrElse { break }
+            }
+            if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
+                throw IOException("YouTube refused the Google session. Sign in again.")
+            }
+            val page = Items.collect(r)
+            for (item in page.items) {
+                if (item is VideoItem && item.id.isNotBlank() && (item.channelUrl.isNotBlank() || item.channelName.isNotBlank())) {
+                    out.putIfAbsent(item.id, item)
+                }
+            }
+            cont = page.continuation?.takeIf { it != token }
+            if (cont == null || out.size >= 200) break
+        }
+        return out.values.toList()
+    }
+
     /** The account's YouTube watch history, most recent first. */
     suspend fun watchHistory(limit: Int = 200): List<VideoItem> {
         val (client, auth) = historyReader() ?: return emptyList()
