@@ -3,7 +3,11 @@ package com.streamtube.app.ui.screens.watch
 import android.graphics.Color
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
@@ -23,17 +27,27 @@ fun VideoSurface(
     captionAlign: String = "center",
     showCaptions: Boolean = true,
 ) {
-    val captions = remember(player) { CaptionAlignPlayer(player) }
-    captions.align = captionAlign
+    var aligner by remember { mutableStateOf<CaptionAligner?>(null) }
+    // Added after the view's own listener, so it has the last word on where captions go.
+    DisposableEffect(player, aligner) {
+        val a = aligner
+        if (a != null) {
+            a.onCues(player.currentCues)
+            player.addListener(a)
+        }
+        onDispose { if (a != null) player.removeListener(a) }
+    }
     AndroidView(
         factory = { ctx ->
             (android.view.LayoutInflater.from(ctx).inflate(com.streamtube.app.R.layout.player_texture_view, null, false) as PlayerView).apply {
                 useController = false
-                this.player = captions
+                this.player = player
+                subtitleView?.let { aligner = CaptionAligner(it, captionAlign) }
             }
         },
         update = { view ->
-            if (view.player !== captions) view.player = captions
+            if (view.player !== player) view.player = player
+            aligner?.align = captionAlign
             view.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
             view.subtitleView?.apply {
                 // WebVTT lines count from the very bottom; keep them off the edge.

@@ -1,11 +1,10 @@
 package com.streamtube.app.ui.screens.watch
 
 import android.text.Layout
-import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
-import java.util.IdentityHashMap
+import androidx.media3.ui.SubtitleView
 
 /** How far from the side edge captions sit when aligned left or right. */
 private const val SIDE_MARGIN = 0.05f
@@ -40,50 +39,21 @@ fun alignCaptionCue(cue: Cue, align: String): Cue {
     return b.build()
 }
 
-fun alignCaptionGroup(group: CueGroup, align: String): CueGroup =
-    CueGroup(group.cues.map { alignCaptionCue(it, align) }, group.presentationTimeUs)
-
-/**
- * Forwards every player call to the real player, but rewrites subtitle cues so the caption
- * alignment setting applies to all caption tracks and updates while they are on screen.
- */
-class CaptionAlignPlayer(delegate: Player, initialAlign: String = "center") : ForwardingPlayer(delegate) {
-    var align: String = normalizeCaptionAlign(initialAlign)
+/** Redraws each caption on the chosen side, after the player view has drawn it where the track put it. */
+class CaptionAligner(private val view: SubtitleView, align: String) : Player.Listener {
+    private var cues: List<Cue> = emptyList()
+    var align: String = normalizeCaptionAlign(align)
         set(value) {
             val normalized = normalizeCaptionAlign(value)
             if (field == normalized) return
             field = normalized
-            val cues = lastCues ?: return
-            wrappers.values.toList().forEach { it.redraw(cues) }
+            draw()
         }
 
-    private val wrappers = IdentityHashMap<Player.Listener, AligningListener>()
-    private var lastCues: CueGroup? = null
-
-    override fun addListener(listener: Player.Listener) {
-        val wrapper = AligningListener(listener)
-        wrappers[listener] = wrapper
-        super.addListener(wrapper)
+    override fun onCues(cueGroup: CueGroup) {
+        cues = cueGroup.cues
+        draw()
     }
 
-    override fun removeListener(listener: Player.Listener) {
-        val wrapper = wrappers.remove(listener) ?: return
-        super.removeListener(wrapper)
-    }
-
-    private inner class AligningListener(private val target: Player.Listener) : Player.Listener by target {
-        override fun onCues(cueGroup: CueGroup) {
-            lastCues = cueGroup
-            target.onCues(alignCaptionGroup(cueGroup, align))
-        }
-
-        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-        override fun onCues(cues: MutableList<Cue>) {
-            target.onCues(cues.map { alignCaptionCue(it, align) }.toMutableList())
-        }
-
-        fun redraw(cueGroup: CueGroup) {
-            target.onCues(alignCaptionGroup(cueGroup, align))
-        }
-    }
+    private fun draw() = view.setCues(cues.map { alignCaptionCue(it, align) })
 }
