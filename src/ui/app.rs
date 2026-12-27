@@ -4592,6 +4592,37 @@ impl AppView {
             );
             return div().flex().flex_col().child(hero).child(body).into_any_element();
         }
+        if has_installer {
+            let on = store::settings_snapshot().delete_installer_after_update;
+            body = body.child(
+                div()
+                    .id("upd-delete-installer")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(p.text2)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(p.text))
+                    .child(
+                        div()
+                            .size(px(18.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if on { p.accent } else { p.text2 })
+                            .when(on, |d| d.bg(p.accent).child(icon("check").size(px(14.)).text_color(white()))),
+                    )
+                    .child(t("Delete downloaded installer after update"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        store::update_settings(|s| s.delete_installer_after_update = !on);
+                        cx.notify();
+                    })),
+            );
+        }
         body = body.child(
             div()
                 .flex()
