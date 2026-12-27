@@ -57,7 +57,12 @@ pub fn prefetch_on_hover(video_id: &str) {
 }
 
 fn resolve(video_id: &str) -> Result<StreamInfo> {
+    let asked = std::time::Instant::now();
     let res = resolve_once(video_id);
+    let res = match res {
+        Err(e) if bot_check(&format!("{e:#}")) && renew_visitor(asked) => visionos(video_id).map_err(|_| e),
+        other => other,
+    };
     match res {
         Err(e) if bot_check(&format!("{e:#}")) => with_other_family(video_id, e),
         other => other,
@@ -119,7 +124,38 @@ fn resolve_once(video_id: &str) -> Result<StreamInfo> {
             .unwrap_or(Ok(info)),
         other => other,
     };
+    let res = res.or_else(|e| with_other_clients(video_id, e));
     with_sign_in_fallback(video_id, res)
+}
+
+/// A client picked in Settings stands alone when YouTube asks it to sign in: the
+/// built-in ones it didn't try may still play the video, above all the TV client,
+/// which plays as the signed-in account (#568, #636).
+fn with_other_clients(video_id: &str, first: anyhow::Error) -> Result<StreamInfo> {
+    let mut error = format!("{first:#}");
+    if !verification_requested(&error) {
+        return Err(first);
+    }
+    for client in untried_clients(&error) {
+        let res = match client {
+            "visionOS" => visionos(video_id),
+            "TV" => tv(video_id),
+            "iOS" => ios(video_id),
+            _ => android_vr(video_id).and_then(|i| {
+                if i.video.is_empty() && i.hls_url.is_none() { Err(anyhow!("Android VR: no playable formats")) } else { Ok(i) }
+            }),
+        };
+        match res {
+            Ok(info) => return Ok(info),
+            Err(e) => error = format!("{error}\n{e:#}"),
+        }
+    }
+    Err(anyhow!(error))
+}
+
+fn untried_clients(error: &str) -> Vec<&'static str> {
+    let tried = attempted_clients(error);
+    ["visionOS", "TV", "iOS", "Android VR"].into_iter().filter(|c| !tried.contains(c)).collect()
 }
 
 fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
@@ -273,9 +309,7 @@ fn inflight_lock(id: &str) -> std::sync::Arc<parking_lot::Mutex<()>> {
 /// Anonymous visitor id. Player requests carrying one are far less likely to be
 /// answered with "Sign in to confirm you're not a bot". Cached for the session.
 pub fn visitor_data() -> Option<String> {
-    use parking_lot::Mutex;
-    static VD: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
-    if let Some((v, t)) = VD.lock().clone() {
+    if let Some((v, t)) = VISITOR.lock().clone() {
         if t.elapsed() < std::time::Duration::from_secs(6 * 3600) {
             return Some(v);
         }
@@ -283,8 +317,29 @@ pub fn visitor_data() -> Option<String> {
     let body = json!({ "context": { "client": { "clientName": "WEB", "clientVersion": crate::api::innertube::WEB_VERSION, "hl": "en", "gl": "US" } } });
     let r = http::post_json("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false", &body, &[]).ok()?;
     let v = r.pointer("/responseContext/visitorData")?.as_str()?.to_string();
-    *VD.lock() = Some((v.clone(), std::time::Instant::now()));
+    *VISITOR.lock() = Some((v.clone(), std::time::Instant::now()));
     Some(v)
+}
+
+/// The visitor id and when it was handed out.
+static VISITOR: parking_lot::Mutex<Option<(String, std::time::Instant)>> = parking_lot::Mutex::new(None);
+
+/// Gets a new visitor id after a bot check: YouTube answers a request without one
+/// (fetching it failed) with a bot check on any network. False when there is none to
+/// be had, or when the refused request already carried one from the last few minutes:
+/// then it's the network's address that is refused.
+fn renew_visitor(asked: std::time::Instant) -> bool {
+    const FRESH: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+    {
+        let mut kept = VISITOR.lock();
+        match &*kept {
+            // another video got it while this one was being refused
+            Some((_, t)) if *t > asked => return true,
+            Some((_, t)) if t.elapsed() < FRESH => return false,
+            _ => *kept = None,
+        }
+    }
+    visitor_data().is_some()
 }
 
 const VISION_VERSION: &str = "1.02";
@@ -1631,6 +1686,46 @@ pub fn mpv_source(video: Option<&StreamFormat>, audio: Option<&StreamFormat>, du
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_refused_client_leaves_the_untried_ones() {
+        let e = "yt-dlp: ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot";
+        assert!(verification_requested(e));
+        assert_eq!(untried_clients(e), vec!["visionOS", "TV", "iOS", "Android VR"]);
+        let e = "TV (signed in): LOGIN_REQUIRED\nvisionOS: LOGIN_REQUIRED\niOS: LOGIN_REQUIRED";
+        assert_eq!(untried_clients(e), vec!["Android VR"]);
+        let auto = format!("{e}\nAndroid VR: LOGIN_REQUIRED");
+        assert!(untried_clients(&auto).is_empty());
+    }
+
+    /// Without a visitor id YouTube refuses visionOS on any network.
+    #[test]
+    #[ignore]
+    fn live_a_missing_visitor_id_is_renewed() {
+        let id = std::env::var("VID").unwrap_or_else(|_| "aqz-KE-bpKQ".into());
+        crate::store::update_settings(|s| s.stream_backend = "visionos".into());
+        let old = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(3600)).expect("up for an hour");
+        *VISITOR.lock() = Some((String::new(), old));
+        let refused = visionos(&id).map(|_| ()).expect_err("refused without a visitor id");
+        assert!(bot_check(&format!("{refused:#}")), "{refused:#}");
+        assert!(renew_visitor(std::time::Instant::now()));
+        assert_eq!(visionos(&id).expect("plays with a new visitor id").source, "visionos");
+        assert!(!renew_visitor(std::time::Instant::now()), "a fresh id isn't renewed again");
+    }
+
+    /// STREAMTUBE_TEST_PROXY=socks5h://127.0.0.1:1080
+    #[test]
+    #[ignore]
+    fn live_a_refused_client_plays_through_a_proxy() {
+        let id = std::env::var("VID").unwrap_or_else(|_| "aqz-KE-bpKQ".into());
+        let proxy = std::env::var("STREAMTUBE_TEST_PROXY").expect("STREAMTUBE_TEST_PROXY");
+        crate::store::update_settings(|s| s.proxy = proxy);
+        let info = with_other_clients(&id, anyhow!("yt-dlp: Sign in to confirm you're not a bot")).expect("plays");
+        let url = info.hls_url.clone().or_else(|| info.video.first().map(|f| f.url.clone())).expect("a stream url");
+        let r = crate::player::proxy::agent(&url).get(&url).header("User-Agent", http::BROWSER_UA).header("Range", "bytes=0-1023").call().expect("fetch");
+        assert!(r.status().as_u16() < 400);
+        println!("{} status {}", info.source, r.status());
+    }
+
     /// STREAMTUBE_TEST_VIDEO=<id refused over one family> STREAMTUBE_TEST_IPV4_ONLY=0|1
     #[test]
     #[ignore]
