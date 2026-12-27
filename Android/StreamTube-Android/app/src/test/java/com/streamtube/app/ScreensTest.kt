@@ -350,6 +350,20 @@ class ScreensTest {
 
     @Test fun settingsSponsorBlock() { host { SettingsScreen("sponsorblock") }; settle(3000); shot("settings_sponsorblock") }
     @Test fun settingsPlayer() { host { SettingsScreen("player") }; shot("settings_player") }
+    /** Exactly one launcher icon at a time, and it opens the app. */
+    @Test fun launcherIconFollowsTheAccent() {
+        val app = compose.activity.applicationContext
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
+        fun shown() = app.packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.name.substringAfterLast('.') }.filter { it == "MainActivity" || it.startsWith("Icon") }
+        org.junit.Assert.assertEquals(listOf("MainActivity"), shown())
+        com.streamtube.app.AppIcon.apply(app, 0xFF3EA6FF)
+        org.junit.Assert.assertEquals(listOf("IconBlue"), shown())
+        com.streamtube.app.AppIcon.apply(app, 0xFFFF0033)
+        org.junit.Assert.assertEquals(listOf("IconRed"), shown())
+        com.streamtube.app.AppIcon.apply(app, 0xFFF0307E)
+        org.junit.Assert.assertEquals(listOf("MainActivity"), shown())
+    }
+
     @Test fun settingsGeneral() { host { SettingsScreen("general") }; shot("settings_general") }
     @Test fun settingsBackup() { host { SettingsScreen("backup") }; shot("settings_backup") }
 

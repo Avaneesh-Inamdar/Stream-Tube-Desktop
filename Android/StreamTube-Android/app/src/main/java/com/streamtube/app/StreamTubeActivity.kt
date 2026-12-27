@@ -38,7 +38,7 @@ import com.streamtube.app.ui.StreamTubeRoot
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity(), ActivityHooks {
+class StreamTubeActivity : ComponentActivity(), ActivityHooks {
     private val container get() = (application as StreamTubeApp).container
     private val links = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 4)
     private val openPlayer = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
@@ -284,6 +284,12 @@ class MainActivity : ComponentActivity(), ActivityHooks {
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val turned = rotation == android.view.Surface.ROTATION_90 || rotation == android.view.Surface.ROTATION_270
         return landscape != turned
+    }
+
+    // Launchers redraw the app's icon when it changes: do it as the app leaves the screen.
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) AppIcon.apply(this, container.settings.current.iconAccent)
     }
 
     override fun onDestroy() {

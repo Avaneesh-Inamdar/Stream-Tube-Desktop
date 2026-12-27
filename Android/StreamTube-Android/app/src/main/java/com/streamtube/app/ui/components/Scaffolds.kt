@@ -63,7 +63,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.streamtube.app.R
+import com.streamtube.app.AppIcon
 import com.streamtube.app.ui.LocalActions
+import com.streamtube.app.ui.LocalSettings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -119,7 +121,7 @@ fun AppLogo(modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFFFF5A5F), Color(0xFFF0307E), Color(0xFF7A3CF5)))),
+                .background(Brush.linearGradient(AppIcon.of(LocalSettings.current.iconAccent).gradient.map { Color(it) })),
             contentAlignment = Alignment.Center,
         ) {
             Image(painterResource(R.drawable.ic_logo_mark), null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Color.White))
