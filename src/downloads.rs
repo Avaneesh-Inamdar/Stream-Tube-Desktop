@@ -57,6 +57,110 @@ pub const FORMATS: &[(&str, &str, bool)] = &[
     ("audio", "Audio only", true),
 ];
 
+/// One spelling per file, to compare saved paths (Windows paths ignore case).
+fn file_key(p: &str) -> String {
+    let p = std::fs::canonicalize(p).map(|c| c.to_string_lossy().into_owned()).unwrap_or_else(|_| p.to_string());
+    if cfg!(windows) { p.replace('/', "\\").to_lowercase() } else { p }
+}
+
+/// Whether two saved paths name the same file.
+fn same_file(a: &str, b: &str) -> bool {
+    file_key(a) == file_key(b)
+}
+
+/// Drops finished downloads whose file was deleted or moved, and keeps one entry
+/// per file (the newest), so the list matches what's on disk.
+pub fn prune_missing(cx: &mut App) {
+    let Some(d) = cx.try_global::<Downloads>() else { return };
+    let changed = {
+        let mut jobs = d.jobs.lock();
+        let keep = present_jobs(&jobs);
+        let changed = keep.len() != jobs.len();
+        *jobs = keep;
+        changed
+    };
+    if changed {
+        save_history(cx);
+    }
+}
+
+/// The jobs `prune_missing` keeps. An entry only goes when its folder can be read
+/// and the file isn't in it: an unplugged drive or an offline share says nothing
+/// about the files on it.
+fn present_jobs(jobs: &[Job]) -> Vec<Job> {
+    use std::collections::{HashMap, HashSet};
+    use std::path::{Path, PathBuf};
+    let mut readable: HashMap<PathBuf, bool> = HashMap::new();
+    // what each entry's file is: its exact path, one found by the video id, or
+    // unknown (kept as it is)
+    enum Found {
+        Exact(String),
+        ById(String),
+        Unknown,
+        Gone,
+    }
+    let found: Vec<Found> = jobs
+        .iter()
+        .map(|j| {
+            let JobStatus::Done(p) = &j.status else { return Found::Unknown };
+            let path = Path::new(p);
+            let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) else { return Found::Unknown };
+            if !*readable.entry(dir.to_path_buf()).or_insert_with(|| std::fs::read_dir(dir).is_ok()) {
+                return Found::Unknown;
+            }
+            if path.is_file() {
+                return Found::Exact(file_key(p));
+            }
+            match resolve_output(p, &j.video.id) {
+                Some(real) => Found::ById(file_key(&real)),
+                // an old entry that only names the folder: no telling which file it was
+                None if path.is_dir() => Found::Unknown,
+                None => Found::Gone,
+            }
+        })
+        .collect();
+    // an entry that names the file itself wins over one that only finds it by id
+    let exact: HashSet<&String> = found.iter().filter_map(|f| if let Found::Exact(k) = f { Some(k) } else { None }).collect();
+    let mut seen: HashSet<&String> = HashSet::new();
+    // newest first, so a later download of the same file wins
+    let mut keep: Vec<Job> = jobs
+        .iter()
+        .zip(&found)
+        .rev()
+        .filter(|(_, f)| match f {
+            Found::Exact(k) => seen.insert(k),
+            Found::ById(k) => !exact.contains(k) && seen.insert(k),
+            Found::Unknown => true,
+            Found::Gone => false,
+        })
+        .map(|(j, _)| j.clone())
+        .collect();
+    keep.reverse();
+    keep
+}
+
+/// The newest finished download of a video whose file is still on disk. Audio-only
+/// downloads and transcripts are skipped: they would replace the picture.
+pub fn local_file(id: &str, cx: &App) -> Option<String> {
+    let d = cx.try_global::<Downloads>()?;
+    let jobs = d.jobs.lock();
+    local_video(&jobs, id)
+}
+
+fn local_video(jobs: &[Job], id: &str) -> Option<String> {
+    let of_video = || jobs.iter().rev().filter(|j| j.video.id == id);
+    // the lookup by id can also land on the same video's audio-only download
+    let is_audio = |file: &str| {
+        let ext = std::path::Path::new(file).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        ["m4a", "mp3", "opus", "ogg", "aac", "flac", "wav"].contains(&ext.as_str())
+            || of_video().any(|j| j.format == "audio" && matches!(&j.status, JobStatus::Done(p) if same_file(p, file)))
+    };
+    of_video().filter(|j| j.format != "audio" && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format)).find_map(|j| match &j.status {
+        JobStatus::Done(p) => resolve_output(p, id).filter(|file| !is_audio(file)),
+        _ => None,
+    })
+}
+
 /// Where a video stands in the download list: `Some(false)` while a download of
 /// it is queued or running (even if an earlier one finished), else `Some(true)`
 /// once a finished download's file is still on disk. Transcripts and audio-only
@@ -245,6 +349,8 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
         .map(|path| resolve_output(&path, &job.video.id).unwrap_or(path));
         match res {
             Ok(path) => {
+                // a download saved over an earlier one's file replaces its entry
+                jobs2.lock().retain(|j| j.id == jid || !matches!(&j.status, JobStatus::Done(p) if same_file(p, &path)));
                 update(&|j| {
                     j.status = JobStatus::Done(path.clone());
                     j.progress = 1.0;
@@ -899,6 +1005,8 @@ pub fn load_history(cx: &mut App) {
             cancel: Arc::new(AtomicBool::new(false)),
         });
     }
+    drop(jobs);
+    prune_missing(cx);
 }
 
 // ── FFmpeg (joins separate video and audio streams) ──
@@ -1295,5 +1403,67 @@ mod name_tests {
         assert_eq!(super::custom_name(&v, "  "), None);
         assert_eq!(super::custom_name(&v, "{channel} - {title} ({id})").as_deref(), Some("Chan - A_B_ test_ (e_04ZrNroTo)"));
         assert_eq!(super::custom_name(&v, "{title}...").as_deref(), Some("A_B_ test_"));
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    fn job(id: u64, format: &str, path: &std::path::Path) -> Job {
+        Job {
+            id,
+            video: VideoItem { id: "abc".into(), ..Default::default() },
+            format: format.into(),
+            status: JobStatus::Done(path.to_string_lossy().into_owned()),
+            progress: 1.0,
+            detail: String::new(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn ids(jobs: &[Job]) -> Vec<u64> {
+        present_jobs(jobs).iter().map(|j| j.id).collect()
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("st-history-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[::core::prelude::v1::test]
+    fn prunes_only_what_is_really_gone() {
+        let dir = folder("prune");
+        let file = dir.join("A [abc].mp4");
+        std::fs::write(&file, b"video").unwrap();
+        // the same file twice: the newest entry stays
+        assert_eq!(ids(&[job(1, "360", &file), job(2, "480", &file)]), [2]);
+        // a folder, or a name from before the merge, still finds the file
+        assert_eq!(ids(&[job(1, "best", &dir)]), [1]);
+        assert_eq!(ids(&[job(1, "best", &dir.join("A [abc].webm"))]), [1]);
+        // but the entry naming the file itself wins, even an older one
+        assert_eq!(ids(&[job(1, "best", &file), job(2, "best", &dir.join("A [abc].webm"))]), [1]);
+        // a drive or share that isn't there keeps its entries
+        assert_eq!(ids(&[job(1, "best", &dir.join("unplugged").join("A [abc].mp4"))]), [1]);
+        // the folder is there and the file isn't
+        std::fs::remove_file(&file).unwrap();
+        assert!(ids(&[job(1, "best", &file)]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[::core::prelude::v1::test]
+    fn plays_the_video_not_the_audio() {
+        let dir = folder("play");
+        let audio = dir.join("A [abc].m4a");
+        std::fs::write(&audio, b"a longer audio file").unwrap();
+        let gone = job(1, "best", &dir.join("A [abc].webm"));
+        assert_eq!(local_video(&[gone.clone(), job(2, "audio", &audio)], "abc"), None);
+        std::fs::remove_file(&audio).unwrap();
+        let video = dir.join("A [abc].mp4");
+        std::fs::write(&video, b"video").unwrap();
+        assert_eq!(local_video(&[gone], "abc"), Some(video.to_string_lossy().into_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

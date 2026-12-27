@@ -10,7 +10,9 @@ pub struct DownloadsPage {
 }
 
 impl DownloadsPage {
-    pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // files deleted or overwritten since don't belong in the list
+        crate::downloads::prune_missing(cx);
         Self { scroll: ScrollHandle::new() }
     }
 }
