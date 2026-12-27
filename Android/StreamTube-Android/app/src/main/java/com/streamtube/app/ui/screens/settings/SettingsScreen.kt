@@ -73,7 +73,7 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.Title
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.CircularProgressIndicator
+import com.streamtube.app.ui.components.Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -613,7 +613,7 @@ internal fun UpdateStatusRow(state: com.streamtube.app.data.update.UpdateState, 
             com.streamtube.app.data.update.UpdateState.Checking,
             is com.streamtube.app.data.update.UpdateState.Downloading -> {
                 Box(actionSlot.height(48.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spinner(Modifier.size(20.dp), strokeWidth = 2.dp)
                 }
             }
             else -> {
@@ -703,7 +703,7 @@ private fun SponsorBlockStats(s: AppSettings, e: SettingsEnv) {
         when {
             s.sbUserId.isBlank() -> Text("No ID yet.", style = MaterialTheme.typography.bodyMedium)
             r == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
+                Spinner(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp))
                 Text("Loading your stats…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             r.isFailure -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -812,7 +812,7 @@ private fun BusyBanner(text: String, modifier: Modifier) {
         modifier.padding(16.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.inverseSurface).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.inverseOnSurface)
+        Spinner(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.inverseOnSurface)
         Spacer(Modifier.width(12.dp))
         Text(text, color = MaterialTheme.colorScheme.inverseOnSurface)
     }

@@ -338,6 +338,55 @@ class ScreensTest {
     }
 
     @Test
+    fun panelsKeepTouchesFromThePageUnderThem() {
+        var played = 0
+        host {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().clickable { played++ })
+                com.streamtube.app.ui.screens.watch.PanelScaffold("Comments", onClose = {}) { Box(Modifier.fillMaxSize().testTag("empty")) }
+            }
+        }
+        compose.onNodeWithTag("empty").performTouchInput { click(bottomCenter - androidx.compose.ui.geometry.Offset(0f, 5f)) }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(0, played)
+    }
+
+    @Test
+    fun pullingUpFromTheSeekbarStartsPreciseSeeking() {
+        var scrub: Long? = null
+        var sought = -1L
+        var pulled = 0
+        var moved = 0f
+        host {
+            var at by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+            Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                com.streamtube.app.ui.screens.watch.Seekbar(
+                    0, 0, 100_000, emptyList(), emptyList(), showThumb = true, scrubMs = at,
+                    onScrub = { at = it; scrub = it }, onSeek = { sought = it },
+                    onPullUp = { pulled++ }, onFineDrag = { moved += it }, modifier = Modifier.testTag("bar"),
+                )
+            }
+        }
+        val bar = compose.onNodeWithTag("bar")
+        fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x, y)
+        bar.performTouchInput { down(o(width * 0.2f, centerY)); moveTo(o(width * 0.4f, centerY)); moveTo(o(width * 0.5f, centerY)); up() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(50_000.0, sought.toDouble(), 500.0)
+        org.junit.Assert.assertEquals(null, scrub)
+
+        sought = -1
+        bar.performTouchInput {
+            down(o(width * 0.2f, centerY)); moveTo(o(width * 0.5f, centerY))
+            moveTo(o(width * 0.5f, centerY - 60.dp.toPx())); moveTo(o(width * 0.5f + 30f, centerY - 60.dp.toPx())); up()
+        }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(1, pulled)
+        org.junit.Assert.assertEquals(30f, moved, 0.5f)
+        org.junit.Assert.assertEquals(-1L, sought)
+        org.junit.Assert.assertEquals(50_000.0, scrub!!.toDouble(), 500.0)
+    }
+
+    @Test
     fun shortsRemembersThePageItWasOn() {
         val list = (0 until 10).map { VideoItem("short$it", "Short $it", durationSec = 30) }
         val vm = com.streamtube.app.ui.screens.shorts.ShortsViewModel(c, com.streamtube.app.ui.ShortsSession(list, 1))

@@ -176,4 +176,14 @@ class LogicTest {
             {"service_id":1,"url":"https://soundcloud.com/someone","name":"B"}]}"""
         assertEquals(listOf(id1), SubscriptionFormats.parse(text, SubscriptionFormats.detect(text)!!).map { it.channelId })
     }
+
+    @Test fun filmstripMovesTimeWithTheFinger() {
+        val board = com.streamtube.app.data.model.StoryboardSet(listOf("u"), 160, 90, 60, 2_000, 5, 5)
+        val scale = com.streamtube.app.ui.screens.watch.FilmScale(board, 120_000)
+        assertEquals(12_000L, scale.moved(10_000, -100f, 100f, 120_000))
+        assertEquals(9_000L, scale.moved(10_000, 50f, 100f, 120_000))
+        assertEquals(0L, scale.moved(1_000, 500f, 100f, 120_000))
+        assertEquals(120_000L, scale.moved(119_000, -500f, 100f, 120_000))
+        assertEquals(1_000L, com.streamtube.app.ui.screens.watch.FilmScale(null, 20_000).frameMs)
+    }
 }

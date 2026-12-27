@@ -248,12 +248,19 @@ fun RefreshBox(
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier, state = state,
         indicator = {
-            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.IndicatorBox(
                 state = state, isRefreshing = refreshing,
                 modifier = Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = topInset),
                 containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh,
-                color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-            )
+            ) {
+                val color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                // The arc grows with the pull, then goes on turning while the page refreshes.
+                if (refreshing) Spinner(Modifier.size(22.dp), color)
+                else androidx.compose.foundation.Canvas(Modifier.size(22.dp)) {
+                    val pull = state.distanceFraction.coerceIn(0f, 1f)
+                    arc(color.copy(alpha = color.alpha * pull), -90f + pull * 90f, pull * 288f, 2.5.dp)
+                }
+            }
         },
     ) {
         Box(Modifier.nestedScroll(remember { PullFromTopOnly() }), content = content)

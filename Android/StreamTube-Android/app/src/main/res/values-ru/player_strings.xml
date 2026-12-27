@@ -14,6 +14,7 @@
     <string name="player_retry">Повторить</string>
     <string name="player_up_next_in">Далее через %1$d</string>
     <string name="player_cancel">Отмена</string>
+    <string name="player_pull_up">Потяните вверх для точной перемотки</string>
     <string name="player_play_now">Смотреть сейчас</string>
     <string name="player_skip_highlight">Перейти к ключевому моменту</string>
     <string name="player_skip_segment">Пропустить %1$s</string>

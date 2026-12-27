@@ -46,7 +46,7 @@ import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideocamOff
-import androidx.compose.material3.CircularProgressIndicator
+import com.streamtube.app.ui.components.Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -629,7 +629,7 @@ private fun ShortSkeleton(showComments: Boolean) {
             Spacer(Modifier.height(6.dp))
             Box(Modifier.width(180.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(shimmer))
         }
-        CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 3.dp)
+        Spinner(Modifier.align(Alignment.Center).size(36.dp), color = Color.White.copy(alpha = 0.8f), strokeWidth = 3.dp)
     }
 }
 
@@ -727,7 +727,7 @@ private fun ShortsDescription(c: AppContainer, video: VideoItem, onDismiss: () -
     val d = details
     if (d == null) {
         com.streamtube.app.ui.screens.watch.PanelScaffold("Description", onClose = onDismiss) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { com.streamtube.app.ui.components.Spinner() }
         }
     } else {
         com.streamtube.app.ui.screens.watch.DescriptionPanel(
