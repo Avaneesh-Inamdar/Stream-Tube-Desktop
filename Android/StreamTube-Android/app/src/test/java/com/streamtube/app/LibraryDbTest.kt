@@ -158,6 +158,10 @@ class LibraryDbTest {
         assertEquals(d.defaultSpeed, s.defaultSpeed)
         assertEquals(d.gridColumns, s.gridColumns)
         assertEquals(null, settings.channelSpeed("abc"))
+        // already stored by an earlier version: skipped when read
+        settings.set(androidx.datastore.preferences.core.intPreferencesKey("theme"), 1)
+        settings.set(K.region, "FR")
+        assertEquals(d.theme, settings.settings.first { it.region == "FR" }.theme)
         settings.resetAll()
     }
 }

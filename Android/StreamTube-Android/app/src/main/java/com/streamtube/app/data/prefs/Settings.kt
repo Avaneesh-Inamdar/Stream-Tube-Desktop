@@ -370,10 +370,10 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     private val store get() = context.dataStore
 
     /** Read once at start so the first frame already has the right theme. */
-    private val initial: AppSettings = runBlocking { store.data.first().toSettings() }
+    private val initial: AppSettings = runBlocking { store.data.first().readable() }
 
     val settings: StateFlow<AppSettings> =
-        store.data.map { it.toSettings() }.stateIn(scope, SharingStarted.Eagerly, initial)
+        store.data.map { it.readable() }.stateIn(scope, SharingStarted.Eagerly, initial)
 
     val current: AppSettings get() = settings.value
 
@@ -390,9 +390,14 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
         set(K.sbActions, encodeSbActions(m))
     }
 
-    suspend fun channelSpeed(channelUrl: String): Float? = store.data.first()[K.speedFor(channelUrl)]
+    suspend fun channelSpeed(channelUrl: String): Float? = runCatching { store.data.first()[K.speedFor(channelUrl)] }.getOrNull()
 
     suspend fun setChannelSpeed(channelUrl: String, speed: Float) = set(K.speedFor(channelUrl), speed)
+
+    /** The settings, leaving out stored values of the wrong type (an earlier version could restore them). */
+    private fun Preferences.readable(): AppSettings = runCatching { toSettings() }.getOrElse {
+        toMutablePreferences().apply { asMap().filterNot { (k, v) -> usable(k.name, v) }.keys.forEach { remove(it) } }.toSettings()
+    }
 
     /** Whether a value from a backup has the type and range its setting is read with: a wrong one crashes every start. */
     private fun usable(name: String, v: Any?): Boolean {
