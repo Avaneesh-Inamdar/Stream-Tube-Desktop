@@ -47,6 +47,7 @@ pub const TRANSCRIPTS: &[(&str, &str)] = &[("txt", "Transcript (.txt)"), ("srt",
 /// Download formats: (id, label, whether the menu starts a new group with it).
 pub const FORMATS: &[(&str, &str, bool)] = &[
     ("1080", "1080p (recommended)", false),
+    ("1440", "1440p (2K)", false),
     ("mp4", "MP4 (H.264 + AAC, 1080p)", true),
     ("mp4-720", "MP4 (H.264 + AAC, 720p)", false),
     ("mp4-480", "MP4 (H.264 + AAC, 480p)", false),
@@ -1248,7 +1249,7 @@ mod format_tests {
 
     #[test]
     fn every_quality_choice_is_capped_at_the_height_in_its_name() {
-        for (id, height) in [("1080", 1080), ("mp4", 1080), ("mp4-720", 720), ("mp4-480", 480), ("mp4-360", 360), ("720", 720), ("480", 480)] {
+        for (id, height) in [("1080", 1080), ("1440", 1440), ("mp4", 1080), ("mp4-720", 720), ("mp4-480", 480), ("mp4-360", 360), ("720", 720), ("480", 480)] {
             let f = super::ytdlp_format(id);
             assert!(f.contains(&format!("height<={height}")), "{id}: {f}");
         }
@@ -1258,7 +1259,14 @@ mod format_tests {
     fn the_quality_choices_keep_their_selectors() {
         assert_eq!(super::ytdlp_format("best"), "bv*+ba/b");
         assert_eq!(super::ytdlp_format("720"), "bv*[height<=720]+ba/b[height<=720]/b");
+        assert_eq!(super::ytdlp_format("1440"), "bv*[height<=1440]+ba/b[height<=1440]/b");
         assert_eq!(super::ytdlp_format("audio"), "bestaudio[ext=m4a]/bestaudio");
+    }
+
+    #[test]
+    fn the_format_menu_offers_1440p_2k() {
+        let (id, label, group) = super::FORMATS.iter().find(|(id, _, _)| *id == "1440").expect("1440p format");
+        assert_eq!((*id, *label, *group), ("1440", "1440p (2K)", false));
     }
 }
 
