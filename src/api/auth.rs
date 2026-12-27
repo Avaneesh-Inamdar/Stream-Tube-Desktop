@@ -80,11 +80,15 @@ fn state() -> &'static Mutex<Option<Stored>> {
     })
 }
 
-fn persist(s: &Option<Stored>) {
+fn auth_json(s: &Option<Stored>) -> String {
     match s {
-        Some(v) => crate::store::kv_set("auth", &serde_json::to_string(v).unwrap_or_default()),
-        None => crate::store::kv_set("auth", ""),
+        Some(v) => serde_json::to_string(v).unwrap_or_default(),
+        None => String::new(),
     }
+}
+
+fn persist(s: &Option<Stored>) {
+    crate::store::kv_set("auth", &auth_json(s));
 }
 
 pub fn has_stored_account() -> bool {
@@ -126,10 +130,9 @@ pub fn sign_out() {
     crate::incognito::set(false);
     let mut s = state().lock();
     *s = None;
-    persist(&s);
     let mut saved = saved().lock();
     saved.clear();
-    persist_saved(&saved);
+    persist_accounts(&s, &saved);
     crate::api::streams::clear_cache();
 }
 
@@ -144,8 +147,12 @@ fn saved() -> &'static Mutex<Vec<Stored>> {
     })
 }
 
-fn persist_saved(list: &[Stored]) {
-    crate::store::kv_set("auth_accounts", &serde_json::to_string(list).unwrap_or_default());
+/// Writes the active account and the saved list together, so a failed write
+/// keeps the previous pair instead of dropping or duplicating an account.
+fn persist_accounts(active: &Option<Stored>, saved: &[Stored]) {
+    let active_json = auth_json(active);
+    let saved_json = serde_json::to_string(saved).unwrap_or_default();
+    crate::store::kv_set_many(&[("auth", active_json.as_str()), ("auth_accounts", saved_json.as_str())]);
 }
 
 fn same_account(a: &Stored, b: &Stored) -> bool {
@@ -181,8 +188,7 @@ fn make_active(mut next: Stored) {
         saved.insert(0, prev);
     }
     *active = Some(next);
-    persist(&active);
-    persist_saved(&saved);
+    persist_accounts(&active, &saved);
     crate::api::streams::clear_cache();
 }
 

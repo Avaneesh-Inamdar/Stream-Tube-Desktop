@@ -835,7 +835,35 @@ pub fn kv_get(key: &str) -> Option<String> {
 }
 
 pub fn kv_set(key: &str, v: &str) {
-    let _ = save_setting_json(key, &v);
+    if let Err(e) = save_setting_json(key, &v) {
+        eprintln!("streamtube: could not save setting {key}: {e}");
+    }
+}
+
+/// Writes every `(key, value)` pair in one transaction, so a failure leaves all
+/// of them at their old values.
+fn kv_set_many_in(conn: &mut Connection, entries: &[(&str, &str)]) -> Result<()> {
+    let tx = conn.transaction()?;
+    for (key, value) in entries {
+        tx.execute(
+            "INSERT INTO kv(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, serde_json::to_string(value)?],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Writes several settings keys together; logs and returns false on failure.
+pub fn kv_set_many(entries: &[(&str, &str)]) -> bool {
+    let mut conn = db().lock();
+    match kv_set_many_in(&mut conn, entries) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("streamtube: could not save settings: {e}");
+            false
+        }
+    }
 }
 
 // ───────────────────────── subscriptions & profiles ─────────────────────────
@@ -1399,6 +1427,30 @@ mod history_merge_tests {
         let saved: VideoItem = serde_json::from_str(&json).unwrap();
         assert!(saved.is_short);
         assert_eq!((saved.title.as_str(), at), ("Full details", 2));
+    }
+
+    #[test]
+    fn kv_set_many_writes_both_keys_or_neither() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        let read = |conn: &Connection, key: &str| -> Option<String> {
+            conn.query_row("SELECT value FROM kv WHERE key=?1", [key], |r| r.get(0)).optional().unwrap()
+        };
+        kv_set_many_in(&mut conn, &[("auth", "active-old"), ("auth_accounts", "saved-old")]).unwrap();
+        assert_eq!(read(&conn, "auth").as_deref(), Some("\"active-old\""));
+        assert_eq!(read(&conn, "auth_accounts").as_deref(), Some("\"saved-old\""));
+
+        kv_set_many_in(&mut conn, &[("auth", "active-new"), ("auth_accounts", "saved-new")]).unwrap();
+        assert_eq!(read(&conn, "auth").as_deref(), Some("\"active-new\""));
+        assert_eq!(read(&conn, "auth_accounts").as_deref(), Some("\"saved-new\""));
+
+        conn.execute_batch(
+            "CREATE TRIGGER fail_accounts BEFORE UPDATE ON kv WHEN NEW.key='auth_accounts' BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+        assert!(kv_set_many_in(&mut conn, &[("auth", "active-failed"), ("auth_accounts", "saved-failed")]).is_err());
+        assert_eq!(read(&conn, "auth").as_deref(), Some("\"active-new\""));
+        assert_eq!(read(&conn, "auth_accounts").as_deref(), Some("\"saved-new\""));
     }
 
     #[test]
