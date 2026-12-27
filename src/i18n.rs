@@ -61,7 +61,7 @@ impl AppLanguage {
         (Self::ChineseSimplified, "简体中文"),
         (Self::ChineseTraditional, "繁體中文"),
         (Self::PortugueseBrazil, "Português (Brasil)"),
-        (Self::Hun, "Hungarian"),
+        (Self::Hungarian, "Hungarian"),
     ];
 
     pub fn code(self) -> &'static str {
