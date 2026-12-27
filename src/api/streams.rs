@@ -6,6 +6,7 @@ use super::types::*;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::process::Command;
+use std::time::{Duration, Instant};
 use url::Url;
 
 const VR_VERSION: &str = "1.65.10";
@@ -1231,6 +1232,115 @@ pub fn hide_window(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// Which end of a tool's output is kept when it prints more than the cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputEnd {
+    Head,
+    Tail,
+}
+
+/// At most this much of a tool's output is kept.
+pub const TOOL_OUTPUT_CAP: usize = 64 * 1024;
+/// A version probe that hangs is killed after this.
+pub const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+/// `yt-dlp -U` downloads an update, so it gets longer.
+pub const UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
+
+struct OutputBuffer {
+    keep: OutputEnd,
+    cap: usize,
+    bytes: Vec<u8>,
+}
+
+impl OutputBuffer {
+    fn new(keep: OutputEnd, cap: usize) -> Self {
+        OutputBuffer { keep, cap, bytes: Vec::new() }
+    }
+
+    fn push(&mut self, chunk: &[u8]) {
+        if chunk.is_empty() || self.cap == 0 {
+            return;
+        }
+        match self.keep {
+            OutputEnd::Head => {
+                let room = self.cap.saturating_sub(self.bytes.len());
+                if room > 0 {
+                    self.bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                }
+            }
+            OutputEnd::Tail => {
+                if chunk.len() >= self.cap {
+                    self.bytes.clear();
+                    self.bytes.extend_from_slice(&chunk[chunk.len() - self.cap..]);
+                    return;
+                }
+                let excess = (self.bytes.len() + chunk.len()).saturating_sub(self.cap);
+                if excess > 0 {
+                    self.bytes.drain(..excess);
+                }
+                self.bytes.extend_from_slice(chunk);
+            }
+        }
+    }
+
+    fn finish(self) -> String {
+        String::from_utf8_lossy(&self.bytes).into_owned()
+    }
+}
+
+fn drain_pipe(mut pipe: impl std::io::Read + Send + 'static, keep: OutputEnd, cap: usize) -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = OutputBuffer::new(keep, cap);
+        let mut buf = [0u8; 8192];
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => out.push(&buf[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(out.finish());
+    });
+    rx
+}
+
+/// Runs `cmd` with no stdin, draining stdout and stderr while it runs so a
+/// talkative tool cannot fill a pipe, and kills it after `timeout`. Keeps at
+/// most 64 KiB of stdout from the requested end. A timeout, a failed start or
+/// output that never closes is an error, never a success.
+pub fn run_bounded(cmd: &mut Command, timeout: Duration, keep: OutputEnd) -> std::result::Result<String, String> {
+    use std::process::Stdio;
+    let name = cmd.get_program().to_string_lossy().into_owned();
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {name}: {e}"))?;
+    let stdout = child.stdout.take().map(|p| drain_pipe(p, keep, TOOL_OUTPUT_CAP));
+    let _stderr = child.stderr.take().map(|p| drain_pipe(p, OutputEnd::Head, TOOL_OUTPUT_CAP));
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("could not wait for {name}: {e}"));
+            }
+        }
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("{name} timed out after {} seconds", timeout.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    match stdout {
+        Some(rx) => rx.recv_timeout(Duration::from_secs(2)).map_err(|_| format!("{name} output did not close")),
+        None => Ok(String::new()),
+    }
+}
+
 pub fn ytdlp_streams(video_id: &str) -> Result<StreamInfo> {
     ytdlp_streams_with(video_id, None)
 }
@@ -1930,5 +2040,52 @@ mod playability_tests {
         );
         assert_eq!(attempted_clients("yt-dlp: yt-dlp not found"), vec!["yt-dlp"]);
         assert!(attempted_clients("connection refused").is_empty());
+    }
+
+    #[test]
+    fn output_buffer_keeps_the_head_up_to_the_cap() {
+        let mut buf = OutputBuffer::new(OutputEnd::Head, 8);
+        buf.push(b"abc");
+        buf.push(b"defghij");
+        buf.push(b"klm");
+        assert_eq!(buf.finish(), "abcdefgh");
+
+        let mut one = OutputBuffer::new(OutputEnd::Head, 4);
+        one.push(b"abcdef");
+        one.push(b"ghij");
+        assert_eq!(one.finish(), "abcd");
+    }
+
+    #[test]
+    fn output_buffer_keeps_the_tail_up_to_the_cap() {
+        let mut buf = OutputBuffer::new(OutputEnd::Tail, 8);
+        buf.push(b"abc");
+        buf.push(b"defghij");
+        buf.push(b"klm");
+        assert_eq!(buf.finish(), "fghijklm");
+
+        let mut big = OutputBuffer::new(OutputEnd::Tail, 5);
+        big.push(b"hello ");
+        big.push(b"world");
+        assert_eq!(big.finish(), "world");
+
+        let mut exact = OutputBuffer::new(OutputEnd::Tail, 4);
+        exact.push(b"1234");
+        exact.push(b"5678");
+        assert_eq!(exact.finish(), "5678");
+    }
+
+    #[test]
+    fn output_buffer_ignores_empty_chunks_and_a_zero_cap() {
+        let mut buf = OutputBuffer::new(OutputEnd::Tail, 3);
+        buf.push(b"");
+        buf.push(b"ab");
+        buf.push(b"");
+        buf.push(b"cd");
+        assert_eq!(buf.finish(), "bcd");
+
+        let mut none = OutputBuffer::new(OutputEnd::Head, 0);
+        none.push(b"abc");
+        assert_eq!(none.finish(), "");
     }
 }
