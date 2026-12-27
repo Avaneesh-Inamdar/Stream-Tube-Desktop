@@ -39,6 +39,8 @@ pub enum AppLanguage {
     Polish,
     #[serde(rename = "pt")]
     PortugueseBrazil,
+    #[serde(rename = "hu")]
+    Hungarian,
 }
 
 impl AppLanguage {
@@ -59,6 +61,7 @@ impl AppLanguage {
         (Self::ChineseSimplified, "简体中文"),
         (Self::ChineseTraditional, "繁體中文"),
         (Self::PortugueseBrazil, "Português (Brasil)"),
+        (Self::Hun, "Hungarian"),
     ];
 
     pub fn code(self) -> &'static str {
@@ -79,6 +82,7 @@ impl AppLanguage {
             Self::ChineseTraditional => "zh-TW",
             Self::Polish => "pl",
             Self::PortugueseBrazil => "pt",
+            Self::Hungarian => "hu",
         }
     }
 
@@ -116,6 +120,7 @@ impl AppLanguage {
             Self::ChineseTraditional => &ZH_TW,
             Self::Polish => &PL,
             Self::PortugueseBrazil => &PT_BR,
+            Self::Hungarian => &HU,
         })
     }
 
