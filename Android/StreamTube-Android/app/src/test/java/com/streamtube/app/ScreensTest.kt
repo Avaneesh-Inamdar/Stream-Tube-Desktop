@@ -44,6 +44,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -312,6 +313,28 @@ class ScreensTest {
     @Test fun settingsPlayer() { host { SettingsScreen("player") }; shot("settings_player") }
     @Test fun settingsGeneral() { host { SettingsScreen("general") }; shot("settings_general") }
     @Test fun settingsBackup() { host { SettingsScreen("backup") }; shot("settings_backup") }
+
+    @Test
+    fun settingsControlsTimeoutShowsTwoSeconds() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Hide controls after")
+        compose.onAllNodes(hasText("Hide controls after") and hasClickAction()).onLast().performClick()
+        settle(600)
+        compose.onNode(hasText("2 seconds") and hasClickAction()).performClick()
+        waitFor(10_000, "the controls timeout setting") { c.settings.settings.value.controlsTimeoutSec == 2 }
+        compose.onNode(hasText("2 seconds")).assertExists()
+    }
+
+    @Test
+    fun settingsDoubleTapSeekShowsFiveSeconds() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Double-tap to seek")
+        compose.onAllNodes(hasText("Double-tap to seek") and hasClickAction()).onLast().performClick()
+        settle(600)
+        compose.onNode(hasText("5 seconds") and hasClickAction()).performClick()
+        waitFor(10_000, "the double-tap seek setting") { c.settings.settings.value.doubleTapSeekSec == 5 }
+        compose.onNode(hasText("5 seconds")).assertExists()
+    }
 
     @Test fun settingsChoiceDialog() {
         host { SettingsScreen("player") }
