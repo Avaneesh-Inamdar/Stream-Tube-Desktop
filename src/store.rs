@@ -28,6 +28,13 @@ pub fn ui_scale_step(cur: f32, steps: i32) -> f32 {
 
 pub const DEFAULT_UP_NEXT_THUMBNAIL_WIDTH: u32 = 168;
 pub const UP_NEXT_THUMBNAIL_SIZES: &[(u32, &str)] = &[(128, "Small"), (DEFAULT_UP_NEXT_THUMBNAIL_WIDTH, "Medium"), (208, "Large")];
+/// What the mouse wheel does over the video: the stored value of
+/// `Settings::video_wheel` and its label in Settings.
+pub const WHEEL_ACTIONS: &[(&str, &str)] = &[("off", "Off"), ("volume", "Volume"), ("speed", "Speed")];
+
+fn default_video_wheel() -> String {
+    WHEEL_ACTIONS[0].0.into()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -191,7 +198,9 @@ pub struct Settings {
     /// "light" | "default" | "strong": gradient behind the player controls
     pub controls_shade: String,
     pub double_click_fullscreen: bool,
-    pub video_wheel_volume: bool,
+    /// What the mouse wheel does over the video: a value of `WHEEL_ACTIONS`.
+    #[serde(default = "default_video_wheel")]
+    pub video_wheel: String,
     pub original_audio: bool,
     /// play a muted preview when the pointer rests on a thumbnail
     pub hover_preview: bool,
@@ -404,7 +413,7 @@ impl Default for Settings {
             exit_fullscreen_at_end: true,
             controls_shade: "default".into(),
             double_click_fullscreen: true,
-            video_wheel_volume: false,
+            video_wheel: default_video_wheel(),
             original_audio: true,
             hover_preview: true,
         }
@@ -450,6 +459,18 @@ fn load_settings() -> Settings {
 
 /// Builds settings from stored JSON, keeping every field that parses.
 pub(crate) fn settings_from_value(raw: serde_json::Value) -> Settings {
+    // While volume was the only wheel action there was just a switch named
+    // `video_wheel_volume`: carry that choice over unless the newer setting is saved (#660).
+    let legacy_volume = raw.get("video_wheel").is_none()
+        && raw.get("video_wheel_volume").and_then(serde_json::Value::as_bool) == Some(true);
+    let mut s = settings_from_stored(raw);
+    if legacy_volume {
+        s.video_wheel = WHEEL_ACTIONS[1].0.into();
+    }
+    s
+}
+
+fn settings_from_stored(raw: serde_json::Value) -> Settings {
     if let Ok(s) = serde_json::from_value::<Settings>(raw.clone()) {
         return s;
     }
@@ -501,6 +522,9 @@ fn normalize_settings(s: &mut Settings) {
     }
     if !matches!(s.hwdec.as_str(), "auto" | "auto-copy" | "no") {
         s.hwdec = default_hwdec();
+    }
+    if !WHEEL_ACTIONS.iter().any(|&(action, _)| action == s.video_wheel) {
+        s.video_wheel = default_video_wheel();
     }
 }
 
@@ -1947,11 +1971,24 @@ mod settings_tests {
     }
 
     #[test]
-    fn video_wheel_volume_is_opt_in() {
-        let old = settings_from_value(serde_json::json!({}));
-        assert!(!old.video_wheel_volume);
-        let enabled = Settings { video_wheel_volume: true, ..old };
-        assert!(settings_from_value(serde_json::to_value(enabled).unwrap()).video_wheel_volume);
+    fn wheel_action_is_one_setting_and_reads_the_old_switch() {
+        assert_eq!(settings_from_value(serde_json::json!({})).video_wheel, "off");
+        // saved while volume was the only action and a switch chose it
+        assert_eq!(settings_from_value(serde_json::json!({ "video_wheel_volume": true })).video_wheel, "volume");
+        assert_eq!(settings_from_value(serde_json::json!({ "video_wheel_volume": false })).video_wheel, "off");
+        // once the newer setting is saved, the switch no longer matters
+        let chosen = settings_from_value(serde_json::json!({ "video_wheel_volume": true, "video_wheel": "speed" }));
+        assert_eq!(chosen.video_wheel, "speed");
+        let saved = serde_json::to_value(Settings { video_wheel: "speed".into(), ..Settings::default() }).unwrap();
+        assert!(saved.get("video_wheel_volume").is_none());
+        assert_eq!(settings_from_value(saved).video_wheel, "speed");
+    }
+
+    #[test]
+    fn unknown_wheel_action_is_off() {
+        let mut s = settings_from_value(serde_json::json!({ "video_wheel": "zoom" }));
+        normalize_settings(&mut s);
+        assert_eq!(s.video_wheel, "off");
     }
 
     #[test]

@@ -499,7 +499,6 @@
   "Connection speed": "سرعة الاتصال",
   "Buffered data": "البيانات المخزّنة مؤقتاً",
   "Read from Shorts preload": "تمت القراءة من التحميل المسبق لـ Shorts",
-  "Scroll over video to change volume": "مرّر فوق الفيديو لتغيير مستوى الصوت",
   "Volume": "مستوى الصوت",
   "Speed": "السرعة",
   "A/V sync": "مزامنة الصوت والصورة",
@@ -1041,5 +1040,7 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "ترجمة تلقائية",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
+  "Mouse wheel over video": "Mouse wheel over video",
+  "Scrolling over the video changes the volume or the playback speed": "Scrolling over the video changes the volume or the playback speed"
 }

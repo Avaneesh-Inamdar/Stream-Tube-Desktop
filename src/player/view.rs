@@ -930,10 +930,20 @@ impl Render for PlayerView {
                 .id("click-layer")
                 .absolute()
                 .inset_0()
-                .when(settings.video_wheel_volume && !mini && !self.pip, |layer| {
+                .when(settings.video_wheel != "off" && !mini && !self.pip, |layer| {
                     layer.on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                        if crate::ui::music::scroll_volume_of(ev, &this.player, cx) {
-                            this.player.update(cx, |p, cx| p.show_keyboard_feedback(KeyboardFeedback::Volume(p.volume), cx));
+                        let changed = match crate::store::settings_snapshot().video_wheel.as_str() {
+                            "volume" => {
+                                let changed = crate::ui::music::scroll_volume_of(ev, &this.player, cx);
+                                if changed {
+                                    this.player.update(cx, |p, cx| p.show_keyboard_feedback(KeyboardFeedback::Volume(p.volume), cx));
+                                }
+                                changed
+                            }
+                            "speed" => crate::ui::music::scroll_speed_of(ev, &this.player, cx),
+                            _ => false,
+                        };
+                        if changed {
                             this.poke(cx);
                         }
                     }))
@@ -2594,8 +2604,7 @@ impl PlayerView {
                             cx.stop_propagation();
                             let Some(dir) = crate::ui::music::wheel_notch(ev) else { return };
                             this.player.update(cx, |p, cx| {
-                                let next = ((p.speed + dir * 0.1) * 10.0).round() / 10.0;
-                                p.set_speed(next.clamp(0.1, 4.0));
+                                p.set_speed(crate::ui::music::wheel_speed(p.speed, dir));
                                 p.show_keyboard_feedback(KeyboardFeedback::Speed(p.speed), cx);
                             });
                             this.poke(cx);

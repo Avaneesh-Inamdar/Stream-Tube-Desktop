@@ -504,7 +504,6 @@
   "Connection speed": "连接速度",
   "Buffered data": "缓冲数据",
   "Read from Shorts preload": "从 Shorts 预加载中读取的数据",
-  "Scroll over video to change volume": "在视频上滚动以调整音量",
   "Volume": "音量",
   "Speed": "速度",
   "A/V sync": "音视频同步",
@@ -1041,5 +1040,7 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "自动翻译",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
+  "Mouse wheel over video": "Mouse wheel over video",
+  "Scrolling over the video changes the volume or the playback speed": "Scrolling over the video changes the volume or the playback speed"
 }
