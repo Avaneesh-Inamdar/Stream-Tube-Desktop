@@ -788,6 +788,13 @@ pub fn delete_file(id: u64, cx: &mut App) {
     remove(id, cx);
 }
 
+/// Media files the fallback in `resolve_output` may promote to the downloaded file.
+fn is_media_file(name: &str) -> bool {
+    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    const MEDIA: [&str; 12] = ["mp4", "mkv", "webm", "mov", "m4v", "avi", "mp3", "m4a", "opus", "ogg", "wav", "flac"];
+    MEDIA.iter().any(|m| ext.eq_ignore_ascii_case(m))
+}
+
 /// The real file for a finished download. yt-dlp reports the merged name even
 /// when the merge didn't happen, and older entries may only hold the folder, so
 /// fall back to the largest media file in the folder tagged with the video id.
@@ -806,7 +813,7 @@ pub fn resolve_output(path: &str, video_id: &str) -> Option<String> {
         .filter_map(Result::ok)
         .filter(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
-            n.contains(&tag) && !n.ends_with(".txt") && !n.ends_with(".srt") && !n.ends_with(".part") && !n.ends_with(".ytdl") && !n.ends_with(".tmp")
+            n.contains(&tag) && is_media_file(&n)
         })
         .filter_map(|e| Some((e.metadata().ok()?.len(), e.path())))
         .max_by_key(|(len, _)| *len)
@@ -1295,5 +1302,15 @@ mod name_tests {
         assert_eq!(super::custom_name(&v, "  "), None);
         assert_eq!(super::custom_name(&v, "{channel} - {title} ({id})").as_deref(), Some("Chan - A_B_ test_ (e_04ZrNroTo)"));
         assert_eq!(super::custom_name(&v, "{title}...").as_deref(), Some("A_B_ test_"));
+    }
+
+    #[test]
+    fn only_media_extensions_are_promoted_by_the_fallback_scan() {
+        for name in ["T [abc].mp4", "T [abc].MKV", "T [abc].webm", "T [abc].m4a", "T [abc].FLAC", "T [abc].mp4.opus"] {
+            assert!(super::is_media_file(name), "{name}");
+        }
+        for name in ["T [abc].exe", "T [abc].mp4.exe", "T [abc].exe.mp4.part", "T [abc].txt", "T [abc].srt", "T [abc].sh", "T [abc]", "T [abc]."] {
+            assert!(!super::is_media_file(name), "{name}");
+        }
     }
 }
