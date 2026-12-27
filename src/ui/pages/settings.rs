@@ -152,7 +152,9 @@ impl SettingsPage {
                     let mut c = std::process::Command::new(p);
                     c.arg("--version");
                     crate::api::streams::hide_window(&mut c);
-                    c.output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    crate::api::streams::run_bounded(&mut c, crate::api::streams::VERSION_TIMEOUT, crate::api::streams::OutputEnd::Head)
+                        .ok()
+                        .map(|out| out.trim().to_string())
                 })
             })
             .await;
@@ -1399,7 +1401,10 @@ impl SettingsPage {
                             let mut c = std::process::Command::new(p);
                             c.arg("-U");
                             crate::api::streams::hide_window(&mut c);
-                            c.output().map(|o| String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").to_string()).unwrap_or_else(|e| e.to_string())
+                            match crate::api::streams::run_bounded(&mut c, crate::api::streams::UPDATE_TIMEOUT, crate::api::streams::OutputEnd::Tail) {
+                                Ok(out) => out.lines().last().unwrap_or("").to_string(),
+                                Err(e) => e,
+                            }
                         })
                     })
                     .await;

@@ -194,10 +194,10 @@ fn find_runtime() -> Option<Runtime> {
 
 fn probe_version(path: &std::path::Path) -> Option<(u64, u64, u64)> {
     let mut cmd = Command::new(path);
-    cmd.arg("--version").stdin(Stdio::null());
+    cmd.arg("--version");
     crate::api::streams::hide_window(&mut cmd);
-    let out = cmd.output().ok()?;
-    parse_version(&String::from_utf8_lossy(&out.stdout))
+    let out = crate::api::streams::run_bounded(&mut cmd, crate::api::streams::VERSION_TIMEOUT, crate::api::streams::OutputEnd::Head).ok()?;
+    parse_version(&out)
 }
 
 /// The first `a.b.c` in text such as `deno 2.9.8 (stable, ...)` or `v24.20.0`.
