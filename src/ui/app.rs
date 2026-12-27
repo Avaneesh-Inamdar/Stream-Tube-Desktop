@@ -4597,7 +4597,7 @@ impl AppView {
             body = body.child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text2).child(t("WHAT'S NEW"))).child(
                 div()
                     .id("upd-notes")
-                    .when(notes.len() > 280, |d| d.h(px(230.)))
+                    .when(notes.len() > 280, |d| d.h(px(if has_installer { 186. } else { 230. })))
                     .flex_none()
                     .overflow_y_scroll()
                     .pr_2()
