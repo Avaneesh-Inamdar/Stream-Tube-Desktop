@@ -188,6 +188,23 @@ pub fn scroll_volume_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App)
     })
 }
 
+/// Seconds to seek for one wheel notch in `dir`: up goes back, down goes forward.
+pub fn wheel_seek_delta(notch: f64, step: f64) -> f64 {
+    -notch.signum() * step
+}
+
+/// One wheel event over the video seeks `target` by `step` seconds and keeps the
+/// wheel from scrolling whatever lies behind it. Returns whether the video moved,
+/// which it does not at the start or end.
+pub fn scroll_seek_of(ev: &ScrollEvent, target: &Entity<Player>, step: f64, cx: &mut App) -> bool {
+    let Some(notch) = wheel_event_step(ev, cx) else { return false };
+    target.update(cx, |p, cx| {
+        let before = p.time;
+        p.seek_by_with_feedback(wheel_seek_delta(notch, step), cx);
+        p.time != before
+    })
+}
+
 /// Playback speed after one wheel notch in `dir` (+1 up, -1 down): 0.1x a
 /// notch, kept between 0.1x and 4x.
 pub fn wheel_speed(current: f64, dir: f64) -> f64 {
@@ -807,7 +824,7 @@ impl Render for MusicBar {
 
 #[cfg(test)]
 mod wheel_tests {
-    use super::{wheel_speed, wheel_step};
+    use super::{wheel_seek_delta, wheel_speed, wheel_step};
     use gpui_kit::{ScrollDelta, point, px};
 
     #[test]
@@ -826,6 +843,14 @@ mod wheel_tests {
         assert_eq!(wheel_speed(0.3, -1.0), 0.2);
         assert_eq!(wheel_speed(4.0, 1.0), 4.0);
         assert_eq!(wheel_speed(0.1, -1.0), 0.1);
+    }
+
+    #[test]
+    fn wheel_seek_goes_back_on_up_and_forward_on_down() {
+        assert_eq!(wheel_seek_delta(5.0, 5.0), -5.0);
+        assert_eq!(wheel_seek_delta(-5.0, 5.0), 5.0);
+        assert_eq!(wheel_seek_delta(5.0, 30.0), -30.0);
+        assert_eq!(wheel_seek_delta(-5.0, 10.0), 10.0);
     }
 
     #[test]

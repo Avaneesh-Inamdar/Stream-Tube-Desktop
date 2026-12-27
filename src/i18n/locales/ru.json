@@ -1042,5 +1042,6 @@
   "Auto-translate": "Автоперевод",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
   "Mouse wheel over video": "Колёсико мыши над видео",
-  "Scrolling over the video changes the volume or the playback speed": "Прокрутка над видео меняет громкость или скорость воспроизведения"
+  "Scrolling over the video changes the volume or the playback speed, or seeks": "Прокрутка над видео меняет громкость или скорость воспроизведения или перематывает",
+  "Seek": "Перемотка"
 }

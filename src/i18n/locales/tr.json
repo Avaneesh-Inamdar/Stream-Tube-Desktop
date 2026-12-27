@@ -1042,5 +1042,6 @@
   "Auto-translate": "Otomatik çeviri",
   "YouTube isn't translating captions right now, so these are the original ones": "YouTube şu anda altyazıları çevirmiyor, bu yüzden özgün altyazılar gösteriliyor",
   "Mouse wheel over video": "Mouse wheel over video",
-  "Scrolling over the video changes the volume or the playback speed": "Scrolling over the video changes the volume or the playback speed"
+  "Scrolling over the video changes the volume or the playback speed, or seeks": "Scrolling over the video changes the volume or the playback speed, or seeks",
+  "Seek": "Seek"
 }

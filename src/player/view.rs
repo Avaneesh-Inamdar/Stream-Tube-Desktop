@@ -941,6 +941,7 @@ impl Render for PlayerView {
                                 changed
                             }
                             "speed" => crate::ui::music::scroll_speed_of(ev, &this.player, cx),
+                            "seek" => crate::ui::music::scroll_seek_of(ev, &this.player, crate::store::settings_snapshot().seek_step, cx),
                             _ => false,
                         };
                         if changed {

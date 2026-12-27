@@ -30,7 +30,7 @@ pub const DEFAULT_UP_NEXT_THUMBNAIL_WIDTH: u32 = 168;
 pub const UP_NEXT_THUMBNAIL_SIZES: &[(u32, &str)] = &[(128, "Small"), (DEFAULT_UP_NEXT_THUMBNAIL_WIDTH, "Medium"), (208, "Large")];
 /// What the mouse wheel does over the video: the stored value of
 /// `Settings::video_wheel` and its label in Settings.
-pub const WHEEL_ACTIONS: &[(&str, &str)] = &[("off", "Off"), ("volume", "Volume"), ("speed", "Speed")];
+pub const WHEEL_ACTIONS: &[(&str, &str)] = &[("off", "Off"), ("volume", "Volume"), ("speed", "Speed"), ("seek", "Seek")];
 
 fn default_video_wheel() -> String {
     WHEEL_ACTIONS[0].0.into()

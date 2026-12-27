@@ -1042,5 +1042,6 @@
   "Auto-translate": "Traduzir automaticamente",
   "YouTube isn't translating captions right now, so these are the original ones": "O YouTube não está traduzindo legendas no momento; estas são as originais",
   "Mouse wheel over video": "Mouse wheel over video",
-  "Scrolling over the video changes the volume or the playback speed": "Scrolling over the video changes the volume or the playback speed"
+  "Scrolling over the video changes the volume or the playback speed, or seeks": "Scrolling over the video changes the volume or the playback speed, or seeks",
+  "Seek": "Seek"
 }
