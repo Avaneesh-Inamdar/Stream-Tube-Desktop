@@ -137,6 +137,13 @@ pub(crate) fn start_with_track(video: VideoItem, format: Option<String>, track: 
         return;
     }
     let fmt = format.unwrap_or_else(|| store::settings_snapshot().download_format.clone());
+    let duplicate = cx
+        .try_global::<Downloads>()
+        .is_some_and(|d| duplicate_download(&video.id, &fmt, d.jobs.lock().iter().map(|j| (j.video.id.as_str(), j.format.as_str(), &j.status))));
+    if duplicate {
+        toast(cx, tf!("“{0}” is already downloading", video.title));
+        return;
+    }
     // without yt-dlp only 360p (one combined stream) or audio can be saved
     let transcript = TRANSCRIPTS.iter().any(|(format, _)| *format == fmt);
     if !transcript && fmt != "audio" && fmt != "single" && streams::ytdlp_path().is_none() {
@@ -579,6 +586,16 @@ fn remove_leftovers(dir: &std::path::Path, url: &str, name: Option<&str>, since:
     }
 }
 
+/// True when `jobs` already has a queued or running download of `video_id` in `format`.
+fn duplicate_download<'a>(video_id: &str, format: &str, jobs: impl IntoIterator<Item = (&'a str, &'a str, &'a JobStatus)>) -> bool {
+    jobs.into_iter().any(|(id, f, status)| id == video_id && f == format && matches!(status, JobStatus::Queued | JobStatus::Running))
+}
+
+/// The unfinished file of a native download, unique per job so two jobs can never share it.
+fn part_name(stem: &str, ext: &str, job_id: u64) -> String {
+    format!("{stem}.{ext}.{job_id}.part")
+}
+
 /// Without yt-dlp: progressive (muxed) stream or audio-only stream.
 fn native_download(job: &Job, dir: &std::path::Path, name: Option<&str>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
     let info = streams::get_streams(&job.video.id)?;
@@ -592,7 +609,7 @@ fn native_download(job: &Job, dir: &std::path::Path, name: Option<&str>, cancel:
     let stem = name.map(str::to_string).unwrap_or_else(|| format!("{} [{}]", sanitize(&info.title), job.video.id));
     let path = dir.join(format!("{stem}.{ext}"));
     // under another name until it's complete, so a stopped download doesn't look like a video
-    let part = dir.join(format!("{stem}.{ext}.part"));
+    let part = dir.join(part_name(&stem, ext, job.id));
     let mut f = std::fs::File::create(&part)?;
     let res = crate::api::http::download_to(&fmt.url, &mut f, |done, total| {
         let p = total.map(|t| done as f32 / t as f32).unwrap_or(0.0);
@@ -1295,5 +1312,35 @@ mod name_tests {
         assert_eq!(super::custom_name(&v, "  "), None);
         assert_eq!(super::custom_name(&v, "{channel} - {title} ({id})").as_deref(), Some("Chan - A_B_ test_ (e_04ZrNroTo)"));
         assert_eq!(super::custom_name(&v, "{title}...").as_deref(), Some("A_B_ test_"));
+    }
+
+    #[test]
+    fn a_second_job_for_the_same_video_and_format_is_refused() {
+        use super::JobStatus;
+        let jobs = [
+            ("abc", "1080", JobStatus::Running),
+            ("abc", "audio", JobStatus::Queued),
+            ("xyz", "720", JobStatus::Done("/tmp/a.mp4".into())),
+            ("xyz", "480", JobStatus::Failed("no".into())),
+            ("xyz", "360", JobStatus::Cancelled),
+        ];
+        let tuples = || jobs.iter().map(|(id, f, s)| (*id, *f, s));
+        assert!(super::duplicate_download("abc", "1080", tuples()));
+        assert!(super::duplicate_download("abc", "audio", tuples()));
+        assert!(!super::duplicate_download("abc", "720", tuples()));
+        assert!(!super::duplicate_download("xyz", "720", tuples()));
+        assert!(!super::duplicate_download("xyz", "480", tuples()));
+        assert!(!super::duplicate_download("xyz", "360", tuples()));
+        assert!(!super::duplicate_download("new", "1080", tuples()));
+    }
+
+    #[test]
+    fn native_part_files_are_unique_per_job() {
+        let a = super::part_name("Title [abc]", "mp4", 4);
+        let b = super::part_name("Title [abc]", "mp4", 5);
+        assert_eq!(a, "Title [abc].mp4.4.part");
+        assert_eq!(b, "Title [abc].mp4.5.part");
+        assert_ne!(a, b);
+        assert!(a.ends_with(".part") && b.ends_with(".part"));
     }
 }
