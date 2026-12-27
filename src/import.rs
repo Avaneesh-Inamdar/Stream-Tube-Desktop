@@ -135,7 +135,18 @@ pub fn import_freetube_blocked_channels(path: &Path) -> Result<usize> {
     Ok(added)
 }
 
+/// Largest file `import_file` will read: backups, OPML, FreeTube and PocketTube
+/// exports are far below this.
+const MAX_IMPORT_FILE: u64 = 64 * 1024 * 1024;
+
+/// Whether a file of `len` bytes is small enough to import.
+fn import_size_ok(len: u64) -> bool {
+    len <= MAX_IMPORT_FILE
+}
+
 pub fn import_file(path: &Path) -> Result<ImportReport> {
+    let len = std::fs::metadata(path)?.len();
+    anyhow::ensure!(import_size_ok(len), "Import file is too large: the limit is {} MiB", MAX_IMPORT_FILE / (1024 * 1024));
     let raw = std::fs::read(path)?;
     let text = String::from_utf8_lossy(&raw).trim_start_matches('\u{feff}').to_string();
     let mut rep = ImportReport::default();
@@ -563,6 +574,16 @@ mod tests {
         assert!(over.is_err(), "{over:?}");
         assert_eq!(super::read_capped(&path, 20).unwrap().len(), 20);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_files_over_the_size_limit_are_refused() {
+        assert!(super::import_size_ok(0));
+        assert!(super::import_size_ok(super::MAX_IMPORT_FILE - 1));
+        assert!(super::import_size_ok(super::MAX_IMPORT_FILE));
+        assert!(!super::import_size_ok(super::MAX_IMPORT_FILE + 1));
+        assert!(!super::import_size_ok(u64::MAX));
+        assert_eq!(super::MAX_IMPORT_FILE, 64 * 1024 * 1024);
     }
 
     #[test]
