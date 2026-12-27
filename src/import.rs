@@ -1,6 +1,6 @@
 //! Import/export of subscriptions, history and playlists.
 //! Supports YouTube Takeout (CSV + watch-history.json), NewPipe JSON, FreeTube .db (NDJSON), OPML,
-//! and Stream Tube's own full backup JSON.
+//! PocketTube subscription groups and Stream Tube's own full backup JSON.
 use crate::api::types::VideoItem;
 use crate::store;
 use anyhow::{Result, anyhow};
@@ -35,6 +35,15 @@ fn channel_id_from_url(u: &str) -> Option<String> {
 
 fn is_channel_id(id: &str) -> bool {
     id.len() == 24 && id.starts_with("UC") && id[2..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// A channel still needs metadata when nothing is stored yet or the stored name
+/// is empty or just the raw ID (a placeholder from an earlier failed lookup).
+fn needs_channel_name(existing: Option<&str>, channel_id: &str) -> bool {
+    match existing {
+        None => true,
+        Some(name) => name.is_empty() || name == channel_id,
+    }
 }
 
 /// Channels blocked in FreeTube, read from its `settings.db`. NeDB keeps one JSON
@@ -163,9 +172,11 @@ pub fn import_file(path: &Path) -> Result<ImportReport> {
     // JSON documents
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            let pockettube = parse_pockettube(&v).is_some();
             import_json_value(&v, &mut rep)?;
             let backup = v.get("streamtube").is_some() || v.get("ferrotube").is_some();
-            if !backup && rep.subscriptions + rep.history + rep.playlists == 0 {
+            // a PocketTube re-import that only confirms existing groups has nothing new to count
+            if !backup && !pockettube && rep.subscriptions + rep.history + rep.playlists == 0 {
                 return Err(anyhow!(crate::i18n::t("Nothing to import in this file").to_string()));
             }
             return Ok(rep);
@@ -266,6 +277,49 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
         }
         return Ok(());
     }
+    // PocketTube subscription groups
+    if let Some(groups) = parse_pockettube(v) {
+        let colors = [0x3ea6ff, 0xff4e45, 0x2ba640, 0xffa000, 0xab47bc, 0x26c6da];
+        // channel_id -> stored name, kept current so repairs and duplicates in
+        // later groups need no extra lookups
+        let mut known: std::collections::HashMap<String, String> =
+            store::subscriptions().into_iter().map(|s| (s.channel_id, s.name)).collect();
+        for (name, ids) in groups {
+            let pid = match store::profiles().into_iter().find(|p| p.name == name) {
+                Some(p) => p.id,
+                None => {
+                    let c = colors[store::profiles().len() % colors.len()];
+                    store::create_profile(&name, c)
+                }
+            };
+            for id in ids {
+                store::set_profile_channel(pid, &id, true);
+                let existing = known.get(&id).map(String::as_str);
+                if !needs_channel_name(existing, &id) {
+                    continue;
+                }
+                let (name, avatar) = match crate::api::innertube::channel(&id, None) {
+                    Ok(page) if !page.info.name.is_empty() => (page.info.name, page.info.avatar),
+                    _ => {
+                        // a channel that was absent before still needs its
+                        // subscription row; a placeholder row is left as is
+                        if existing.is_none() {
+                            store::subscribe(&id, &id, None);
+                            known.insert(id.clone(), id.clone());
+                            rep.subscriptions += 1;
+                        }
+                        continue;
+                    }
+                };
+                store::subscribe(&id, &name, avatar.as_deref());
+                if existing.is_none() {
+                    rep.subscriptions += 1;
+                }
+                known.insert(id.clone(), name);
+            }
+        }
+        return Ok(());
+    }
     // NewPipe subscriptions (entries carry a channel "url"; a one-line FreeTube
     // profiles.db has "id" instead and is handled further down)
     if let Some(subs) = newpipe_subscriptions(v) {
@@ -308,6 +362,37 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
     }
     import_freetube_line(v, rep);
     Ok(())
+}
+
+/// PocketTube subscription groups: group name -> channel IDs, in `ysc_meta` position order.
+/// `ysc_` keys carry PocketTube's own settings and are ignored.
+pub fn parse_pockettube(v: &Value) -> Option<Vec<(String, Vec<String>)>> {
+    let obj = v.as_object()?;
+    let meta = obj.get("ysc_meta").and_then(Value::as_object);
+    if !obj.contains_key("ysc_collection") && meta.is_none() {
+        return None;
+    }
+    let mut groups: Vec<(Option<i64>, usize, String, Vec<String>)> = Vec::new();
+    let mut any = false;
+    for (i, (name, value)) in obj.iter().enumerate() {
+        if name.starts_with("ysc_") {
+            continue;
+        }
+        let Some(items) = value.as_array() else { continue };
+        let ids: Vec<String> =
+            items.iter().filter_map(Value::as_str).filter(|id| is_channel_id(id)).map(str::to_string).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        any = true;
+        let position = meta.and_then(|m| m.get(name)).and_then(|e| e.get("position")).and_then(Value::as_i64);
+        groups.push((position, i, name.clone(), ids));
+    }
+    if !any {
+        return None;
+    }
+    groups.sort_by_key(|(pos, i, _, _)| (pos.is_none(), pos.unwrap_or(0), *i));
+    Some(groups.into_iter().map(|(_, _, name, ids)| (name, ids)).collect())
 }
 
 fn newpipe_subscriptions(v: &Value) -> Option<&Vec<Value>> {
@@ -497,6 +582,60 @@ mod tests {
         import_json_value(&backup, &mut rep).unwrap();
         import_json_value(&backup, &mut rep).unwrap();
         assert_eq!(store::profiles().iter().filter(|p| p.name == "Import test").count(), 1);
+    }
+
+    #[test]
+    fn pockettube_groups_follow_meta_position_and_skip_bad_entries() {
+        let id = |c: char| format!("UC{}", c.to_string().repeat(22));
+        let export: Value = serde_json::from_str(&format!(
+            r#"{{
+                "Zeta": ["{}", "not-a-channel-id", 42],
+                "Alpha": ["{}", "{}", "{}"],
+                "Beta": ["{}"],
+                "Empty": ["bad"],
+                "ysc_collection": {{"Alpha": "icon.png"}},
+                "ysc_meta": {{
+                    "Alpha": {{"icon": "a.png", "position": 2}},
+                    "Zeta": {{"icon": "z.png", "position": 1}}
+                }},
+                "ysc_deck": [],
+                "ysc_popup": {{}},
+                "ysc_settings": {{"theme": "dark"}},
+                "ysc_statistics": {{"count": 3}}
+            }}"#,
+            id('z'),
+            id('a'),
+            id('b'),
+            id('c'),
+            id('m')
+        ))
+        .unwrap();
+        let groups = super::parse_pockettube(&export).unwrap();
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0], ("Zeta".to_string(), vec![id('z')]));
+        assert_eq!(groups[1], ("Alpha".to_string(), vec![id('a'), id('b'), id('c')]));
+        assert_eq!(groups[2], ("Beta".to_string(), vec![id('m')]));
+    }
+
+    #[test]
+    fn needs_channel_name_takes_absent_empty_or_placeholder() {
+        let id = |c: char| format!("UC{}", c.to_string().repeat(22));
+        assert!(super::needs_channel_name(None, &id('x')));
+        assert!(super::needs_channel_name(Some(""), &id('x')));
+        assert!(super::needs_channel_name(Some(&id('x')), &id('x')));
+        assert!(!super::needs_channel_name(Some("Some Channel"), &id('x')));
+    }
+
+    #[test]
+    fn pockettube_needs_its_markers_and_a_valid_group() {
+        let id = format!("UC{}", "o".repeat(22));
+        assert!(super::parse_pockettube(&json!({"Alpha": [id.clone()]})).is_none());
+        assert!(super::parse_pockettube(&json!({"ysc_collection": {}, "ysc_meta": {}, "ysc_deck": []})).is_none());
+        assert!(super::parse_pockettube(&json!({"ysc_collection": {}, "Alpha": ["bad", 3]})).is_none());
+        assert!(super::parse_pockettube(&json!({"streamtube": 1, "profiles": []})).is_none());
+        assert!(super::parse_pockettube(&json!(["not", "an", "object"])).is_none());
+        let meta_only = json!({"ysc_meta": {"Only": {"position": 0}}, "Only": [id.clone()]});
+        assert_eq!(super::parse_pockettube(&meta_only), Some(vec![("Only".to_string(), vec![id])]));
     }
 
     #[test]

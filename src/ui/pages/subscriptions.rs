@@ -40,11 +40,11 @@ pub struct FeedPage {
 }
 
 impl FeedPage {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn for_profile(profile: Option<i64>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut s = Self {
             feed: FeedSnapshot::default(),
             account_feed: None,
-            profile: None,
+            profile,
             refreshing: false,
             progress: Arc::new((AtomicUsize::new(0), AtomicUsize::new(0))),
             scroll: ListState::new(0, ListAlignment::Top, px(200.)),
