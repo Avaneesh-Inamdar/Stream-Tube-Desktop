@@ -491,6 +491,8 @@
   "Video ID": "Идентификатор видео",
   "YouTube requested verification again when opening this video with your account.": "YouTube снова запросил подтверждение при открытии этого видео с вашим аккаунтом.",
   "YouTube requested verification before providing a video stream.": "YouTube запросил подтверждение перед выдачей видеопотока.",
+  "YouTube blocked anonymous playback for this video after trying {0}. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube заблокировал анонимное воспроизведение этого видео (попробованы: {0}). Попробуйте другую сеть или VPN-сервер, смените клиент воспроизведения в настройках, установите или обновите yt-dlp либо подключите «Историю просмотров YouTube», чтобы открыть видео с вашим аккаунтом.",
+  "YouTube blocked anonymous playback for this video. Try another network or VPN server, change Playback client in Settings, install or update yt-dlp, or connect “YouTube watch history” to play it with your account.": "YouTube заблокировал анонимное воспроизведение этого видео. Попробуйте другую сеть или VPN-сервер, смените клиент воспроизведения в настройках, установите или обновите yt-dlp либо подключите «Историю просмотров YouTube», чтобы открыть видео с вашим аккаунтом.",
   "Resolution": "Разрешение",
   "Frames": "Кадры",
   "Video codec": "Видеокодек",

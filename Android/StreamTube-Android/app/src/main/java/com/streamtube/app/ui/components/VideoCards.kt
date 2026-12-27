@@ -410,7 +410,7 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit, compact: Boolean =
                 transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)).togetherWith(androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))) },
                 label = "sub",
             ) { sub ->
-                Text(if (sub) "Subscribed" else "Subscribe", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text(if (sub) stringResource(R.string.action_subscribed) else stringResource(R.string.action_subscribe), style = MaterialTheme.typography.labelLarge, maxLines = 1)
             }
         }
     }
