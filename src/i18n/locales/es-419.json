@@ -499,7 +499,6 @@
   "Connection speed": "Velocidad de conexión",
   "Buffered data": "Datos en búfer",
   "Read from Shorts preload": "Leído desde la precarga de Shorts",
-  "Scroll over video to change volume": "Desliza sobre el video para cambiar el volumen",
   "Volume": "Volumen",
   "Speed": "Velocidad",
   "A/V sync": "Sincronización A/V",
@@ -1041,5 +1040,7 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "Traducir automáticamente",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube no está traduciendo los subtítulos en este momento; se muestran los originales"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube no está traduciendo los subtítulos en este momento; se muestran los originales",
+  "Mouse wheel over video": "Mouse wheel over video",
+  "Scrolling over the video changes the volume or the playback speed": "Scrolling over the video changes the volume or the playback speed"
 }

@@ -504,7 +504,6 @@
   "Connection speed": "Швидкість з’єднання",
   "Buffered data": "Буферизовані дані",
   "Read from Shorts preload": "Прочитано з попереднього завантаження Shorts",
-  "Scroll over video to change volume": "Прокрутіть над відео, щоб змінити гучність",
   "Volume": "Гучність",
   "Speed": "Швидкість",
   "A/V sync": "Синхронізація звуку й відео",
@@ -1041,5 +1040,7 @@
   "Start with Windows": "Start with Windows",
   "Open Stream Tube in the notification area when you sign in to Windows": "Open Stream Tube in the notification area when you sign in to Windows",
   "Auto-translate": "Автопереклад",
-  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones"
+  "YouTube isn't translating captions right now, so these are the original ones": "YouTube isn't translating captions right now, so these are the original ones",
+  "Mouse wheel over video": "Mouse wheel over video",
+  "Scrolling over the video changes the volume or the playback speed": "Scrolling over the video changes the volume or the playback speed"
 }
