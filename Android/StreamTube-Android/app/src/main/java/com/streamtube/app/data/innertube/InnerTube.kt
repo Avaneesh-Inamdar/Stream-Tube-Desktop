@@ -38,12 +38,26 @@ object InnerTube {
     }
 
     @Volatile var language: String = "en"
+    /** The country sent as `gl`; blank leaves the choice to YouTube. */
     @Volatile var region: String = "US"
+
+    /** The `gl` value to send, or null when YouTube should choose the region. */
+    val regionParam: String? get() = region.takeIf { it.isNotBlank() }
 
     val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val JSON_TYPE = "application/json".toMediaType()
 
     class ApiException(val status: Int, message: String) : IOException(message)
+
+    /** The client context of a request; a null [region] leaves `gl` out entirely. */
+    internal fun clientContext(client: Client, language: String, region: String?): JsonObject = buildJsonObject {
+        putJsonObject("client") {
+            put("clientName", client.clientName)
+            put("clientVersion", client.version)
+            put("hl", language)
+            region?.let { put("gl", it) }
+        }
+    }
 
     /** Posts to youtubei/v1/[endpoint] with the client context added to [body]. */
     suspend fun call(
@@ -53,14 +67,7 @@ object InnerTube {
         body: JsonObjectBuilder.() -> Unit,
     ): JsonObject = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
-            putJsonObject("context") {
-                putJsonObject("client") {
-                    put("clientName", client.clientName)
-                    put("clientVersion", client.version)
-                    put("hl", language)
-                    put("gl", region)
-                }
-            }
+            put("context", clientContext(client, language, regionParam))
             body()
         }
         val req = Request.Builder()

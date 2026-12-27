@@ -1,11 +1,18 @@
 package com.streamtube.app
 
 import com.streamtube.app.data.CallsToAction
+import com.streamtube.app.data.account.searchSuggestionsUrl
+import com.streamtube.app.data.innertube.EndScreen
+import com.streamtube.app.data.innertube.InnerTube
+import com.streamtube.app.data.prefs.AppSettings
 import com.streamtube.app.ui.screens.comments.CommentsController
 import com.streamtube.app.ui.screens.settings.settingIcon
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Tune
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,6 +66,42 @@ class NewFeaturesTest {
         assertEquals("1", CommentsController.bump("", 1))
         assertEquals("", CommentsController.bump("1", -1))
         assertEquals("1.2K", CommentsController.bump("1.2K", 1))
+    }
+
+    @Test fun automaticUsesTheDeviceCountryAndAllRegionsLeavesTheChoiceToYouTube() {
+        assertEquals("DE", AppSettings.contentRegion("", "DE"))
+        assertEquals("US", AppSettings.contentRegion("", ""))
+        assertEquals("GB", AppSettings.contentRegion("GB", "DE"))
+        assertNull(AppSettings.contentRegion(AppSettings.ALL_REGIONS, "DE"))
+    }
+
+    @Test fun innerTubeOmitsABlankRegion() {
+        val previous = InnerTube.region
+        try {
+            InnerTube.region = ""
+            assertNull(InnerTube.regionParam)
+            InnerTube.region = "US"
+            assertEquals("US", InnerTube.regionParam)
+        } finally {
+            InnerTube.region = previous
+        }
+    }
+
+    @Test fun innerTubeContextHasNoGlForAllRegions() {
+        val withoutRegion = InnerTube.clientContext(InnerTube.Client.WEB, "en", null)["client"] as JsonObject
+        assertNull(withoutRegion["gl"])
+        val withRegion = InnerTube.clientContext(InnerTube.Client.WEB, "en", "GB")["client"] as JsonObject
+        assertEquals("GB", (withRegion["gl"] as JsonPrimitive).content)
+    }
+
+    @Test fun urlsLeaveGlOutForAllRegions() {
+        val watch = EndScreen.watchUrl("video", "en", null)
+        assertFalse(watch.contains("gl="))
+        assertTrue(EndScreen.watchUrl("video", "en", "GB").contains("&gl=GB"))
+
+        val suggestions = searchSuggestionsUrl("youtube", "en", null)
+        assertFalse(suggestions.contains("gl="))
+        assertTrue(searchSuggestionsUrl("youtube", "en", "GB").endsWith("&gl=GB"))
     }
 
     @Test fun everySettingHasAnIcon() {

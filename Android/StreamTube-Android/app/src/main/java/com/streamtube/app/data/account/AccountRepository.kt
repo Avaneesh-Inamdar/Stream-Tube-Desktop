@@ -33,6 +33,13 @@ import java.security.SecureRandom
 @Serializable
 data class AccountInfo(val name: String, val handle: String? = null, val avatar: String? = null)
 
+/** The suggestqueries URL; a null [region] leaves `gl` out. [language] and [region] are already encoded. */
+internal fun searchSuggestionsUrl(client: String, language: String, region: String?): String = buildString {
+    append("https://suggestqueries-clients6.youtube.com/complete/search")
+    append("?client=$client&ds=yt&xhr=t&q=&hl=$language")
+    if (region != null) append("&gl=$region")
+}
+
 /** A code for the user to approve at youtube.com/activate. */
 class DeviceCode(val deviceCode: String, val userCode: String, val intervalSec: Int, val expiresInSec: Int) {
     /** The activation page with the code already filled in. */
@@ -326,9 +333,9 @@ class AccountRepository(private val store: SecureStore) {
         val web = if (tv == null) webAuth() else null
         if (tv == null && web == null) return@withContext emptyList()
         val hl = java.net.URLEncoder.encode(InnerTube.language, "UTF-8")
-        val gl = java.net.URLEncoder.encode(InnerTube.region, "UTF-8")
+        val gl = InnerTube.regionParam?.let { java.net.URLEncoder.encode(it, "UTF-8") }
         val req = Request.Builder()
-            .url("https://suggestqueries-clients6.youtube.com/complete/search?client=${if (tv != null) "youtube-lr" else "youtube"}&ds=yt&xhr=t&q=&hl=$hl&gl=$gl")
+            .url(searchSuggestionsUrl(if (tv != null) "youtube-lr" else "youtube", hl, gl))
             .apply {
                 if (tv != null) header("Authorization", "Bearer ${tv.token}").header("User-Agent", InnerTube.TV_UA)
                 else if (web != null) {

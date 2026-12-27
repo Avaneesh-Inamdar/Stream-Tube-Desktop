@@ -36,7 +36,7 @@ object EndScreen {
      */
     suspend fun fetch(videoId: String): List<EndScreenElement> = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url("https://www.youtube.com/watch?v=$videoId&hl=${InnerTube.language}&gl=${InnerTube.region}&has_verified=1&bpctr=9999999999")
+            .url(watchUrl(videoId))
             .header("User-Agent", Http.BROWSER_UA)
             .header("Accept-Language", InnerTube.language)
             .header("Cookie", "CONSENT=YES+1; SOCS=CAI")
@@ -45,6 +45,10 @@ object EndScreen {
         val json = extractObject(html, "ytInitialPlayerResponse") ?: return@withContext emptyList()
         parse(InnerTube.parse(json))
     }
+
+    /** The watch page URL; a null [region] leaves `gl` out. */
+    internal fun watchUrl(videoId: String, language: String = InnerTube.language, region: String? = InnerTube.regionParam): String =
+        "https://www.youtube.com/watch?v=$videoId&hl=$language${region?.let { "&gl=$it" }.orEmpty()}&has_verified=1&bpctr=9999999999"
 
     /** The JSON object assigned to [name] in a page's script, found by matching braces outside strings. */
     internal fun extractObject(html: String, name: String): String? {

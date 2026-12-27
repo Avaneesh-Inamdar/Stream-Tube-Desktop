@@ -6,6 +6,7 @@ import com.streamtube.app.data.LibraryRepository
 import com.streamtube.app.data.YouTubeRepository
 import com.streamtube.app.data.db.AppDatabase
 import com.streamtube.app.data.net.NetworkOptions
+import com.streamtube.app.data.prefs.AppSettings
 import com.streamtube.app.data.prefs.K
 import com.streamtube.app.data.prefs.SettingsRepository
 import com.streamtube.app.data.services.DeArrow
@@ -50,9 +51,11 @@ class AppContainer(val context: Context) {
         }
         scope.launch {
             settings.settings.map { it.contentLanguage to it.region }.distinctUntilChanged().collect { (lang, region) ->
-                youtube.setLocale(lang, region)
+                // null means All regions: no country is forced on either API client.
+                val country = AppSettings.contentRegion(region)
+                youtube.setLocale(lang, country)
                 com.streamtube.app.data.innertube.InnerTube.language = lang.ifBlank { java.util.Locale.getDefault().language }
-                com.streamtube.app.data.innertube.InnerTube.region = region.ifBlank { java.util.Locale.getDefault().country.ifBlank { "US" } }
+                com.streamtube.app.data.innertube.InnerTube.region = country ?: ""
             }
         }
         scope.launch {

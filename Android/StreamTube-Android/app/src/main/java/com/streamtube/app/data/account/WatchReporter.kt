@@ -212,7 +212,7 @@ internal object Tracking {
                 putJsonObject("client") {
                     put("clientName", "TVHTML5"); put("clientVersion", TV5_VERSION)
                     put("deviceMake", "Samsung"); put("deviceModel", "UKS9800"); put("osName", "Tizen"); put("osVersion", "2.4.0")
-                    put("userAgent", TV5_UA); put("hl", InnerTube.language); put("gl", InnerTube.region)
+                    put("userAgent", TV5_UA); put("hl", InnerTube.language); InnerTube.regionParam?.let { put("gl", it) }
                 }
             }
         }

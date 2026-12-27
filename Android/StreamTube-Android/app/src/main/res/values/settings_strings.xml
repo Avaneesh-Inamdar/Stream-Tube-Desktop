@@ -44,8 +44,9 @@
     <string name="settings_youtube_language_summary">Language for titles, dates and text from YouTube. Does not change the app language.</string>
     <string name="settings_device_language">Device language</string>
     <string name="settings_region">Region</string>
-    <string name="settings_region_summary">Changes trending, Explore and search results.</string>
+    <string name="settings_region_summary">Changes trending, Explore and search results. All regions lets YouTube choose by connection.</string>
     <string name="settings_automatic">Automatic</string>
+    <string name="settings_all_regions">All regions</string>
 
     <string name="settings_group_appearance">Appearance</string>
     <string name="settings_group_layout">Layout</string>

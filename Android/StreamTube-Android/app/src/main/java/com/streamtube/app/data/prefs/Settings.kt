@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
+import java.util.Locale
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
@@ -152,6 +153,18 @@ data class AppSettings(
     val deleteApkAfterInstall: Boolean = true,
 ) {
     fun sbAction(c: SbCategory): SegmentAction = sbActions[c.key] ?: c.default
+
+    companion object {
+        /** Region choice that leaves the country to YouTube instead of forcing one. */
+        const val ALL_REGIONS = "ALL"
+
+        /** The country sent to YouTube, or `null` for [ALL_REGIONS] (YouTube chooses by connection). */
+        fun contentRegion(region: String, deviceCountry: String = Locale.getDefault().country): String? = when {
+            region == ALL_REGIONS -> null
+            region.isBlank() -> deviceCountry.ifBlank { "US" }
+            else -> region
+        }
+    }
 }
 
 object K {
