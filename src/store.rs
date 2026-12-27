@@ -612,6 +612,7 @@ fn system_data_dir() -> PathBuf {
     // and computers
     if let Some(d) = portable_data_dir() {
         let _ = std::fs::create_dir_all(&d);
+        make_private(&d);
         return d;
     }
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
