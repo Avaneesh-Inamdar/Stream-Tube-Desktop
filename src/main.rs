@@ -202,7 +202,9 @@ fn main() {
                                 ui::app::restore_window(window);
                                 window.activate_window();
                                 if let Some(route) = ui::app::route_from_link(&arg) {
-                                    ui::app::navigate(route, window, cx);
+                                    // a link from a browser or a second launch opens in its own
+                                    // tab instead of replacing the video already playing
+                                    ui::app::open_in_new_tab(route, true, window, cx);
                                 }
                             });
                         });
