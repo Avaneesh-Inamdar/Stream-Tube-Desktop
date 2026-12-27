@@ -106,6 +106,7 @@ data class AppSettings(
     val seekbarThumbnails: Boolean = true,
     val progressWhenHidden: Boolean = true,
     val seekbarChapters: Boolean = true,
+    val hidePlayerActions: Boolean = false,
     val rotateToFullscreen: Boolean = true,
     val controlsTimeoutSec: Int = 3,
     val showTitleInPlayer: Boolean = true,
@@ -207,6 +208,7 @@ object K {
     val seekbarThumbnails = booleanPreferencesKey("seekbar_thumbnails")
     val progressWhenHidden = booleanPreferencesKey("progress_when_hidden")
     val seekbarChapters = booleanPreferencesKey("seekbar_chapters")
+    val hidePlayerActions = booleanPreferencesKey("hide_player_actions")
     val rotateToFullscreen = booleanPreferencesKey("rotate_fullscreen")
     val controlsTimeoutSec = intPreferencesKey("controls_timeout")
     val showTitleInPlayer = booleanPreferencesKey("show_title_player")
@@ -312,6 +314,7 @@ fun Preferences.toSettings(): AppSettings {
         seekbarThumbnails = this[K.seekbarThumbnails] ?: d.seekbarThumbnails,
         progressWhenHidden = this[K.progressWhenHidden] ?: d.progressWhenHidden,
         seekbarChapters = this[K.seekbarChapters] ?: d.seekbarChapters,
+        hidePlayerActions = this[K.hidePlayerActions] ?: d.hidePlayerActions,
         rotateToFullscreen = this[K.rotateToFullscreen] ?: d.rotateToFullscreen,
         controlsTimeoutSec = this[K.controlsTimeoutSec] ?: d.controlsTimeoutSec,
         showTitleInPlayer = this[K.showTitleInPlayer] ?: d.showTitleInPlayer,

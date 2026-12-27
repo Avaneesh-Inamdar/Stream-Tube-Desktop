@@ -377,6 +377,7 @@ private fun playerItems(s: AppSettings, e: SettingsEnv): List<PrefItem> {
         PrefItem.Toggle("Seek bar preview thumbnails", "Dragging the seek bar shows a preview frame", "Dragging shows only the time", s.seekbarThumbnails) { e.set(K.seekbarThumbnails, it) },
         PrefItem.Toggle("Progress line when controls are hidden", "A thin line stays along the bottom of the video", "The line hides with the controls", s.progressWhenHidden) { e.set(K.progressWhenHidden, it) },
         PrefItem.Toggle("Chapters on the seek bar", "The seek bar is split at chapters", "The seek bar is one line", s.seekbarChapters) { e.set(K.seekbarChapters, it) },
+        PrefItem.Toggle("Hide extra player buttons", "Like, dislike, comments, save, share and More videos are hidden in fullscreen", "The extra buttons show under the fullscreen seek bar", s.hidePlayerActions) { e.set(K.hidePlayerActions, it) },
     )
 }
 

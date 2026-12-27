@@ -476,7 +476,7 @@ fun PlayerControls(
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
-                    if (fullscreen && fullscreenActions != null) {
+                    if (fullscreen && fullscreenActions != null && !settings.hidePlayerActions) {
                         Box(Modifier.padding(top = 6.dp)) { fullscreenActions() }
                     }
                 }
