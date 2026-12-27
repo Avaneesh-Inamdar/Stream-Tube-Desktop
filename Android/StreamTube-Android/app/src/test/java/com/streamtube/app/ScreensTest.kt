@@ -44,6 +44,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -312,6 +313,17 @@ class ScreensTest {
     @Test fun settingsPlayer() { host { SettingsScreen("player") }; shot("settings_player") }
     @Test fun settingsGeneral() { host { SettingsScreen("general") }; shot("settings_general") }
     @Test fun settingsBackup() { host { SettingsScreen("backup") }; shot("settings_backup") }
+
+    @Test
+    fun settingsCaptionAlignmentCanBeChanged() {
+        host { SettingsScreen("captions") }
+        compose.onNode(hasText("Caption alignment")).performClick()
+        settle(600)
+        compose.onNode(hasText("Left") and hasClickAction()).performClick()
+        waitFor(10_000, "the caption alignment setting") { c.settings.settings.value.captionAlign == "left" }
+        runBlocking { c.settings.set(K.captionAlign, "center") }
+        waitFor(10_000, "the setting reset") { c.settings.settings.value.captionAlign == "center" }
+    }
 
     @Test fun settingsChoiceDialog() {
         host { SettingsScreen("player") }

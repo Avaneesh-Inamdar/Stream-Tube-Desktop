@@ -11,6 +11,9 @@ import com.streamtube.app.data.prefs.decodeSbActions
 import com.streamtube.app.data.prefs.encodeSbActions
 import com.streamtube.app.download.DownloadRepository
 import com.streamtube.app.player.PlayerState
+import androidx.media3.common.text.Cue
+import com.streamtube.app.ui.screens.watch.alignCaptionCue
+import com.streamtube.app.ui.screens.watch.normalizeCaptionAlign
 import com.streamtube.app.ui.components.parseTimestamp
 import com.streamtube.app.ui.screens.library.dayLabel
 import com.streamtube.app.ui.youTubeReason
@@ -67,6 +70,25 @@ class LogicTest {
         assertEquals(listOf("a", "b", "c", "d"), last.queue.map { it.id })
         assertEquals(2, last.queueIndex)
         assertEquals("e", s.withQueued(v("e"), next = false).queue.last().id)
+    }
+
+    @Test fun captionAlignmentMovesTextCuesToTheChosenSide() {
+        val cue = Cue.Builder().setText("Hello").setPosition(0f).setPositionAnchor(Cue.ANCHOR_TYPE_START).setSize(1f).build()
+        val left = alignCaptionCue(cue, "left")
+        assertEquals(android.text.Layout.Alignment.ALIGN_NORMAL, left.textAlignment)
+        assertEquals(Cue.ANCHOR_TYPE_START, left.positionAnchor)
+        assertEquals(0.05f, left.position, 0.0001f)
+        assertEquals(Cue.DIMEN_UNSET, left.size, 0.0001f)
+        val center = alignCaptionCue(cue, "center")
+        assertEquals(android.text.Layout.Alignment.ALIGN_CENTER, center.textAlignment)
+        assertEquals(Cue.ANCHOR_TYPE_MIDDLE, center.positionAnchor)
+        assertEquals(0.5f, center.position, 0.0001f)
+        val right = alignCaptionCue(cue, "right")
+        assertEquals(android.text.Layout.Alignment.ALIGN_OPPOSITE, right.textAlignment)
+        assertEquals(Cue.ANCHOR_TYPE_END, right.positionAnchor)
+        assertEquals(0.95f, right.position, 0.0001f)
+        assertEquals("center", normalizeCaptionAlign("top"))
+        assertEquals("right", normalizeCaptionAlign("right"))
     }
 
     @Test fun downloadNamesFitTheFileSystem() {

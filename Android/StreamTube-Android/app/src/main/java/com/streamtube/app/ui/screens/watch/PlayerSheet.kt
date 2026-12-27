@@ -487,7 +487,7 @@ fun PlayerSheet(
                                     onPipRectChanged(android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()))
                                 },
                                 zoom = zoom,
-                                captionScale = settings.captionScale, captionBackground = settings.captionBackground,
+                                captionScale = settings.captionScale, captionBackground = settings.captionBackground, captionAlign = settings.captionAlign,
                                 showCaptions = p > 0.5f,
                             )
                         }
