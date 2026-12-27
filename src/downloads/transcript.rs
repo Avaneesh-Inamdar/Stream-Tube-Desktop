@@ -74,6 +74,55 @@ fn plain_text(cues: &[Cue]) -> String {
     text
 }
 
+/// A reading copy, with a single seek point per paragraph. Word times are
+/// inherited from their cue, never interpolated from the text length.
+fn timed_text(cues: &[Cue]) -> String {
+    const TARGET: u64 = 15_000;
+    const MAX: u64 = 27_000;
+    let words: Vec<_> = cues
+        .iter()
+        .flat_map(|cue| cue.text.split_whitespace().map(|word| (cue.start, word)))
+        .collect();
+    let mut ends = words
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, word))| {
+            word.trim_end_matches(['"', '\'', '”', '’', '»', ')', ']', '」', '』'])
+                .ends_with(['.', '?', '!', '…', '。', '？', '！', '؟'])
+        })
+        .map(|(i, _)| i)
+        .peekable();
+    let mut output = String::new();
+    let mut start = 0;
+    let mut new_block = true;
+    for (i, &(time, word)) in words.iter().enumerate() {
+        // With unpunctuated captions, fall back to a cue boundary.
+        if new_block || time.saturating_sub(start) >= MAX {
+            if !output.is_empty() {
+                output.push_str("\n\n");
+            }
+            start = time;
+            let seconds = time / 1000;
+            if seconds >= 3600 {
+                let _ = write!(output, "{}:", seconds / 3600);
+            }
+            let _ = write!(output, "{:02}:{:02}  ", seconds / 60 % 60, seconds % 60);
+            new_block = false;
+        } else {
+            output.push(' ');
+        }
+        output.push_str(word);
+        if ends.next_if_eq(&i).is_some() {
+            let elapsed = time - start;
+            // Finish a little early if the next sentence would run too long.
+            new_block = elapsed >= TARGET
+                || (elapsed >= 9_000 && ends.peek().is_none_or(|&j| words[j].0 - start > MAX));
+        }
+    }
+    output.push('\n');
+    output
+}
+
 fn timestamp(ms: u64) -> String {
     format!(
         "{:02}:{:02}:{:02},{:03}",
@@ -277,10 +326,10 @@ pub(super) fn export(
         result => result?,
     };
     check_cancel()?;
-    let content = if job.format == "srt" {
-        srt(&cues, track.auto)
-    } else {
-        plain_text(&cues)
+    let content = match job.format.as_str() {
+        "srt" => srt(&cues, track.auto),
+        "timed.txt" => timed_text(&cues),
+        _ => plain_text(&cues),
     };
     let title = sanitize(&job.video.title);
     let mut limit = title.len().min(150);
@@ -409,6 +458,40 @@ mod tests {
             &track("ru-orig", "Russian", true, "url"),
             &track("ru", "Russian", true, "new")
         ));
+    }
+
+    #[test]
+    fn timed_paragraphs_follow_sentences_and_keep_the_first_cue_time() {
+        let c = cues(&json!({"events":[
+            {"tStartMs":980, "segs":[{"utf8":"Сначала 3.14"}]},
+            {"tStartMs":4500, "segs":[{"utf8":"и т.д. Ещё"}]},
+            {"tStartMs":16700, "segs":[{"utf8":"«фраза!» Дальше"}]},
+            {"tStartMs":21000, "segs":[{"utf8":"по-русски."}]},
+            {"tStartMs":3602500, "segs":[{"utf8":"Fin."}]}
+        ]}))
+        .unwrap();
+        assert_eq!(
+            timed_text(&c),
+            "00:00  Сначала 3.14 и т.д. Ещё «фраза!»\n\n00:16  Дальше по-русски.\n\n1:00:02  Fin.\n"
+        );
+    }
+
+    #[test]
+    fn timed_paragraphs_look_ahead_and_bound_unpunctuated_speech() {
+        let c = cues(&json!({"events":[
+            {"tStartMs":0, "segs":[{"utf8":"One"}]},
+            {"tStartMs":9500, "segs":[{"utf8":"sentence."}]},
+            {"tStartMs":13000, "segs":[{"utf8":"Another"}]},
+            {"tStartMs":29000, "segs":[{"utf8":"one."}]},
+            {"tStartMs":30000, "segs":[{"utf8":"no punctuation"}]},
+            {"tStartMs":54000, "segs":[{"utf8":"still talking"}]},
+            {"tStartMs":57000, "segs":[{"utf8":"last line"}]}
+        ]}))
+        .unwrap();
+        assert_eq!(
+            timed_text(&c),
+            "00:00  One sentence.\n\n00:13  Another one.\n\n00:30  no punctuation still talking\n\n00:57  last line\n"
+        );
     }
 
     #[test]
