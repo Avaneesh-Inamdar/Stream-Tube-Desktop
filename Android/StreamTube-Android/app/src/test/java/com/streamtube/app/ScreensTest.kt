@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,11 +40,13 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -51,6 +54,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.requestFocus
@@ -75,6 +79,7 @@ import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.StreamTubeRoot
 import com.streamtube.app.ui.components.Chip
+import com.streamtube.app.ui.components.MainTopBar
 import com.streamtube.app.ui.components.VideoCard
 import com.streamtube.app.ui.rememberFocusRingIndication
 import com.streamtube.app.ui.screens.channel.ChannelScreen
@@ -275,6 +280,22 @@ class ScreensTest {
     fun englishNavigation() {
         compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
         compose.onAllNodes(hasContentDescription("Subscriptions")).onFirst().assertExists()
+    }
+
+    @Test
+    fun topBarConsumesTouchesOverTheFeed() {
+        var feedClicks = 0
+        host {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().clickable { feedClicks++ })
+                MainTopBar()
+            }
+        }
+        compose.onNodeWithText("Stream Tube").performTouchInput { click() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(0, feedClicks)
+        compose.onNodeWithContentDescription("Search").performClick()
+        org.junit.Assert.assertEquals("search:null", opened.last())
     }
 
     @Test fun settingsPages() {
