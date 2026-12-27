@@ -69,6 +69,12 @@ class LogicTest {
         assertEquals("e", s.withQueued(v("e"), next = false).queue.last().id)
     }
 
+    @Test fun theIconFollowsThePickedAccent() {
+        assertEquals(AppIcon.Pink, AppIcon.of(null))
+        AppIcon.entries.forEach { assertEquals(it, AppIcon.of(it.accent)) }
+        assertEquals(AppIcon.Blue, AppIcon.of(0xFF3090F0))
+    }
+
     @Test fun downloadNamesFitTheFileSystem() {
         assertEquals("a_b", DownloadRepository.sanitize("a/b"))
         assertEquals("video", DownloadRepository.sanitize("  "))

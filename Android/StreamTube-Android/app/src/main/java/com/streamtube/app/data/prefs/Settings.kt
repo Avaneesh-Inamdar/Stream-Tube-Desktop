@@ -54,6 +54,8 @@ data class AppSettings(
     val amoled: Boolean = false,
     val dynamicColor: Boolean = false,
     val accent: Long = 0xFFFF0033,
+    /** The accent once one was picked: the app icon follows it. */
+    val iconAccent: Long? = null,
     val roundedThumbnails: Boolean = true,
     val startPage: String = "home",
     val gridColumns: Int = 0,
@@ -264,6 +266,7 @@ fun Preferences.toSettings(): AppSettings {
         amoled = this[K.amoled] ?: d.amoled,
         dynamicColor = this[K.dynamicColor] ?: d.dynamicColor,
         accent = this[K.accent] ?: d.accent,
+        iconAccent = this[K.accent],
         roundedThumbnails = this[K.roundedThumbnails] ?: d.roundedThumbnails,
         startPage = this[K.startPage] ?: d.startPage,
         gridColumns = this[K.gridColumns] ?: d.gridColumns,
