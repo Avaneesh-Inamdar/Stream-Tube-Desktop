@@ -356,11 +356,11 @@ class ScreensTest {
         val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
         fun shown() = app.packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.name.substringAfterLast('.') }.filter { it == "MainActivity" || it.startsWith("Icon") }
         org.junit.Assert.assertEquals(listOf("MainActivity"), shown())
-        com.streamtube.app.AppIcon.apply(app, 0xFF3EA6FF)
+        com.streamtube.app.AppIcon.applyLauncher(app, 0xFF3EA6FF)
         org.junit.Assert.assertEquals(listOf("IconBlue"), shown())
-        com.streamtube.app.AppIcon.apply(app, 0xFFFF0033)
+        com.streamtube.app.AppIcon.applyLauncher(app, 0xFFFF0033)
         org.junit.Assert.assertEquals(listOf("IconRed"), shown())
-        com.streamtube.app.AppIcon.apply(app, 0xFFF0307E)
+        com.streamtube.app.AppIcon.applyLauncher(app, 0xFFF0307E)
         org.junit.Assert.assertEquals(listOf("MainActivity"), shown())
     }
 
