@@ -150,6 +150,7 @@ impl FeedPage {
                             // it isn't in date order, and the day headings repeat
                             // ("Yesterday", "This week", "Yesterday") unless it is
                             crate::feed::sort_feed(&mut v);
+                            crate::feed::record_account_feed(&v);
                             return (v, 0, true, continuation);
                         }
                     }

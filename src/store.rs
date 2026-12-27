@@ -648,6 +648,7 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value
      CREATE TABLE IF NOT EXISTS playlist_items (playlist_id INTEGER NOT NULL, video_id TEXT NOT NULL, json TEXT NOT NULL, added_at INTEGER NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(playlist_id, video_id));
      CREATE TABLE IF NOT EXISTS search_history (query TEXT PRIMARY KEY, at INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS feed_cache (channel_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
+     CREATE TABLE IF NOT EXISTS channel_uploads (channel_id TEXT PRIMARY KEY, video_id TEXT NOT NULL, published_ts INTEGER NOT NULL, seen INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS channel_speed (channel_id TEXT PRIMARY KEY, speed REAL NOT NULL);
      CREATE TABLE IF NOT EXISTS saved_playlists (playlist_id TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL);";
 
@@ -881,6 +882,7 @@ pub fn unsubscribe(channel_id: &str) {
     let _ = conn.execute("DELETE FROM subscriptions WHERE channel_id=?1", [channel_id]);
     let _ = conn.execute("DELETE FROM profile_channels WHERE channel_id=?1", [channel_id]);
     let _ = conn.execute("DELETE FROM feed_cache WHERE channel_id=?1", [channel_id]);
+    let _ = conn.execute("DELETE FROM channel_uploads WHERE channel_id=?1", [channel_id]);
     bump_generation();
 }
 
@@ -950,6 +952,75 @@ pub fn feed_cache_put(channel_id: &str, videos: &[VideoItem]) {
             params![channel_id, j, crate::api::json::now()],
         );
     }
+}
+
+// ───────────────────────── latest uploads ─────────────────────────
+
+/// A subscription as the sidebar lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SidebarChannel {
+    pub channel: Subscription,
+    /// it uploaded something since its page was last opened
+    pub has_new: bool,
+}
+
+/// Subscriptions with the latest uploaders first; channels without a known upload
+/// come last, by name.
+pub fn subscriptions_by_upload() -> Vec<SidebarChannel> {
+    subscriptions_by_upload_in(&db().lock())
+}
+
+fn subscriptions_by_upload_in(conn: &Connection) -> Vec<SidebarChannel> {
+    let mut st = conn
+        .prepare(
+            "SELECT s.channel_id, s.name, s.avatar, COALESCE(u.seen, 1) = 0
+             FROM subscriptions s LEFT JOIN channel_uploads u ON u.channel_id = s.channel_id
+             ORDER BY COALESCE(u.published_ts, 0) DESC, s.name COLLATE NOCASE",
+        )
+        .unwrap();
+    st.query_map([], |r| {
+        Ok(SidebarChannel { channel: Subscription { channel_id: r.get(0)?, name: r.get(1)?, avatar: r.get(2)? }, has_new: r.get(3)? })
+    })
+    .unwrap()
+    .filter_map(Result::ok)
+    .collect()
+}
+
+/// Channels whose uploads were checked at least once.
+pub fn channels_with_known_uploads() -> std::collections::HashSet<String> {
+    let conn = db().lock();
+    let mut st = conn.prepare("SELECT channel_id FROM channel_uploads").unwrap();
+    st.query_map([], |r| r.get(0)).unwrap().filter_map(Result::ok).collect()
+}
+
+/// Notes a channel's latest upload (id and time), `None` when it has none.
+pub fn record_upload(channel_id: &str, latest: Option<(&str, i64)>) {
+    if record_upload_in(&db().lock(), channel_id, latest) {
+        bump_generation();
+    }
+}
+
+/// The first check of a channel is the baseline and counts as seen. Times derived
+/// from "3 days ago" move with every fetch, so only another video is a new upload.
+fn record_upload_in(conn: &Connection, channel_id: &str, latest: Option<(&str, i64)>) -> bool {
+    let (video_id, published_ts) = latest.unwrap_or(("", 0));
+    conn.execute(
+        "INSERT INTO channel_uploads(channel_id, video_id, published_ts, seen) VALUES (?1, ?2, ?3, 1)
+         ON CONFLICT(channel_id) DO UPDATE SET video_id=excluded.video_id, published_ts=excluded.published_ts, seen=0
+         WHERE excluded.video_id <> channel_uploads.video_id AND excluded.published_ts > channel_uploads.published_ts",
+        params![channel_id, video_id, published_ts],
+    )
+    .is_ok_and(|n| n > 0)
+}
+
+pub fn mark_uploads_seen(channel_id: &str) {
+    if mark_uploads_seen_in(&db().lock(), channel_id) {
+        bump_generation();
+    }
+}
+
+fn mark_uploads_seen_in(conn: &Connection, channel_id: &str) -> bool {
+    conn.execute("UPDATE channel_uploads SET seen=1 WHERE channel_id=?1 AND seen=0", [channel_id]).is_ok_and(|n| n > 0)
 }
 
 // ───────────────────────── history ─────────────────────────
@@ -2111,5 +2182,61 @@ pub fn sync_autostart() {
             };
             let _ = cmd.creation_flags(0x0800_0000).output(); // CREATE_NO_WINDOW
         });
+    }
+}
+
+#[cfg(test)]
+mod upload_order_tests {
+    use super::*;
+
+    fn conn(channels: &[&str]) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        for c in channels {
+            conn.execute("INSERT INTO subscriptions(channel_id, name, added_at) VALUES (?1, ?1, 0)", [c]).unwrap();
+        }
+        conn
+    }
+
+    fn listed(conn: &Connection) -> Vec<(String, bool)> {
+        subscriptions_by_upload_in(conn).into_iter().map(|s| (s.channel.name, s.has_new)).collect()
+    }
+
+    fn row(name: &str, has_new: bool) -> (String, bool) {
+        (name.to_string(), has_new)
+    }
+
+    #[test]
+    fn latest_uploaders_come_first_and_unknown_ones_last_by_name() {
+        let conn = conn(&["zoe", "Bob", "amy", "old"]);
+        record_upload_in(&conn, "old", Some(("v1", 100)));
+        record_upload_in(&conn, "zoe", Some(("v2", 200)));
+        record_upload_in(&conn, "Bob", None);
+        assert_eq!(listed(&conn), [row("zoe", false), row("old", false), row("amy", false), row("Bob", false)]);
+    }
+
+    #[test]
+    fn only_another_newer_video_sets_the_dot_until_the_channel_is_opened() {
+        let conn = conn(&["a", "b"]);
+        assert!(record_upload_in(&conn, "a", Some(("v1", 100))));
+        record_upload_in(&conn, "b", Some(("w1", 150)));
+        // the same video again, with a time that moved
+        assert!(!record_upload_in(&conn, "a", Some(("v1", 180))));
+        // the latest one was deleted: an older video is the newest now
+        assert!(!record_upload_in(&conn, "a", Some(("v0", 50))));
+        assert_eq!(listed(&conn), [row("b", false), row("a", false)]);
+        assert!(record_upload_in(&conn, "a", Some(("v2", 200))));
+        assert_eq!(listed(&conn), [row("a", true), row("b", false)]);
+        assert!(mark_uploads_seen_in(&conn, "a"));
+        assert!(!mark_uploads_seen_in(&conn, "a"));
+        assert_eq!(listed(&conn), [row("a", false), row("b", false)]);
+    }
+
+    #[test]
+    fn a_first_upload_after_an_empty_check_is_new() {
+        let conn = conn(&["a"]);
+        record_upload_in(&conn, "a", None);
+        assert!(record_upload_in(&conn, "a", Some(("v1", 100))));
+        assert_eq!(listed(&conn), [row("a", true)]);
     }
 }
