@@ -96,6 +96,12 @@ fn fetch_channel(sub: &Subscription, full: bool, shorts: bool, live: bool) -> Op
     Some(out)
 }
 
+/// Whether a fetch may replace the cached feed: an empty result never replaces
+/// a non-empty cache, while a first fetch (or an empty cache) may store empty.
+fn should_replace_feed(cached_len: Option<usize>, fetched_len: usize) -> bool {
+    fetched_len > 0 || cached_len.unwrap_or(0) == 0
+}
+
 /// Refreshes the feed for all (or filtered) subscriptions. `progress(done, total)` is called from worker threads.
 pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usize) + Send + Sync + 'static) -> (Vec<VideoItem>, usize) {
     let s = store::settings_snapshot();
@@ -120,7 +126,16 @@ pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usi
                 let i = next.fetch_add(1, Ordering::SeqCst);
                 let Some(sub) = subs.get(i) else { break };
                 match fetch_channel(sub, full, shorts, live) {
-                    Some(v) => store::feed_cache_put(&sub.channel_id, &v),
+                    Some(v) => {
+                        if !v.is_empty() {
+                            store::feed_cache_put(&sub.channel_id, &v);
+                        } else {
+                            let cached = store::feed_cache_get(&sub.channel_id).map(|(vids, _)| vids.len());
+                            if should_replace_feed(cached, v.len()) {
+                                store::feed_cache_put(&sub.channel_id, &v);
+                            }
+                        }
+                    }
                     None => {
                         failed.fetch_add(1, Ordering::SeqCst);
                     }
@@ -136,4 +151,18 @@ pub fn refresh(channel_filter: Option<Vec<String>>, progress: impl Fn(usize, usi
     let filter = channel_filter.as_deref();
     let (feed, _) = cached_feed(filter);
     (feed, failed.load(Ordering::SeqCst))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_fetch_never_overwrites_a_non_empty_cached_feed() {
+        assert!(!should_replace_feed(Some(3), 0));
+        assert!(should_replace_feed(Some(0), 0));
+        assert!(should_replace_feed(None, 0));
+        assert!(should_replace_feed(Some(3), 2));
+        assert!(should_replace_feed(None, 1));
+    }
 }
