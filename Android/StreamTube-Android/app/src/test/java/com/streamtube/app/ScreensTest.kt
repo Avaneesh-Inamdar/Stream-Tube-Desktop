@@ -297,6 +297,9 @@ class ScreensTest {
         org.junit.Assert.assertEquals(0, feedClicks)
         compose.onNodeWithContentDescription("Search").performClick()
         org.junit.Assert.assertEquals("search:null", opened.last())
+    }
+
+    @Test
     fun shortsRemembersThePageItWasOn() {
         val list = (0 until 10).map { VideoItem("short$it", "Short $it", durationSec = 30) }
         val vm = com.streamtube.app.ui.screens.shorts.ShortsViewModel(c, com.streamtube.app.ui.ShortsSession(list, 1))
@@ -363,6 +366,9 @@ class ScreensTest {
         org.junit.Assert.assertEquals(0, compose.onAllNodes(hasText("Like")).fetchSemanticsNodes().size)
         org.junit.Assert.assertEquals(0, compose.onAllNodes(hasText("Dislike")).fetchSemanticsNodes().size)
         runBlocking { c.settings.set(K.hidePlayerActions, false) }
+    }
+
+    @Test
     fun settingsControlsTimeoutShowsTwoSeconds() {
         host { SettingsScreen(null) }
         compose.onNode(hasSetTextAction()).performTextInput("Hide controls after")
