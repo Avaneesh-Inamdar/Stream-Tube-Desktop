@@ -22,6 +22,8 @@ use std::sync::Arc;
 pub struct Pal {
     pub dark: bool,
     pub bg: Hsla,
+    /// what the window itself is filled with: `bg`, or a tint over its material
+    pub window: Hsla,
     pub surface: Hsla,
     pub surface2: Hsla,
     pub hover: Hsla,
@@ -52,6 +54,7 @@ impl Pal {
             Self {
                 dark,
                 bg: rgb(0x0f0f0f).into(),
+                window: rgb(0x0f0f0f).into(),
                 surface: rgb(0x212121).into(),
                 surface2: rgb(0x282828).into(),
                 hover: rgb(0x3a3a3a).into(),
@@ -70,6 +73,7 @@ impl Pal {
             Self {
                 dark,
                 bg: rgb(0xffffff).into(),
+                window: rgb(0xffffff).into(),
                 surface: rgb(0xf2f2f2).into(),
                 surface2: rgb(0xffffff).into(),
                 hover: rgb(0xe5e5e5).into(),
@@ -100,15 +104,64 @@ pub fn ui_rem_size() -> Pixels {
     rem_size_for_scale(crate::store::settings_snapshot().ui_scale)
 }
 
-pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
+/// Whether Windows draws Mica and Acrylic behind windows (Windows 11 22H2 and later).
+pub fn material_supported() -> bool {
+    #[cfg(windows)]
+    {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(|| {
+            let mut version = Default::default();
+            let read = unsafe { windows::Wdk::System::SystemServices::RtlGetVersion(&mut version) };
+            read.is_ok() && version.dwBuildNumber >= 22621
+        })
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// The window material chosen in the settings, and how much of the page color goes over it.
+fn window_material(name: &str) -> Option<(WindowBackgroundAppearance, f32)> {
+    match name {
+        "mica" => Some((WindowBackgroundAppearance::MicaBackdrop, 0.3)),
+        "mica_alt" => Some((WindowBackgroundAppearance::MicaAltBackdrop, 0.2)),
+        // Acrylic shows the windows behind it: text needs more to stand on
+        "acrylic" => Some((WindowBackgroundAppearance::Blurred, 0.7)),
+        _ => None,
+    }
+}
+
+/// Windows tints the material for the system's theme; the app may use the other one.
+#[cfg(windows)]
+fn set_material_theme(window: &Window, dark: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    if let RawWindowHandle::Win32(w) = handle.as_raw() {
+        // a BOOL
+        let dark = i32::from(dark);
+        let _ = unsafe { DwmSetWindowAttribute(HWND(w.hwnd.get() as *mut _), DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), size_of::<i32>() as u32) };
+    }
+}
+
+pub fn apply_theme(mut window: Option<&mut Window>, cx: &mut App) {
     let s = crate::store::settings_snapshot();
     let dark = match s.theme.as_str() {
         "light" => false,
         "system" => window.as_ref().map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)).unwrap_or(true),
         _ => true,
     };
-    let p = Pal::new(dark, s.accent);
+    let mut p = Pal::new(dark, s.accent);
+    let material = window_material(&s.window_material).filter(|_| material_supported());
+    if let Some((_, tint)) = material {
+        p.window = p.bg.opacity(tint);
+    }
     cx.set_global(p);
+    if let Some(window) = window.as_deref_mut() {
+        #[cfg(windows)]
+        set_material_theme(window, dark);
+        window.set_background_appearance(material.map_or(WindowBackgroundAppearance::Opaque, |m| m.0));
+    }
     let rem = rem_size_for_scale(s.ui_scale);
     gpui_kit::component::Theme::change(
         if dark { gpui_kit::component::ThemeMode::Dark } else { gpui_kit::component::ThemeMode::Light },
@@ -122,6 +175,10 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         t.ring = p.accent;
         t.selection = p.accent.opacity(0.35);
         t.font_size = rem;
+        if material.is_some() {
+            // the root view paints this over the whole window
+            t.background = p.bg.opacity(0.);
+        }
     });
 }
 

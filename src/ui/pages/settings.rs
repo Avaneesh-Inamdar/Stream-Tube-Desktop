@@ -796,6 +796,14 @@ impl SettingsPage {
                 cx,
             ))
             .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
+            .when(material_supported(), |d| {
+                d.child(row(
+                    "Window material",
+                    "Lets the desktop show through the window's background",
+                    self.choice("window-material", &[("none".to_string(), "None"), ("mica".to_string(), "Mica"), ("mica_alt".to_string(), "Mica Alt"), ("acrylic".to_string(), "Acrylic")], s.window_material.clone(), |s, v| s.window_material = v, cx),
+                    cx,
+                ))
+            })
             .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
             .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
             .child(row(
@@ -1472,7 +1480,8 @@ impl SettingsPage {
                     .child(row(
                         "Import",
                         "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup",
-                        pill("imp", Some("upload"), "Choose file…", cx).on_click(|_, _, cx| {
+                        pill("imp", Some("upload"), "Choose file…", cx).on_click(|_, window, cx| {
+                            let main = window.window_handle();
                             let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import".into()) });
                             cx.spawn(async move |cx| {
                                 if let Ok(Ok(Some(paths))) = rx.await {
@@ -1484,8 +1493,8 @@ impl SettingsPage {
                                                 Err(e) => toast(cx, tf!("Import failed: {0}", e)),
                                             }
                                             cx.set_global(crate::ui::cards::Watched(store::progress_map()));
-                                            apply_theme(None, cx);
                                         });
+                                        let _ = main.update(cx, |_, window, cx| apply_theme(Some(window), cx));
                                     }
                                 }
                             })
