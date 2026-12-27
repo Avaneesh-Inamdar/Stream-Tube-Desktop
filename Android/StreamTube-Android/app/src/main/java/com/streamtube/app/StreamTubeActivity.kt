@@ -246,6 +246,7 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pip = isInPictureInPictureMode
         container.player.inPictureInPicture = isInPictureInPictureMode
+        if (isInPictureInPictureMode) updateAppIcon()
         updateKeepScreenOn()
     }
 
@@ -286,11 +287,14 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         return landscape != turned
     }
 
-    // Launchers redraw the app's icon when it changes: do it as the app leaves the screen.
+    // Launchers redraw the app's icon when it changes: do it as the app leaves the screen,
+    // which with a video in picture-in-picture isn't a stop.
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) AppIcon.apply(this, container.settings.current.iconAccent)
+        if (!isChangingConfigurations) updateAppIcon()
     }
+
+    private fun updateAppIcon() = AppIcon.apply(this, container.settings.current.iconAccent)
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipReceiver) }
