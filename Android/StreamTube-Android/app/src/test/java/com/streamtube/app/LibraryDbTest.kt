@@ -146,4 +146,18 @@ class LibraryDbTest {
             settings.resetAll()
         }
     }
+
+    @Test
+    fun aBackupWithWrongSettingTypesKeepsTheAppStartable() = runBlocking {
+        val settings = com.streamtube.app.data.prefs.SettingsRepository(context, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
+        settings.restore(mapOf("theme" to 1, "amoled" to "yes", "default_speed" to 0f, "speed:abc" to "fast", "grid_columns" to 100_000, "region" to "DE"))
+        val s = settings.settings.first { it.region == "DE" }
+        val d = com.streamtube.app.data.prefs.AppSettings()
+        assertEquals(d.theme, s.theme)
+        assertEquals(d.amoled, s.amoled)
+        assertEquals(d.defaultSpeed, s.defaultSpeed)
+        assertEquals(d.gridColumns, s.gridColumns)
+        assertEquals(null, settings.channelSpeed("abc"))
+        settings.resetAll()
+    }
 }

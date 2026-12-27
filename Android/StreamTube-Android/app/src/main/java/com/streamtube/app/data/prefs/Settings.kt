@@ -10,8 +10,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,7 +24,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "settings",
+    // An unreadable file would otherwise stop the app from ever starting again.
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** What SponsorBlock does with one category of segment. */
 enum class SegmentAction(val label: String) {
@@ -384,6 +391,25 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
 
     suspend fun setChannelSpeed(channelUrl: String, speed: Float) = set(K.speedFor(channelUrl), speed)
 
+    /** Whether a value from a backup has the type and range its setting is read with: a wrong one crashes every start. */
+    private fun usable(name: String, v: Any?): Boolean {
+        val speed = name.startsWith(K.speedFor("").name) || name == K.defaultSpeed.name || name == K.holdSpeed.name
+        if (speed) return v is Float && v in 0.1f..8f
+        if (v is Float && !v.isFinite()) return false
+        if (name == K.gridColumns.name && v !in 0..12) return false
+        val one = mutablePreferencesOf()
+        when (v) {
+            is Boolean -> one[booleanPreferencesKey(name)] = v
+            is Int -> one[intPreferencesKey(name)] = v
+            is Long -> one[longPreferencesKey(name)] = v
+            is Float -> one[floatPreferencesKey(name)] = v
+            is String -> one[stringPreferencesKey(name)] = v
+            is Set<*> -> one[stringSetPreferencesKey(name)] = v.filterIsInstance<String>().toSet()
+            else -> return false
+        }
+        return runCatching { one.toSettings() }.isSuccess
+    }
+
     suspend fun resetAll() {
         store.edit { it.clear() }
     }
@@ -394,6 +420,7 @@ class SettingsRepository(private val context: Context, scope: CoroutineScope) {
     suspend fun restore(values: Map<String, Any?>) {
         store.edit { prefs ->
             for ((name, v) in values) {
+                if (!usable(name, v)) continue
                 when (v) {
                     is Boolean -> prefs[booleanPreferencesKey(name)] = v
                     is Int -> prefs[intPreferencesKey(name)] = v

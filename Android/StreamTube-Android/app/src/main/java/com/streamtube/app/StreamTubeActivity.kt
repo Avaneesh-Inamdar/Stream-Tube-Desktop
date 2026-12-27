@@ -64,6 +64,14 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
 
     override val isInPictureInPicture: Boolean get() = pip
 
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            updatePipParams()
+            updateKeepScreenOn()
+        }
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = updatePipParams()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -71,13 +79,7 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         setContent {
             StreamTubeRoot(container, this, links, openPlayer, openDownloads)
         }
-        container.player.player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                updatePipParams()
-                updateKeepScreenOn()
-            }
-            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = updatePipParams()
-        })
+        container.player.player.addListener(playerListener)
         lifecycleScope.launch {
             container.player.state.collect {
                 updatePipParams()
@@ -298,6 +300,8 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipReceiver) }
+        // the player outlives this screen, and would keep it in memory
+        container.player.player.removeListener(playerListener)
         orientationListener?.disable()
         exitListener?.disable()
         controllerFuture?.let { MediaController.releaseFuture(it) }
