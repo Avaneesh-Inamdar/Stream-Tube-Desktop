@@ -1,6 +1,6 @@
 //! Video surface + YouTube-style controls.
 use super::aspect;
-use super::controller::{KeyboardFeedback, Player, CAPTION_MARGIN, caption_align_at, caption_align_frac, caption_size_at, caption_size_frac, caption_size_percent};
+use super::controller::{KeyboardFeedback, Player, SleepTimer, CAPTION_MARGIN, caption_align_at, caption_align_frac, caption_size_at, caption_size_frac, caption_size_percent};
 use crate::i18n::{t as translate, tf};
 use crate::api::json::format_duration;
 use crate::api::services;
@@ -365,6 +365,7 @@ enum Menu {
     AudioOnly,
     Ambient,
     Annotations,
+    SleepTimer,
     /// Subtitles/CC > Options: how captions look
     CaptionOptions,
     CaptionPick(CapField),
@@ -2895,7 +2896,7 @@ impl PlayerView {
                 let audio_tracks = pl.audio_tracks();
                 let audio_only = pl.audio_only;
                 let speed = pl.speed;
-                // youtube.com's order, top to bottom: Ambient mode, Annotations, Audio track,
+                // Menu order: Ambient mode, Annotations, Sleep timer, Audio track,
                 // Subtitles/CC, Playback speed, Quality. The app's own audio options go
                 // first, where youtube.com has Stable Volume; Loop, Stats for nerds and the
                 // rest are in the right-click menu, as on youtube.com.
@@ -2926,6 +2927,10 @@ impl PlayerView {
                                 .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Annotations); cx.notify() })),
                         )
                     })
+                    .child(
+                        row("m-sleep".into(), Some("clock"), translate("Sleep timer").into(), Some(pl.sleep_timer_label()), false)
+                            .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::SleepTimer); cx.notify() })),
+                    )
                     .when(audio_tracks.len() > 1, |d| {
                         let cur = pl.audio_track.clone().unwrap_or_else(|| translate("Default").into());
                         d.child(row("m-a".into(), Some("languages"), translate("Audio track").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Audio); cx.notify() })))
@@ -2933,6 +2938,24 @@ impl PlayerView {
                     .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
                     .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
                     .child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })));
+            }
+            Menu::SleepTimer => {
+                let timer = pl.sleep_timer;
+                panel = panel.child(header("Sleep timer", Menu::Main, cx))
+                    .child(row("sleep-off".into(), None, translate("Off").into(), None, timer == SleepTimer::Off).on_click(cx.listener(|t, _, _, cx| {
+                        t.menu = None;
+                        t.player.update(cx, |p, cx| p.set_sleep_timer_minutes(None, cx));
+                    })));
+                for m in [10, 15, 20, 30, 45, 60] {
+                    panel = panel.child(row(format!("sleep-{m}").into(), None, tf!("{0} minutes", m), None, false).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = None;
+                        t.player.update(cx, |p, cx| p.set_sleep_timer_minutes(Some(m), cx));
+                    })));
+                }
+                panel = panel.child(row("sleep-end".into(), None, translate("End of video").into(), None, timer == SleepTimer::EndOfVideo).on_click(cx.listener(|t, _, _, cx| {
+                    t.menu = None;
+                    t.player.update(cx, |p, cx| p.set_sleep_timer_end_of_video(cx));
+                })));
             }
             Menu::Quality => {
                 let cur = pl.quality;
