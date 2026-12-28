@@ -1840,9 +1840,8 @@ impl AppView {
             }
         }));
         subs.push(cx.observe_window_appearance(window, |_, window, cx| {
-            if store::settings_snapshot().theme == "system" {
-                apply_theme(Some(window), cx);
-            }
+            // also with a fixed theme: the window material goes back to the system's
+            apply_theme(Some(window), cx);
         }));
         window.on_window_should_close(cx, |window, cx| {
             crate::save_window_bounds(window, cx);
@@ -2822,7 +2821,6 @@ impl AppView {
             .gap_1()
             .h(px(TAB_BAR_HEIGHT))
             .px_3()
-            .bg(p.bg)
             .border_b_1()
             .border_color(p.border)
             .overflow_x_scroll();
@@ -3771,7 +3769,6 @@ impl AppView {
             .items_center()
             .h(rems(3.5))
             .pl_4()
-            .bg(p.bg)
             .child(
                 div()
                     .flex()
@@ -5125,7 +5122,7 @@ impl Render for AppView {
             .relative()
             .flex()
             .flex_col()
-            .bg(p.bg)
+            .bg(p.window)
             .text_color(p.text)
             .font_family(".SystemUIFont")
             .capture_key_down(cx.listener(Self::capture_fullscreen_escape))
@@ -5147,6 +5144,7 @@ impl Render for AppView {
         let page_area = div()
             .relative()
             .overflow_hidden()
+            .bg(p.page)
             // the players drawn over this area (by `Shell`) are clipped to it
             .child(canvas(move |b, _, _| clip.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
             // Measure inside the page's px_6 gutters before the cached page lays out its cards.
@@ -5206,6 +5204,8 @@ impl Render for AppView {
             } else {
                 Some(self.render_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
             };
+            // beside a see-through sidebar the page is a pane of its own
+            let pane = sidebar.is_some() && p.window != p.bg;
             let incognito_banner = crate::incognito::active().then(|| {
                 div()
                     .id("incognito-banner")
@@ -5243,7 +5243,7 @@ impl Render for AppView {
                     .flex_1()
                     .min_h_0()
                     .children(sidebar)
-                    .child(page_area.flex_1().min_w_0().h_full()),
+                    .child(page_area.flex_1().min_w_0().h_full().when(pane, |d| d.rounded_tl_xl())),
             );
             // Shorts keep their own player
             if super::music::on(cx) && !is_shorts {
