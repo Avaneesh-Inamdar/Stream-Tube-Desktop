@@ -17,8 +17,10 @@ mod media_controls;
 mod media_session;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod notifications;
 mod perf;
 mod player;
+mod queue;
 mod recommend;
 mod store;
 mod taskbar_progress;

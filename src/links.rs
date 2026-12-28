@@ -15,10 +15,12 @@ pub fn normalize(arg: &str) -> String {
     let rest = rest.trim_start_matches('/');
     if let Some(q) = rest.strip_prefix("open?").or_else(|| rest.strip_prefix("open/?")) {
         if let Some(u) = q.split('&').find_map(|kv| kv.strip_prefix("url=")) {
-            return crate::api::http::urldecode(u);
+            let decoded = crate::api::http::urldecode(u);
+            return if crate::ui::is_web_url(&decoded) { decoded } else { String::new() };
         }
         if let Some(v) = q.split('&').find_map(|kv| kv.strip_prefix("v=")) {
-            return format!("https://www.youtube.com/watch?v={v}");
+            let valid = !v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            return if valid { format!("https://www.youtube.com/watch?v={v}") } else { String::new() };
         }
     }
     if rest.starts_with("http:") || rest.starts_with("https:") {
@@ -138,7 +140,10 @@ pub fn listen() -> Option<futures::channel::mpsc::UnboundedReceiver<String>> {
     // Any local process can reach a loopback port, so a link is only taken with this
     // secret. It lives in the profile folder, which only this user can read.
     let token = new_token();
-    std::fs::write(port_file(), format!("{port} {} {token}", std::process::id())).ok()?;
+    let payload = format!("{port} {} {token}", std::process::id());
+    if write_private(&port_file(), payload.as_bytes()).is_err() {
+        return None;
+    }
     let (tx, rx) = futures::channel::mpsc::unbounded();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -158,6 +163,23 @@ pub fn listen() -> Option<futures::channel::mpsc::UnboundedReceiver<String>> {
         }
     });
     Some(rx)
+}
+
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    file.write_all(bytes)
 }
 
 fn parse_request<'a>(line: &'a str, token: &str) -> Option<&'a str> {
@@ -206,6 +228,19 @@ mod tests {
         assert!(!super::process_alive(u32::MAX - 1));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn write_private_sets_0600_even_on_existing_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("streamtube-priv-test-{}", std::process::id()));
+        std::fs::write(&path, b"old").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::write_private(&path, b"secret").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mode, 0o600);
+    }
+
     #[test]
     fn scheme_links() {
         assert_eq!(normalize("streamtube://open?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabc"), "https://www.youtube.com/watch?v=abc");
@@ -213,5 +248,8 @@ mod tests {
         assert_eq!(normalize("streamtube://https:/youtu.be/abc"), "https://youtu.be/abc");
         assert_eq!(normalize("streamtube://www.youtube.com/watch?v=abc"), "https://www.youtube.com/watch?v=abc");
         assert_eq!(normalize("https://youtu.be/abc"), "https://youtu.be/abc");
+        assert_eq!(normalize("streamtube://open?url=file%3A%2F%2F%2Fetc%2Fpasswd"), "");
+        assert_eq!(normalize("streamtube://open?v=abc&evil=1"), "https://www.youtube.com/watch?v=abc");
+        assert_eq!(normalize("streamtube://open?v=abc/../x"), "");
     }
 }

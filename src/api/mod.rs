@@ -1,10 +1,12 @@
 pub mod annotations;
 pub mod auth;
+pub mod community;
 pub mod history;
 pub mod http;
 pub mod innertube;
 pub mod jsc;
 pub mod json;
+pub mod live_chat_replay;
 pub mod services;
 pub mod streams;
 pub mod types;

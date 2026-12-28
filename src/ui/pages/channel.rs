@@ -34,7 +34,7 @@ struct ChannelPage0 {
 }
 
 /// Tabs shown, by kind (see ChannelTab::kind), so channels work in every content language.
-const WANTED_TABS: &[&str] = &["featured", "videos", "shorts", "streams", "podcasts", "releases", "playlists", "courses", "shows"];
+const WANTED_TABS: &[&str] = &["featured", "videos", "shorts", "streams", "podcasts", "releases", "playlists", "posts", "community", "courses", "shows"];
 
 impl ChannelPage {
     pub fn new(id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
