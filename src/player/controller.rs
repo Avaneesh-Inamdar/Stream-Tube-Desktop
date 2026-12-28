@@ -205,6 +205,10 @@ pub struct Player {
     pub ab_b: Option<f64>,
     pub loop_queue: bool,
     load_serial: u64,
+    recovery_generation: u64,
+    recovery_pending: bool,
+    watchdog_generation: u64,
+    stall_watchdog: Option<Task<()>>,
     last_progress_save: f64,
     history_report: Option<crate::api::web::PlaybackReport>,
     pub storyboard: Option<Storyboard>,
@@ -457,6 +461,10 @@ impl Player {
             ab_b: None,
             loop_queue: false,
             load_serial: 0,
+            recovery_generation: 0,
+            recovery_pending: false,
+            watchdog_generation: 0,
+            stall_watchdog: None,
             history_report: None,
             last_progress_save: 0.0,
             storyboard: None,
@@ -565,6 +573,9 @@ impl Player {
             if self.window_hidden {
                 self.window_hidden = false;
                 self.update_video_output(cx);
+                if self.buffering || self.seeking {
+                    self.schedule_buffering_watchdog(cx);
+                }
             }
             return;
         }
@@ -858,7 +869,7 @@ impl Player {
                     if self.video.is_some() {
                         if self.loading && !self.fallback_tried {
                             self.fallback_to_ytdlp(cx);
-                        } else if !self.loading && !self.stale_recovery_tried && self.time > 0.5 {
+                        } else if !self.loading && should_retry_playback(self.time, self.stale_recovery_tried) {
                             self.recover_stale_streams(cx);
                         } else {
                             self.loading = false;
@@ -894,7 +905,7 @@ impl Player {
                     }
                     ("duration", PropValue::Double(d)) => self.duration = d,
                     ("pause", PropValue::Flag(b)) => {
-                        self.update_paused(b);
+                        self.update_paused(b, cx);
                         self.frame_progress = None;
                     }
                     ("eof-reached", PropValue::Flag(b)) => {
@@ -921,6 +932,9 @@ impl Player {
                     ("seeking", PropValue::Flag(b)) => {
                         self.seeking = b;
                         self.frame_progress = None;
+                        if b && !self.loading && !self.stale_recovery_tried && !self.paused {
+                            self.schedule_buffering_watchdog(cx);
+                        }
                     }
                     ("demuxer-cache-time", PropValue::Double(c)) => self.cache_time = c,
                     ("demuxer-cache-state", PropValue::Cache { ranges, disk_bytes }) if !self.loading && self.streams.is_some() => {
@@ -978,6 +992,10 @@ impl Player {
         }
         if !live && premature_eof(position, self.duration) {
             self.time = position;
+            if should_retry_playback(position, self.stale_recovery_tried) {
+                self.recover_stale_streams(cx);
+                return;
+            }
             self.error = Some("Playback stopped before the end of the video.".into());
             self.save_progress(true);
             return;
@@ -1394,6 +1412,7 @@ impl Player {
     }
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
+        self.invalidate_recovery();
         self.rotation = rotation_for_video(self.video.as_ref().map(|current| current.id.as_str()), &video.id, self.rotation);
         self.remember_played(&video);
         self.autoplay_next = None;
@@ -1423,7 +1442,7 @@ impl Player {
         self.loading = true;
         // a new video starts playing; pausing it while it loads is kept
         mpv.set_flag("pause", false);
-        self.update_paused(false);
+        self.update_paused(false, cx);
         self.error = None;
         self.time = 0.0;
         self.last_progress_save = 0.0;
@@ -1621,17 +1640,21 @@ impl Player {
                 if p.load_serial != serial {
                     return;
                 }
-                match res {
-                    Ok(info) if info.is_live && info.hls_url.is_some() => {
+                match live_rejoin_stream(res) {
+                    Ok(Some(info)) => {
                         p.streams = Some(Arc::new(info));
                         p.streams_fetched_at = Some(Instant::now());
                         p.load_current(resume, false, cx);
                     }
-                    _ => {
+                    Ok(None) => {
                         // the broadcast ended: carry on as a finished video
                         p.loading = false;
                         p.live_rejoins = u32::MAX;
                         p.on_ended(cx);
+                    }
+                    Err(e) => {
+                        p.loading = false;
+                        p.error = Some(tf!("Could not play this video: {0}", e));
                     }
                 }
                 p.sync_idle(cx);
@@ -1678,6 +1701,8 @@ impl Player {
 
     /// (Re)loads current streams into mpv with current quality/audio settings.
     fn load_current(&mut self, start: Option<f64>, keep_pause: bool, cx: &mut Context<Self>) {
+        self.invalidate_recovery();
+        self.stall_watchdog = None;
         // mpv restores file-local options when the previous file closes.
         self.seek_cache_target = None;
         self.seek_disk_bytes = 0;
@@ -1766,7 +1791,7 @@ impl Player {
         // while keeping a steady live buffer and reconnect resilience (#442).
         if info.is_live {
             opts.push("cache-secs=30".into());
-            opts.push("demuxer-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5".into());
+            opts.push(mpv_reconnect_option());
         } else {
             opts.push("cache-secs=40".into());
         }
@@ -2113,7 +2138,7 @@ impl Player {
 
     // ───── transport controls ─────
 
-    pub fn toggle_pause(&mut self, cx: &mut App) {
+    pub fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         if self.eof {
             self.eof = false;
             if let Some(video) = &self.video {
@@ -2127,7 +2152,10 @@ impl Player {
         self.set_paused(p, cx);
     }
 
-    pub fn set_paused(&mut self, p: bool, cx: &mut App) {
+    pub fn set_paused(&mut self, p: bool, cx: &mut Context<Self>) {
+        if self.paused != p {
+            self.invalidate_recovery();
+        }
         if !p && store::settings_snapshot().resume_playback {
             if let Some(position) = self.updated_position_while_paused() {
                 self.seek_to(position);
@@ -2136,7 +2164,7 @@ impl Player {
         if let Some(m) = &self.mpv {
             m.set_flag("pause", p);
         }
-        self.update_paused(p);
+        self.update_paused(p, cx);
         self.sync_idle(cx);
     }
 
@@ -2156,11 +2184,14 @@ impl Player {
         (position.is_finite() && (position - self.last_progress_save).abs() >= 1.0).then_some(position)
     }
 
-    fn update_paused(&mut self, paused: bool) {
+    fn update_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
         if self.paused == paused {
             return;
         }
         self.paused = paused;
+        if !paused && (self.buffering || self.seeking) {
+            self.schedule_buffering_watchdog(cx);
+        }
         self.paused_since = paused.then(Instant::now);
         if !self.loading {
             if let Some(report) = &self.history_report {
@@ -2193,6 +2224,7 @@ impl Player {
     }
 
     fn seek(&mut self, t: f64, mode: &str) {
+        self.invalidate_recovery();
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("seek", Instant::now()));
         self.frame_progress = None;
         self.preloaded_until = 0.0;
@@ -2376,7 +2408,7 @@ impl Player {
     }
 
     /// Press-and-hold: plays at 2x until `end_boost`, without touching the saved speed.
-    pub fn start_boost(&mut self, cx: &mut App) {
+    pub fn start_boost(&mut self, cx: &mut Context<Self>) {
         if self.boost.is_some() || self.video.is_none() {
             return;
         }
@@ -2448,26 +2480,34 @@ impl Player {
             || info.muxed.first().is_some_and(|f| url_expired(&f.url))
     }
 
-    fn schedule_buffering_watchdog(&self, cx: &mut Context<Self>) {
+    fn schedule_buffering_watchdog(&mut self, cx: &mut Context<Self>) {
+        self.watchdog_generation = self.watchdog_generation.wrapping_add(1);
+        let wg = self.watchdog_generation;
         let serial = self.load_serial;
         let at_time = self.time;
         let long_pause = self.paused_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(10 * 60));
         let delay = if long_pause { Duration::from_secs(6) } else { Duration::from_secs(14) };
-        cx.spawn(async move |this, cx| {
+        // Replacing the task cancels the previous timer.
+        self.stall_watchdog = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |p, cx| {
                 if p.load_serial == serial
-                    && p.buffering
-                    && !p.paused
-                    && !p.loading
-                    && !p.stale_recovery_tried
-                    && (p.time - at_time).abs() < 0.25
+                    && p.watchdog_generation == wg
+                    && stall_watchdog_due(p.buffering, p.seeking, p.paused, p.loading, p.stale_recovery_tried, p.time - at_time)
                 {
                     p.recover_stale_streams(cx);
                 }
             });
-        })
-        .detach();
+        }));
+    }
+
+    fn invalidate_recovery(&mut self) {
+        self.recovery_generation = self.recovery_generation.wrapping_add(1);
+        // A discarded refresh won't reach its callback to clear loading.
+        if self.recovery_pending {
+            self.recovery_pending = false;
+            self.loading = false;
+        }
     }
 
     /// Refreshes stream URLs and reloads at the current position when playback
@@ -2482,16 +2522,19 @@ impl Player {
             (self.time > 0.5).then_some(self.time)
         };
         let serial = self.load_serial;
+        let recovery_gen = self.recovery_generation;
         streams::invalidate(&id);
+        self.recovery_pending = true;
         self.loading = true;
         self.buffering = false;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = blocking(move || streams::get_streams(&id)).await;
             let _ = this.update(cx, |p, cx| {
-                if p.load_serial != serial {
+                if p.load_serial != serial || p.recovery_generation != recovery_gen {
                     return;
                 }
+                p.recovery_pending = false;
                 match res {
                     Ok(info) => {
                         p.streams = Some(Arc::new(info));
@@ -2666,6 +2709,8 @@ impl Player {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_recovery();
+        self.stall_watchdog = None;
         self.playback_timing = None;
         self.keyboard_feedback = None;
         self.preloaded_until = 0.0;
@@ -3305,6 +3350,23 @@ fn mpv_media_title_option(title: &str) -> String {
     format!("force-media-title=%{}%{title}", title.len())
 }
 
+fn mpv_reconnect_option() -> String {
+    let value = "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5";
+    format!("demuxer-lavf-o=%{}%{value}", value.len())
+}
+
+fn stall_watchdog_due(buffering: bool, seeking: bool, paused: bool, loading: bool, tried: bool, delta: f64) -> bool {
+    (buffering || seeking) && !paused && !loading && !tried && delta.abs() < 0.25
+}
+
+fn should_retry_playback(position: f64, tried: bool) -> bool {
+    !tried && position > 0.5
+}
+
+fn live_rejoin_stream(result: anyhow::Result<StreamInfo>) -> anyhow::Result<Option<StreamInfo>> {
+    result.map(|info| (info.is_live && info.hls_url.is_some()).then_some(info))
+}
+
 fn premature_eof(position: f64, duration: f64) -> bool {
     // libmpv can report EOF for truncated streams. Allow for the last frame's timestamp.
     position.is_finite()
@@ -3439,6 +3501,48 @@ mod rotation_tests {
         assert_eq!(rotation_filter(180), "hflip,vflip");
         assert_eq!(rotation_filter(270), "transpose=2");
         assert_eq!(rotation_filter(360), "");
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::{StreamInfo, live_rejoin_stream, mpv_reconnect_option, should_retry_playback, stall_watchdog_due};
+
+    #[test]
+    fn reconnect_options_are_one_length_quoted_value() {
+        assert_eq!(
+            mpv_reconnect_option(),
+            "demuxer-lavf-o=%83%reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5"
+        );
+    }
+
+    #[test]
+    fn watchdog_requires_a_stall_without_progress() {
+        assert!(stall_watchdog_due(true, false, false, false, false, 0.0));
+        assert!(stall_watchdog_due(false, true, false, false, false, -0.24));
+        assert!(!stall_watchdog_due(false, false, false, false, false, 0.0));
+        assert!(!stall_watchdog_due(false, true, true, false, false, 0.0));
+        assert!(!stall_watchdog_due(true, false, false, true, false, 0.0));
+        assert!(!stall_watchdog_due(true, false, false, false, true, 0.0));
+        assert!(!stall_watchdog_due(false, true, false, false, false, -0.25));
+    }
+
+    #[test]
+    fn premature_end_retries_once_after_playback_started() {
+        assert!(should_retry_playback(3.76, false));
+        assert!(!should_retry_playback(3.76, true));
+        assert!(!should_retry_playback(0.5, false));
+    }
+
+    #[test]
+    fn live_rejoin_distinguishes_ended_from_fetch_failure() {
+        let mut info = StreamInfo { is_live: true, ..Default::default() };
+        assert!(live_rejoin_stream(Ok(info.clone())).unwrap().is_none());
+        info.hls_url = Some("live.m3u8".into());
+        assert!(live_rejoin_stream(Ok(info.clone())).unwrap().is_some());
+        info.is_live = false;
+        assert!(live_rejoin_stream(Ok(info)).unwrap().is_none());
+        assert!(live_rejoin_stream(Err(anyhow::anyhow!("offline"))).is_err());
     }
 }
 
