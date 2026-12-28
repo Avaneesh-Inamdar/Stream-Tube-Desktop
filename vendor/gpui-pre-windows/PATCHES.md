@@ -27,5 +27,8 @@ top bar can be dragged from its buttons and search field. It posts
 `SC_MOVE | HTCAPTION` and, when that move loop ends, reports the left-button
 release the loop consumed as a GPUI mouse up.
 
+Duplicate `SIZE_MINIMIZED` messages keep the frame callback saved for restore.
+Only a newly installed callback replaces it.
+
 Every change is marked with "Stream Tube patch". Drop this folder and the
 `[patch.crates-io]` entry in `Cargo.toml` once upstream handles bidi text and touchscreen scrolling.
