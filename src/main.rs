@@ -143,7 +143,9 @@ fn main() {
             perf::mark("gpui_kit init");
             player::preview::init(cx);
             perf::mark("preview init");
-            cx.set_global(ui::Pal::new(true, store::settings_snapshot().accent));
+            #[cfg(windows)]
+            ui::system_accent::init(cx);
+            cx.set_global(ui::Pal::new(true, ui::accent()));
             ui::apply_theme(None, cx);
             player::controller::init(cx);
             perf::mark("player init");

@@ -4,6 +4,8 @@ use crate::store::{self, Settings};
 use crate::ui::widgets::*;
 use crate::ui::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+#[cfg(windows)]
+use gpui_kit::component::tooltip::Tooltip;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
@@ -397,11 +399,41 @@ fn segmented<T: PartialEq + Clone + 'static>(id: &'static str, options: &[(T, &s
     d
 }
 
-fn accent_swatches(cur: u32, cx: &App) -> Div {
+fn accent_swatches(s: &Settings, cx: &App) -> Div {
     let p = pal(cx);
     let mut d = div().flex().flex_none().items_center().gap_2();
+    // named, as it's a setting more than a colour; the dot is Windows' accent right now
+    #[cfg(windows)]
+    {
+        let active = s.accent_system;
+        d = d
+            .child(
+                div()
+                    .id("accent-system")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(28.))
+                    .px_2p5()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if active { p.text } else { hsla(0., 0., 0., 0.) })
+                    .bg(p.chip)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .tooltip(|window, cx| Tooltip::new(t("Same as Windows")).build(window, cx))
+                    .child(div().size_3().rounded_full().bg(rgb(crate::ui::system_accent::current())))
+                    .child(div().text_sm().text_color(p.text).child(t("Auto")))
+                    .on_click(|_, window, cx| {
+                        store::update_settings(|s| s.accent_system = true);
+                        after_change("accent", window, cx);
+                        crate::ui::app_icon::apply(cx);
+                    }),
+            )
+            .child(div().w(px(1.)).h_4().bg(p.border));
+    }
     for (c, name) in [(0xff0033u32, "Red"), (0xf0307e, "Pink"), (0xab47bc, "Purple"), (0x3ea6ff, "Blue"), (0x00bfa5, "Teal"), (0x2ba640, "Green"), (0xffa000, "Amber")] {
-        let active = c == cur;
+        let active = c == s.accent && !(cfg!(windows) && s.accent_system);
         d = d.child(
             div()
                 .id(SharedString::from(format!("accent-{name}")))
@@ -413,7 +445,10 @@ fn accent_swatches(cur: u32, cx: &App) -> Div {
                 .cursor_pointer()
                 .child(div().size_full().rounded_full().bg(rgb(c)).flex().items_center().justify_center().when(active, |d| d.child(icon("check").size_3().text_color(white()))))
                 .on_click(move |_, window, cx| {
-                    store::update_settings(|s| s.accent = c);
+                    store::update_settings(|s| {
+                        s.accent = c;
+                        s.accent_system = false;
+                    });
                     after_change("accent", window, cx);
                     crate::ui::app_icon::apply(cx);
                 }),
@@ -796,7 +831,7 @@ impl SettingsPage {
                 cx,
             ))
             .child(row("Theme", "", self.choice("theme", &[("dark".to_string(), "Dark"), ("light".to_string(), "Light"), ("system".to_string(), "System")], s.theme.clone(), |s, v| s.theme = v, cx), cx))
-            .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(s.accent, cx), cx))
+            .child(row("Accent color", "Switches, highlights, progress and the seek bar", accent_swatches(&s, cx), cx))
             .child(row("Start page", "", self.choice("start", &[("home".to_string(), "Home"), ("subscriptions".to_string(), "Subscriptions"), ("history".to_string(), "History")], s.start_page.clone(), |s, v| s.start_page = v, cx), cx))
             .child(row(
                 "Cast over LAN",
