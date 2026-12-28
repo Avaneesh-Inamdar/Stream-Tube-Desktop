@@ -467,6 +467,7 @@ fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::
                 None => dir.join("%(title).150B [%(id)s].%(ext)s"),
             })
             .args(["--print", "after_move:filepath"])
+            .arg("--")
             .arg(url);
         // Not Stdio::piped(): Rust makes those asynchronous on Windows, and reading them to
         // the end ended the whole app on Windows 11 25H2 (#635). These are plain pipes.
@@ -750,7 +751,7 @@ fn open_with_default(info: &crate::api::types::StreamInfo, start: Option<u64>) -
     // in the app's own (private) folder: a fixed name in the shared /tmp could be a
     // symlink another user planted
     let path = store::data_dir().join("streamtube-play.m3u");
-    std::fs::write(&path, m3u)?;
+    crate::links::write_private(&path, m3u.as_bytes())?;
     open::that(&path)?;
     Ok(translate("your default player").into())
 }

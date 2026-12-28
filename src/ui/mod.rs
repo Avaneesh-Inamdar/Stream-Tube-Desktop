@@ -208,8 +208,13 @@ pub fn open_web(url: &str) {
 }
 
 pub fn is_web_url(url: &str) -> bool {
-    let u = url.trim().to_ascii_lowercase();
-    (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(char::is_whitespace)
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let scheme_ok = lower.starts_with("https://") || lower.starts_with("http://");
+    scheme_ok
+        && !trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
 }
 
 pub fn toast(cx: &mut App, text: impl Into<SharedString>) {
@@ -526,6 +531,17 @@ pub fn wordmark(cx: &App) -> Div {
 mod tests {
     use super::rem_size_for_scale;
     use gpui_kit::px;
+
+    #[test]
+    fn is_web_url_rejects_control_chars_and_backslashes() {
+        assert!(super::is_web_url("https://www.youtube.com/@handle"));
+        assert!(super::is_web_url("http://example.org/path?a=1"));
+        assert!(!super::is_web_url("file:///etc/passwd"));
+        assert!(!super::is_web_url("javascript:alert(1)"));
+        assert!(!super::is_web_url("https://example.org/\r\nInjected: 1"));
+        assert!(!super::is_web_url("https://example.org/\0null"));
+        assert!(!super::is_web_url("https://evil.com\\@youtube.com"));
+    }
 
     #[test]
     fn rem_size_clamps_and_scales_base_16() {

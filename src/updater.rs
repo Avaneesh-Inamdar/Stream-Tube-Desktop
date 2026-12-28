@@ -267,6 +267,17 @@ pub fn skip(cx: &mut App) {
     }
 }
 
+fn trusted_release_page(url: &str) -> &str {
+    let ok = RELEASE_REPOS
+        .iter()
+        .any(|repo| url.starts_with(&format!("https://github.com/{repo}/")));
+    if ok && crate::ui::is_web_url(url) {
+        url
+    } else {
+        RELEASES_PAGE
+    }
+}
+
 /// Downloads the new version and starts installing it. On Windows the installer
 /// runs silently, replaces the app and opens it again.
 pub fn install(cx: &mut App) {
@@ -276,7 +287,7 @@ pub fn install(cx: &mut App) {
     };
     let Some(Asset { name, url, size, sha256 }) = rel.asset.clone().filter(|_| cfg!(windows)) else {
         // no installer for this platform: the release page has the downloads
-        let _ = open::that(&rel.page);
+        let _ = open::that(trusted_release_page(&rel.page));
         return;
     };
     set_status(Status::Downloading(rel.clone(), 0.0), cx);
@@ -409,6 +420,14 @@ mod tests {
         assert!(command.get_args().any(|arg| arg == "/PORTABLEUPDATE=1"));
         assert!(command.get_args().any(|arg| arg == destination));
     }
+    #[test]
+    fn release_page_rejects_untrusted_urls() {
+        assert_eq!(super::trusted_release_page("https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/tag/v1.0.0"), "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases/tag/v1.0.0");
+        assert_eq!(super::trusted_release_page("file:///etc/passwd"), super::RELEASES_PAGE);
+        assert_eq!(super::trusted_release_page("https://evil.example/Stream-Tube-Desktop"), super::RELEASES_PAGE);
+        assert_eq!(super::trusted_release_page("javascript:alert(1)"), super::RELEASES_PAGE);
+    }
+
     #[test]
     fn versions() {
         assert!(is_newer("v0.1.0", "0.1.0-alpha"));

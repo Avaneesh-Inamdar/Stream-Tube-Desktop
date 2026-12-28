@@ -475,7 +475,7 @@ pub(crate) fn settings_from_value(raw: serde_json::Value) -> Settings {
 fn write_settings_file(s: &Settings) -> Result<()> {
     let path = settings_file();
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
+    crate::links::write_private(&tmp, &serde_json::to_vec_pretty(s)?)?;
     std::fs::rename(&tmp, &path)?;
     Ok(())
 }

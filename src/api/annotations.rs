@@ -275,14 +275,25 @@ fn action_for(url: &str, video_id: &str) -> Option<Action> {
     } else {
         url.to_string()
     };
-    // YouTube's redirect links wrap the real address in q=
-    if url.contains("youtube.com/redirect") {
-        if let Some(q) = url.split(['?', '&']).find_map(|kv| kv.strip_prefix("q=")) {
-            return Some(Action::Web(http::urldecode(q)));
-        }
+    if !crate::ui::is_web_url(&url) {
+        return None;
     }
-    let host = url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    let after_scheme = url.split("://").nth(1).unwrap_or("");
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return None;
+    }
+    let host = authority.split(':').next().unwrap_or("").to_lowercase();
+    let path_and_query = after_scheme.get(authority.len()..).unwrap_or("");
     let youtube = host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com");
+    // YouTube's redirect links wrap the real address in q=
+    if youtube && path_and_query.starts_with("/redirect") {
+        if let Some(q) = path_and_query.split(['?', '&']).find_map(|kv| kv.strip_prefix("q=")) {
+            let target = http::urldecode(q);
+            return crate::ui::is_web_url(&target).then_some(Action::Web(target));
+        }
+        return None;
+    }
     if !youtube {
         return Some(Action::Web(url));
     }
@@ -454,6 +465,23 @@ Thanks</TEXT>
         assert_eq!(w.style, "speech");
         assert_eq!((w.bg, w.fg, w.text_size), (0xFFFFFF, 0, 3.15));
         assert_eq!(w.action, Some(Action::Web("http://example.org/page?x=1".into())));
+    }
+
+    #[test]
+    fn rejects_non_web_annotation_links() {
+        assert_eq!(action_for("file:///etc/passwd", "vid"), None);
+        assert_eq!(action_for("javascript:alert(1)", "vid"), None);
+        assert_eq!(action_for("https://www.youtube.com/redirect?q=file%3A%2F%2F%2Fetc%2Fpasswd", "vid"), None);
+        assert_eq!(action_for("https://www.youtube.com/redirect?q=ms-msdt%3A%2Fid", "vid"), None);
+        assert_eq!(action_for("https://evil.com@www.youtube.com/watch?v=abc", "vid"), None);
+        assert_eq!(
+            action_for("https://example.org/?x=youtube.com/redirect&q=file:///etc/passwd", "vid"),
+            Some(Action::Web("https://example.org/?x=youtube.com/redirect&q=file:///etc/passwd".into()))
+        );
+        assert_eq!(
+            action_for("https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.org%2Fok", "vid"),
+            Some(Action::Web("https://example.org/ok".into()))
+        );
     }
 
     #[test]

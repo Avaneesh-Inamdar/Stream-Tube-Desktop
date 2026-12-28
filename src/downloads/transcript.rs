@@ -13,10 +13,36 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-struct Cue {
-    start: u64,
-    duration: Option<u64>,
-    text: String,
+pub struct Cue {
+    pub start: u64,
+    pub duration: Option<u64>,
+    pub text: String,
+}
+
+/// Index of the caption cue active at `position_ms` (binary search over sorted cues).
+pub fn active_cue_index(cues: &[Cue], position_ms: u64) -> Option<usize> {
+    if cues.is_empty() {
+        return None;
+    }
+    let idx = cues.partition_point(|c| c.start <= position_ms);
+    if idx == 0 {
+        None
+    } else {
+        Some(idx - 1)
+    }
+}
+
+/// Returns indices of cues whose text contains `query` (case-insensitive).
+pub fn filter_cues(cues: &[Cue], query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return (0..cues.len()).collect();
+    }
+    cues.iter()
+        .enumerate()
+        .filter(|(_, c)| c.text.to_lowercase().contains(&q))
+        .map(|(i, _)| i)
+        .collect()
 }
 
 fn cues(payload: &Value) -> Result<Vec<Cue>> {
@@ -426,5 +452,22 @@ mod tests {
         );
         assert!(srt(&c, false).contains("00:00:08,000"));
         assert!(cues(&json!({"events":[]})).is_err());
+    }
+
+    #[test]
+    fn finds_active_and_matching_transcript_cues() {
+        let c = cues(&json!({"events":[
+            {"tStartMs":1000,"dDurationMs":2000,"segs":[{"utf8":"Hello world"}]},
+            {"tStartMs":5000,"dDurationMs":2000,"segs":[{"utf8":"Rust is fast"}]},
+            {"tStartMs":9000,"dDurationMs":2000,"segs":[{"utf8":"hello again"}]}
+        ]})).unwrap();
+        assert_eq!(active_cue_index(&c, 500), None);
+        assert_eq!(active_cue_index(&c, 1000), Some(0));
+        assert_eq!(active_cue_index(&c, 4999), Some(0));
+        assert_eq!(active_cue_index(&c, 5000), Some(1));
+        assert_eq!(active_cue_index(&c, 99999), Some(2));
+        assert_eq!(filter_cues(&c, "HELLO"), vec![0, 2]);
+        assert_eq!(filter_cues(&c, "rust"), vec![1]);
+        assert_eq!(filter_cues(&c, ""), vec![0, 1, 2]);
     }
 }
