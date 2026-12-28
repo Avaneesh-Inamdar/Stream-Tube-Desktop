@@ -905,8 +905,20 @@ fn fetch_range(url: &str, start: u64, end: u64) -> Result<ureq::http::Response<u
     agent(url)
         .get(url)
         .header("User-Agent", crate::api::http::BROWSER_UA)
+        .header("Accept-Encoding", "identity")
         .header("Range", &format!("bytes={start}-{end}"))
         .call()
+}
+
+/// Last byte safe to forward, including when the server ignores a range at zero.
+fn range_body_end(r: &ureq::http::Response<ureq::Body>, pos: u64, chunk_end: u64, total: u64) -> Option<u64> {
+    let whole = r.status().as_u16() == 200 && pos == 0;
+    let requested = if whole { None } else { Some((pos, Some(chunk_end))) };
+    let span = pass_span(r, requested).ok()?;
+    if span.total.is_some_and(|n| n != total) {
+        return None;
+    }
+    if whole { Some(chunk_end) } else { Some(pos + (span.len? - 1)) }
 }
 
 fn serve(mut conn: TcpStream) -> std::io::Result<()> {
@@ -1037,10 +1049,10 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
                 }
             }
             let status = resp.as_ref().ok().map(|r| r.status().as_u16());
-            match resp {
-                Ok(r) if r.status().as_u16() == 206 || r.status().as_u16() == 200 => {
+            match resp.ok().and_then(|r| range_body_end(&r, pos, chunk_end, total).map(|last| (r, last))) {
+                Some((r, last)) => {
                     // Overlap the next request's setup with forwarding this body.
-                    if r.status().as_u16() == 206 && chunk_end < end {
+                    if status == Some(206) && last == chunk_end && chunk_end < end {
                         let start = chunk_end + 1;
                         let stop = chunk_end.saturating_add(CHUNK).min(end);
                         let url = url.clone();
@@ -1048,8 +1060,9 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
                             .ok().map(|task| (start, task));
                     }
                     let mut body = r.into_body().into_reader();
-                    loop {
-                        let n = match body.read(&mut buf) {
+                    while pos <= last {
+                        let limit = (last - pos + 1).min(buf.len() as u64) as usize;
+                        let n = match body.read(&mut buf[..limit]) {
                             Ok(n) => n,
                             Err(e) => {
                                 if crate::perf::on() {
@@ -1091,6 +1104,8 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
             if stalls > 5 {
                 return Ok(());
             }
+        } else {
+            stalls = 0;
         }
     }
     conn.flush()
@@ -1848,6 +1863,95 @@ mod range_prefetch_tests {
         assert_eq!(&bytes, b"abcdef");
     }
 
+    fn stream_body(total: u64, range: &str, respond: impl FnOnce(TcpListener) + Send + 'static) -> Vec<u8> {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        upstream.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/data", upstream.local_addr().unwrap());
+        let p = proxy().unwrap();
+        let id = register(p, &url, Some(total), "application/octet-stream");
+        let server = std::thread::spawn(move || respond(upstream));
+        let mut client = TcpStream::connect(("127.0.0.1", p.port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        write!(client, "GET /{}/s/{id} HTTP/1.1\r\nHost: localhost\r\nRange: bytes={range}\r\nConnection: close\r\n\r\n", p.token).unwrap();
+        let mut result = Vec::new();
+        client.read_to_end(&mut result).unwrap();
+        server.join().unwrap();
+        let body = result.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        assert!(result.starts_with(b"HTTP/1.1 206"));
+        result.drain(..body);
+        result
+    }
+
+    #[test]
+    fn caps_whole_response_at_requested_end() {
+        let body = stream_body(6, "0-2", |listener| {
+            let mut socket = accept_pass(&listener, Duration::from_secs(5));
+            assert!(request(&socket).contains("range: bytes=0-2\r\n"));
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef").unwrap();
+        });
+        assert_eq!(body, b"abc");
+    }
+
+    #[test]
+    fn retries_invalid_ranges_without_forwarding_their_bodies() {
+        let body = stream_body(6, "2-4", |listener| {
+            for reply in [
+                "200 OK\r\nContent-Length: 6\r\n\r\nabcdef",
+                "206 Partial Content\r\nContent-Range: bytes 1-3/6\r\n\r\nbcd",
+                "206 Partial Content\r\nContent-Range: bytes 2-4/7\r\n\r\nbad",
+                "206 Partial Content\r\nContent-Range: bytes 2-4/6\r\n\r\ncdef",
+            ] {
+                let mut socket = accept_pass(&listener, Duration::from_secs(5));
+                assert!(request(&socket).contains("range: bytes=2-4\r\n"));
+                write!(socket, "HTTP/1.1 {reply}").unwrap();
+            }
+        });
+        assert_eq!(body, b"cde");
+    }
+
+    #[test]
+    fn encoded_ranges_exhaust_retries_without_forwarding() {
+        let body = stream_body(3, "0-2", |listener| {
+            for _ in 0..4 {
+                let mut socket = accept_pass(&listener, Duration::from_secs(5));
+                assert!(request(&socket).contains("range: bytes=0-2\r\n"));
+                socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-2/3\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nbad").unwrap();
+            }
+        });
+        assert!(body.is_empty());
+    }
+
+    fn short_chunks(interleave: bool) -> Vec<u8> {
+        let total = if interleave { 5 * CHUNK + 9 } else { 9 };
+        stream_body(total, "0-", move |listener| {
+            let full = vec![b'a'; CHUNK as usize];
+            let mut pos = 0;
+            for i in 0..if interleave { 12 } else { 6 } {
+                let mut socket = accept_pass(&listener, Duration::from_secs(5));
+                let size = if i == 0 { FIRST_CHUNK } else { CHUNK };
+                let end = (pos + size).min(total) - 1;
+                assert!(request(&socket).contains(&format!("range: bytes={pos}-{end}\r\n")));
+                let last = if interleave && i % 2 == 1 { end } else { pos };
+                let len = last - pos + 1;
+                write!(socket, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {pos}-{last}/{total}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n").unwrap();
+                socket.write_all(&full[..len as usize]).unwrap();
+                pos = last + 1;
+            }
+        })
+    }
+
+    #[test]
+    fn clean_chunks_reset_the_stall_limit() {
+        let body = short_chunks(true);
+        assert_eq!(body.len() as u64, 5 * CHUNK + 9);
+        assert!(body.iter().all(|&b| b == b'a'));
+    }
+
+    #[test]
+    fn six_consecutive_short_chunks_stop_the_stream() {
+        assert_eq!(short_chunks(false), b"aaaaaa");
+    }
+
     #[test]
     fn requests_the_next_range_before_the_first_body_finishes() {
         let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1858,7 +1962,7 @@ mod range_prefetch_tests {
         let server = std::thread::spawn(move || {
             let (mut first, _) = upstream.accept().unwrap();
             assert!(request(&first).contains(&format!("range: bytes=0-{}", FIRST_CHUNK - 1)));
-            write!(first, "HTTP/1.1 206 Partial Content\r\nContent-Length: {FIRST_CHUNK}\r\nConnection: close\r\n\r\n").unwrap();
+            write!(first, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{}/{total}\r\nContent-Length: {FIRST_CHUNK}\r\nConnection: close\r\n\r\n", FIRST_CHUNK - 1).unwrap();
             upstream.set_nonblocking(true).unwrap();
             let deadline = Instant::now() + Duration::from_secs(3);
             let second = loop {
@@ -1872,7 +1976,7 @@ mod range_prefetch_tests {
             };
             let Some(mut second) = second else { return false };
             assert!(request(&second).contains(&format!("range: bytes={FIRST_CHUNK}-{}", total - 1)));
-            second.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nConnection: close\r\n\r\nend").unwrap();
+            write!(second, "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {FIRST_CHUNK}-{}/{total}\r\nContent-Length: 3\r\nConnection: close\r\n\r\nend", total - 1).unwrap();
             first.write_all(&vec![b'a'; FIRST_CHUNK as usize]).unwrap();
             true
         });
