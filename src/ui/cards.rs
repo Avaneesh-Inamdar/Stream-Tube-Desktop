@@ -112,6 +112,102 @@ fn meta_line_with(v: &VideoItem, s: &store::Settings) -> String {
     parts.join(", ")
 }
 
+/// The badge youtube.com draws after a channel's name.
+pub fn channel_badge(badge: Option<ChannelBadge>, cx: &App) -> Option<Svg> {
+    let name = match badge? {
+        ChannelBadge::Verified => "verified",
+        ChannelBadge::Artist => "music",
+    };
+    Some(icon(name).size_3p5().text_color(pal(cx).text2))
+}
+
+/// A video's channel picture; a collaboration's first two overlap, like on youtube.com.
+pub fn channel_picture(v: &VideoItem, size: Pixels, cx: &App) -> AnyElement {
+    let [first, second, ..] = v.collaborators.as_slice() else {
+        return avatar(v.channel_avatar.as_deref(), size, &v.channel_name, cx);
+    };
+    div()
+        .flex_none()
+        .relative()
+        .size(size)
+        .child(div().absolute().top_0().left_0().child(avatar(first.avatar.as_deref(), size * 0.7, &first.name, cx)))
+        .child(div().absolute().bottom_0().right_0().child(avatar(second.avatar.as_deref(), size * 0.62, &second.name, cx)))
+        .into_any_element()
+}
+
+/// Opens the list of a collaboration's channels.
+pub fn open_collaborators(list: &[Collaborator], pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let items = list
+        .iter()
+        .map(|c| {
+            let id = c.id.clone();
+            let mut item = MenuItem::new("user", c.name.clone(), move |window, cx| navigate(Route::Channel(id.clone()), window, cx));
+            item.channel = Some(c.clone());
+            item
+        })
+        .collect();
+    open_menu(pos, items, window, cx);
+}
+
+/// What YouTube writes between the two names of "A and B", in its own language.
+fn joining_word<'a>(line: &'a str, first: &str, second: &str) -> Option<&'a str> {
+    line.strip_prefix(first)?.strip_suffix(second).map(str::trim).filter(|w| !w.is_empty())
+}
+
+/// A video's channel line: the name, "A and B" with each name opening its own channel,
+/// or "A and 2 more" opening the list of them. The space after the names is left out, so
+/// a click there opens the video.
+pub fn channel_names(prefix: &str, v: &VideoItem, cx: &App) -> Div {
+    let p = pal(cx);
+    let link = |n: usize, name: &str, badge: Option<ChannelBadge>, id: Option<String>, list: Vec<Collaborator>| {
+        let opens = id.is_some() || !list.is_empty();
+        div()
+            .id(SharedString::from(format!("{prefix}-{n}-{}", v.id)))
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .when(opens, |d| {
+                d.cursor_pointer().hover(move |s| s.text_color(p.text)).on_click(move |ev, window, cx| {
+                    cx.stop_propagation();
+                    if has_text_selection(window, cx) {
+                        return;
+                    }
+                    match &id {
+                        Some(id) => navigate(Route::Channel(id.clone()), window, cx),
+                        None => open_collaborators(&list, ev.position(), window, cx),
+                    }
+                })
+            })
+            .child(div().min_w_0().truncate().child(gpui_kit::base::SelectableText::new(SharedString::from(format!("{prefix}t-{n}-{}", v.id)), name.to_string())))
+            .children(channel_badge(badge, cx))
+    };
+    let row = div().flex().items_center().gap_1().min_w_0().max_w_full().text_color(p.text2);
+    match v.collaborators.as_slice() {
+        [a, b] if joining_word(&v.channel_name, &a.name, &b.name).is_some() => {
+            let word = joining_word(&v.channel_name, &a.name, &b.name).unwrap_or_default().to_string();
+            row.child(link(0, &a.name, a.badge, Some(a.id.clone()), Vec::new()))
+                .child(div().flex_none().child(word))
+                .child(link(1, &b.name, b.badge, Some(b.id.clone()), Vec::new()))
+        }
+        [] => row.child(link(0, &v.channel_name, v.channel_badge, v.channel_id.clone(), Vec::new())),
+        list => row.child(link(0, &v.channel_name, None, None, list.to_vec())),
+    }
+}
+
+/// Opens the channel, or the list of a collaboration's channels, from its picture.
+fn open_channel_of(v: &VideoItem) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let (id, list) = (v.channel_id.clone(), v.collaborators.clone());
+    move |ev, window, cx| {
+        cx.stop_propagation();
+        if !list.is_empty() {
+            open_collaborators(&list, ev.position(), window, cx);
+        } else if let Some(id) = &id {
+            navigate(Route::Channel(id.clone()), window, cx);
+        }
+    }
+}
+
 /// youtube.com's green "Members only" line under a video's details.
 fn members_only_label(v: &VideoItem, p: Pal) -> Option<Div> {
     v.is_members_only.then(|| {
@@ -573,7 +669,6 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
     let (title, thumb) = branded_with(v, &s, cx);
     let h = width * (9. / 16.);
     let route = watch_route(v);
-    let channel_route = v.channel_id.clone().map(Route::Channel);
     let meta = meta_line_with(v, &s);
     let show_avatar = show_channel && !s.hide_channel_avatars;
     div()
@@ -603,18 +698,7 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                 .gap_3()
                 .w_full()
                 .when(show_avatar, |d| {
-                    let cr = channel_route.clone();
-                    d.child(
-                        div()
-                            .id(SharedString::from(format!("va-{}", v.id)))
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                if let Some(r) = cr.clone() {
-                                    navigate(r, window, cx);
-                                }
-                            })
-                            .child(avatar(v.channel_avatar.as_deref(), px(36.), &v.channel_name, cx)),
-                    )
+                    d.child(div().id(SharedString::from(format!("va-{}", v.id))).on_click(open_channel_of(v)).child(channel_picture(v, px(36.), cx)))
                 })
                 .child(
                     div()
@@ -629,28 +713,17 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.text),
                         )
-                        .when(show_channel && !v.channel_name.is_empty(), |d| {
-                            let cr = channel_route.clone();
-                            d.child(
-                                div()
-                                    .id(SharedString::from(format!("vn-{}", v.id)))
-                                    .text_sm()
-                                    .text_color(p.text2)
-                                    .hover(move |s| s.text_color(p.text))
-                                    .truncate()
-                                    .on_click(move |_, window, cx| {
-                                        cx.stop_propagation();
-                                        if has_text_selection(window, cx) {
-                                            return;
-                                        }
-                                        if let Some(r) = cr.clone() {
-                                            navigate(r, window, cx);
-                                        }
-                                    })
-                                    .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vcn-{}", v.id)), v.channel_name.clone())),
-                            )
-                        })
-                        .child(div().text_sm().text_color(p.text2).truncate().child(meta))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .text_sm()
+                                .gap_1()
+                                .text_color(p.text2)
+                                .when(show_channel && !v.channel_name.is_empty(), |d| d.child(channel_names("vn", v, cx)))
+                                .child(div().max_w_full().truncate().child(meta)),
+                        )
                         .children(members_only_label(v, p)),
                 )
                 .child(more_button(SharedString::from(format!("vm-{}", v.id)), v, cx)),
@@ -728,7 +801,6 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
     let s = store::settings_snapshot();
     let (title, thumb) = branded_with(v, &s, cx);
     let route = watch_route(v);
-    let channel_route = v.channel_id.clone().map(Route::Channel);
     let meta = meta_line_with(v, &s);
     div()
         .id(SharedString::from(format!("vr-{}", v.id)))
@@ -766,28 +838,15 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                 .child(div().text_xs().text_color(p.text2).child(meta))
                 .children(members_only_label(v, p))
                 .when(!v.channel_name.is_empty(), |d| {
-                    let cr = channel_route.clone();
                     d.child(
                         div()
-                            .id(SharedString::from(format!("vrc-{}", v.id)))
                             .flex()
                             .items_center()
                             .gap_2()
                             .py_2()
                             .text_xs()
-                            .text_color(p.text2)
-                            .hover(move |s| s.text_color(p.text))
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                if has_text_selection(window, cx) {
-                                    return;
-                                }
-                                if let Some(r) = cr.clone() {
-                                    navigate(r, window, cx);
-                                }
-                            })
-                            .child(avatar(v.channel_avatar.as_deref(), px(24.), &v.channel_name, cx))
-                            .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone())),
+                            .child(div().id(SharedString::from(format!("vra-{}", v.id))).flex_none().on_click(open_channel_of(v)).child(channel_picture(v, px(24.), cx)))
+                            .child(channel_names("vrc", v, cx)),
                     )
                 })
                 .when_some(v.description_snippet.clone(), |d, s| {
@@ -851,29 +910,8 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 .min_w_0()
                 .gap_1()
                 .child(video_title(SharedString::from(format!("crt-{}", v.id)), title, 2).text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text))
-                .child({
-                    // the channel name opens the channel, like on youtube.com; the rest of the row opens the video
-                    let cid = v.channel_id.clone();
-                    div()
-                        .id(SharedString::from(format!("crc-{}", v.id)))
-                        // only as wide as the name: stretched across the column, a click
-                        // on the empty space after it opened the channel instead of the video
-                        .self_start()
-                        .max_w_full()
-                        .text_xs()
-                        .text_color(p.text2)
-                        .truncate()
-                        .when(cid.is_some(), |d| d.cursor_pointer().hover(move |s| s.text_color(p.text)))
-                        .on_click(move |_, window, cx| {
-                            let Some(id) = cid.clone() else { return };
-                            cx.stop_propagation();
-                            if has_text_selection(window, cx) {
-                                return;
-                            }
-                            navigate(Route::Channel(id), window, cx);
-                        })
-                        .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone()))
-                })
+                // the channel name opens the channel, like on youtube.com; the rest of the row opens the video
+                .child(div().flex().text_xs().child(channel_names("crc", v, cx)))
                 .child(div().text_xs().text_color(p.text2).truncate().child(meta_line(v)))
                 .children(members_only_label(v, p)),
         )
@@ -1267,4 +1305,17 @@ pub fn grid_columns(avail: Pixels, min_card: f32, gap: Pixels) -> (usize, Pixels
     let cols = if cfg > 0 { cfg } else { (((w + gap) / (min_card + gap)).floor() as usize).clamp(1, 6) };
     let card = (w - gap * (cols as f32 - 1.0)) / cols as f32;
     (cols, px(card.floor() - 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::joining_word;
+
+    #[test]
+    fn two_names_split_in_any_language() {
+        assert_eq!(joining_word("A and B", "A", "B"), Some("and"));
+        assert_eq!(joining_word("A ve B", "A", "B"), Some("ve"));
+        // "A and 2 more", or names that differ from the list: one link to the list
+        assert_eq!(joining_word("A and 2 more", "A", "B"), None);
+    }
 }

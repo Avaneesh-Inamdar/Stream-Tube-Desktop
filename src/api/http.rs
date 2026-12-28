@@ -262,6 +262,13 @@ pub(super) fn tracking_status(url: &str, headers: &[(&str, &str)]) -> std::resul
     req.call().map(|response| response.status().as_u16())
 }
 
+/// Where a page redirects to, without loading that page.
+pub fn redirect_target(url: &str) -> Result<String> {
+    let resp = agent().get(url).config().max_redirects(0).build().call().with_context(|| format!("GET {url}"))?;
+    let target = resp.headers().get("location").and_then(|l| l.to_str().ok());
+    target.map(str::to_string).with_context(|| format!("no redirect from {url}"))
+}
+
 pub fn get_json(url: &str) -> Result<Value> {
     let b = get_bytes(url, &[("Accept", "application/json")])?;
     serde_json::from_slice(&b).context("invalid json")
