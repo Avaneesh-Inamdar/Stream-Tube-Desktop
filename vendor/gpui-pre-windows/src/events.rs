@@ -77,6 +77,29 @@ impl Drop for DrawWindowGuard<'_> {
     }
 }
 
+// Stream Tube patch: duplicate SIZE_MINIMIZED messages must preserve the saved callback.
+fn stash_request_frame<T>(active: &Cell<Option<T>>, saved: &Cell<Option<T>>) {
+    if let Some(callback) = active.take() {
+        saved.set(Some(callback));
+    }
+}
+
+#[::core::prelude::v1::test]
+fn duplicate_minimize_preserves_saved_request_frame_until_replaced() {
+    let active = Cell::new(Some(1));
+    let saved = Cell::new(None);
+
+    stash_request_frame(&active, &saved);
+    assert_eq!((active.get(), saved.get()), (None, Some(1)));
+
+    stash_request_frame(&active, &saved);
+    assert_eq!((active.get(), saved.get()), (None, Some(1)));
+
+    active.set(Some(2));
+    stash_request_frame(&active, &saved);
+    assert_eq!((active.get(), saved.get()), (None, Some(2)));
+}
+
 impl WindowsWindowInner {
     pub(crate) fn handle_msg(
         self: &Rc<Self>,
@@ -229,9 +252,11 @@ impl WindowsWindowInner {
         // Don't resize the renderer when the window is minimized, but record that it was minimized so
         // that on restore the swap chain can be recreated via `update_drawable_size_even_if_unchanged`.
         if wparam.0 == SIZE_MINIMIZED as usize {
-            self.state
-                .restore_from_minimized
-                .set(self.state.callbacks.request_frame.take());
+            // Stream Tube patch: keep the callback across duplicate minimize messages.
+            stash_request_frame(
+                &self.state.callbacks.request_frame,
+                &self.state.restore_from_minimized,
+            );
             return Some(0);
         }
 
