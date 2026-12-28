@@ -11,6 +11,29 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SleepTimer {
+    Off,
+    Until(Instant),
+    EndOfVideo,
+}
+
+fn sleep_minutes_left(remaining: Duration) -> u64 {
+    if remaining.is_zero() { 0 } else { remaining.as_secs().div_ceil(60).max(1) }
+}
+
+#[cfg(test)]
+mod sleep_timer_tests {
+    use super::{Duration, sleep_minutes_left};
+
+    #[test]
+    fn rounds_remaining_seconds_up_to_minutes() {
+        for (seconds, minutes) in [(0, 0), (1, 1), (60, 1), (61, 2), (1800, 30)] {
+            assert_eq!(sleep_minutes_left(Duration::from_secs(seconds)), minutes, "{seconds}s");
+        }
+    }
+}
+
 struct FrameProgress {
     presented: u64,
     position: f64,
@@ -136,6 +159,9 @@ pub struct Player {
     /// Bumped on every minimize/restore, so a pending "stop decoding" timer of an
     /// earlier minimize does nothing.
     hide_generation: u64,
+    pub sleep_timer: SleepTimer,
+    sleep_generation: u64,
+    sleep_task: Option<Task<()>>,
     pub init_error: Option<String>,
     pub video: Option<VideoItem>,
     pub streams: Option<Arc<StreamInfo>>,
@@ -400,6 +426,9 @@ impl Player {
             in_pip: false,
             window_hidden: false,
             hide_generation: 0,
+            sleep_timer: SleepTimer::Off,
+            sleep_generation: 0,
+            sleep_task: None,
             init_error: None,
             video: None,
             streams: None,
@@ -959,6 +988,54 @@ impl Player {
         }
     }
 
+    fn clear_sleep_timer(&mut self) {
+        self.sleep_generation = self.sleep_generation.wrapping_add(1);
+        self.sleep_task = None;
+        self.sleep_timer = SleepTimer::Off;
+    }
+
+    pub fn set_sleep_timer_minutes(&mut self, minutes: Option<u64>, cx: &mut Context<Self>) {
+        self.clear_sleep_timer();
+        if let Some(m) = minutes.filter(|&m| m > 0) {
+            let duration = Duration::from_secs(m * 60);
+            let generation = self.sleep_generation;
+            self.sleep_timer = SleepTimer::Until(Instant::now() + duration);
+            self.sleep_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(duration).await;
+                let _ = this.update(cx, |p, cx| {
+                    if p.sleep_generation != generation {
+                        return;
+                    }
+                    p.sleep_timer = SleepTimer::Off;
+                    p.sleep_task = None;
+                    if p.video.is_some() && !p.paused {
+                        p.set_paused(true, cx);
+                    }
+                    toast(cx, translate("Sleep timer: playback paused"));
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    pub fn set_sleep_timer_end_of_video(&mut self, cx: &mut Context<Self>) {
+        self.clear_sleep_timer();
+        self.sleep_timer = SleepTimer::EndOfVideo;
+        cx.notify();
+    }
+
+    pub fn sleep_timer_label(&self) -> String {
+        match self.sleep_timer {
+            SleepTimer::Off => translate("Off").into(),
+            SleepTimer::EndOfVideo => translate("End of video").into(),
+            SleepTimer::Until(at) => {
+                let mins = sleep_minutes_left(at.saturating_duration_since(Instant::now())).max(1);
+                tf!("{0} min left", mins)
+            }
+        }
+    }
+
     fn on_ended(&mut self, cx: &mut Context<Self>) {
         let Some(video) = &self.video else { return };
         if self.loading || self.error.is_some() || self.eof {
@@ -984,6 +1061,15 @@ impl Player {
         }
         self.eof = true;
         self.time = position;
+        if self.sleep_timer == SleepTimer::EndOfVideo {
+            self.clear_sleep_timer();
+            self.set_paused(true, cx);
+            self.finish_playback_history();
+            toast(cx, translate("Sleep timer: playback paused"));
+            self.sync_idle(cx);
+            cx.notify();
+            return;
+        }
         if looping {
             self.eof = false;
             self.save_progress(true);
