@@ -156,7 +156,7 @@ const SAMPLES: u32 = 48;
 /// Bars wider than this (each side) are taken for a dark scene, not a letterbox.
 const MAX_TRIM: f32 = 0.25;
 
-/// Black bars in a BGRA frame: the fraction of its width cropped off the left and
+/// Black bars in a BGRA or RGBA frame: the fraction of its width cropped off the left and
 /// right and of its height off the top and bottom (the smaller of the two sides,
 /// so a dark edge of the picture isn't cut). None when it can't tell (a dark frame).
 pub fn detect_bars(data: &[u8], w: u32, h: u32) -> Option<(f32, f32)> {

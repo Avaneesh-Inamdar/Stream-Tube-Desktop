@@ -217,7 +217,7 @@ impl Preview {
         if store::mpv_http_proxy(&proxy) {
             opts.push(("http-proxy", proxy.as_str()));
         }
-        let m = Mpv::new(&opts, move |ev| {
+        let m = Mpv::new(&opts, #[cfg(target_os = "linux")] None, move |ev| {
             let _ = tx.unbounded_send(ev);
         })
         .ok()?;
@@ -291,8 +291,7 @@ impl Preview {
         if self.id.is_none() {
             return;
         }
-        let Some(buf) = image::RgbaImage::from_raw(f.width, f.height, f.data) else { return };
-        let img = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]));
+        let img = f.pixels.into_image();
         let first = self.frame.is_none();
         if let Some(old) = self.frame.replace(img) {
             self.old.push(old);

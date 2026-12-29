@@ -21,3 +21,11 @@ right-to-left lines (Arabic, Hebrew, ...) need visual left-to-right glyph orderi
   `ja-JP` fell through to Noto Sans CJK SC and kanji were drawn with Simplified
   Chinese glyph shapes. The locale is reduced to `ja` / `ko` before the font
   system is built. Fixed upstream in pop-os/cosmic-text#522 (not yet released).
+
+## Wayland video textures
+
+When the app opts in, `src/wgpu_context.rs` prefers hardware GL on
+Wayland unless a device override is set. `src/wgpu_renderer.rs` registers
+the device for the video player at window creation and device recovery.
+`src/wgpu_atlas.rs` accepts video textures from the same device as standalone
+atlas entries, so GPUI can sample them without uploading frame bytes.

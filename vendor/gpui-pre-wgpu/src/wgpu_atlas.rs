@@ -9,6 +9,63 @@ use parking_lot::Mutex;
 use std::{borrow::Cow, ops, sync::Arc};
 
 use crate::WgpuContext;
+#[cfg(target_os = "linux")]
+use std::sync::{OnceLock, Weak};
+
+#[cfg(target_os = "linux")]
+static VIDEO_ENABLED: OnceLock<bool> = OnceLock::new();
+
+#[cfg(target_os = "linux")]
+static VIDEO_DEVICE: Mutex<Weak<wgpu::Device>> = Mutex::new(Weak::new());
+
+#[cfg(target_os = "linux")]
+/// Configure GPU video once, before creating any wgpu contexts.
+pub fn configure_gpu_video(enabled: bool) {
+    assert!(VIDEO_ENABLED.set(enabled).is_ok(), "GPU video already configured");
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn video_enabled() -> bool {
+    VIDEO_ENABLED.get().copied().unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn register_video_device(window: raw_window_handle::RawWindowHandle, device: &Arc<wgpu::Device>) {
+    if video_enabled() {
+        let info = device.adapter_info();
+        *VIDEO_DEVICE.lock() = if matches!(window, raw_window_handle::RawWindowHandle::Wayland(_))
+            && info.backend == wgpu::Backend::Gl
+            && info.device_type != wgpu::DeviceType::Cpu
+        {
+            Arc::downgrade(device)
+        } else {
+            log::warn!("GPU video requires hardware OpenGL on Wayland, using CPU video");
+            Weak::new()
+        };
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn video_device() -> Option<Arc<wgpu::Device>> {
+    VIDEO_DEVICE.lock().upgrade()
+}
+
+#[cfg(target_os = "linux")]
+struct VideoTexture {
+    device: Weak<wgpu::Device>,
+    texture: wgpu::Texture,
+}
+
+#[cfg(target_os = "linux")]
+pub fn video_image(device: &Arc<wgpu::Device>, texture: wgpu::Texture) -> gpui::RenderImage {
+    gpui::RenderImage::from_texture(
+        gpui::size(texture.width().into(), texture.height().into()),
+        VideoTexture {
+            device: Arc::downgrade(device),
+            texture,
+        },
+    )
+}
 
 fn device_size_to_etagere(size: Size<DevicePixels>) -> etagere::Size {
     size2(size.width.0, size.height.0)
@@ -120,6 +177,39 @@ impl PlatformAtlas for WgpuAtlas {
         self.0.lock().get_or_insert_with(key, build)
     }
 
+    #[cfg(target_os = "linux")]
+    fn get_or_insert_texture(
+        &self,
+        params: gpui::RenderImageParams,
+        source: &dyn std::any::Any,
+    ) -> Result<AtlasTile> {
+        self.0
+            .lock()
+            .get_or_insert_tile_with(params.into(), |backend, kind| {
+                let video = source
+                    .downcast_ref::<VideoTexture>()
+                    .context("unsupported GPU image")?;
+                anyhow::ensure!(
+                    video.device.as_ptr() == Arc::as_ptr(&backend.device),
+                    "video frame belongs to a different GPU device"
+                );
+                let texture = backend.store_texture(&video.texture, kind, None);
+                Ok(Some(AtlasTile {
+                    texture_id: texture.id,
+                    tile_id: gpui::TileId(0),
+                    padding: 0,
+                    bounds: Bounds {
+                        origin: Point::default(),
+                        size: gpui::size(
+                            video.texture.width().into(),
+                            video.texture.height().into(),
+                        ),
+                    },
+                }))
+            })?
+            .context("video image was not added to the atlas")
+    }
+
     fn remove(&self, key: &AtlasKey) {
         self.0.lock().remove(key);
     }
@@ -144,7 +234,9 @@ impl AtlasBackend for WgpuAtlasTextures {
         };
 
         if let Some(mut texture) = texture_slot.take() {
-            texture.allocator.deallocate(tile.tile_id.into());
+            if let Some(allocator) = &mut texture.allocator {
+                allocator.deallocate(tile.tile_id.into());
+            }
             texture.decrement_ref_count();
             if texture.is_unreferenced() {
                 self.pending_uploads
@@ -217,6 +309,16 @@ impl WgpuAtlasTextures {
             view_formats: &[],
         });
 
+        let allocator = BucketedAtlasAllocator::new(device_size_to_etagere(size));
+        self.store_texture(&texture, kind, Some(allocator))
+    }
+
+    fn store_texture(
+        &mut self,
+        texture: &wgpu::Texture,
+        kind: AtlasTextureKind,
+        allocator: Option<BucketedAtlasAllocator>,
+    ) -> &mut WgpuAtlasTexture {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let texture_list = &mut self.storage[kind];
@@ -230,11 +332,9 @@ impl WgpuAtlasTextures {
                 kind,
             },
             generation,
-            allocator: BucketedAtlasAllocator::new(device_size_to_etagere(size)),
-            format,
-            texture,
+            live_atlas_keys: u32::from(allocator.is_none()),
+            allocator,
             view,
-            live_atlas_keys: 0,
         };
 
         if let Some(ix) = index {
@@ -258,7 +358,7 @@ impl WgpuAtlasTextures {
         let data = self
             .storage
             .get(id)
-            .map(|texture| swizzle_upload_data(bytes, texture.format))
+            .map(|texture| swizzle_upload_data(bytes, texture.view.texture().format()))
             .unwrap_or_else(|| bytes.to_vec());
 
         self.pending_uploads
@@ -274,7 +374,7 @@ impl WgpuAtlasTextures {
 
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &texture.texture,
+                    texture: texture.view.texture(),
                     mip_level: 0,
                     origin: wgpu::Origin3d {
                         x: upload.bounds.origin.x.0 as u32,
@@ -339,16 +439,17 @@ impl WgpuAtlasStorage {
 struct WgpuAtlasTexture {
     id: AtlasTextureId,
     generation: u64,
-    allocator: BucketedAtlasAllocator,
-    texture: wgpu::Texture,
+    allocator: Option<BucketedAtlasAllocator>,
     view: wgpu::TextureView,
-    format: wgpu::TextureFormat,
     live_atlas_keys: u32,
 }
 
 impl WgpuAtlasTexture {
     fn allocate(&mut self, size: Size<DevicePixels>) -> Option<AtlasTile> {
-        let allocation = self.allocator.allocate(device_size_to_etagere(size))?;
+        let allocation = self
+            .allocator
+            .as_mut()?
+            .allocate(device_size_to_etagere(size))?;
         let tile = AtlasTile {
             texture_id: self.id,
             tile_id: allocation.id.into(),
@@ -363,7 +464,7 @@ impl WgpuAtlasTexture {
     }
 
     fn bytes_per_pixel(&self) -> u8 {
-        match self.format {
+        match self.view.texture().format() {
             wgpu::TextureFormat::R8Unorm => 1,
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm => 4,
             _ => 4,
@@ -432,6 +533,66 @@ mod tests {
                 .map_err(|error| anyhow::anyhow!("failed to request device: {error}"))?;
             Ok((Arc::new(device), Arc::new(queue)))
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn video_frame_uses_its_own_texture_until_removed() -> anyhow::Result<()> {
+        let (device, queue) = test_device_and_queue()?;
+        let atlas = WgpuAtlas::new(device.clone(), queue, wgpu::TextureFormat::Bgra8Unorm);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("video frame"),
+            size: wgpu::Extent3d {
+                width: 63,
+                height: 35,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let image = video_image(&device, texture.clone());
+        let tile = image.atlas_tile(&atlas, 0)?;
+        assert_eq!(image.frame_count(), 1);
+        assert_eq!(
+            image.size(0),
+            gpui::size(DevicePixels(63), DevicePixels(35))
+        );
+        assert_eq!(tile.bounds.size, image.size(0));
+        assert_eq!(tile, image.atlas_tile(&atlas, 0)?);
+        let icon = AtlasKey::Image(RenderImageParams {
+            image_id: ImageId(image.id.0 + 1),
+            frame_index: 0,
+        });
+        let size = gpui::size(DevicePixels(1), DevicePixels(1));
+        let icon_tile = atlas
+            .get_or_insert_with(icon, &mut || Ok(Some((size, Cow::Owned(vec![255; 4])))))?
+            .expect("icon should share the atlas with video");
+        assert_ne!(icon_tile.texture_id, tile.texture_id);
+        let key = AtlasKey::Image(RenderImageParams {
+            image_id: image.id,
+            frame_index: 0,
+        });
+        let (other_device, other_queue) = test_device_and_queue()?;
+        let other = WgpuAtlas::new(other_device, other_queue, wgpu::TextureFormat::Bgra8Unorm);
+        assert!(image.atlas_tile(&other, 0).is_err());
+        drop(image);
+        atlas.before_frame();
+        assert_eq!(
+            atlas
+                .get_texture_info(tile.texture_id)
+                .unwrap()
+                .view
+                .texture(),
+            &texture
+        );
+        atlas.remove(&key);
+        assert!(atlas.get_texture_info(tile.texture_id).is_none());
+        assert!(atlas.get_texture_info(icon_tile.texture_id).is_some());
+        Ok(())
     }
 
     #[test]

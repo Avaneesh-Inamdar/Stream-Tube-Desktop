@@ -342,6 +342,8 @@ impl WgpuRenderer {
             )?),
         };
 
+        #[cfg(target_os = "linux")]
+        crate::register_video_device(window_handle.as_raw(), &context.device);
         let atlas = Arc::new(WgpuAtlas::from_context(context));
 
         Self::new_internal(
@@ -2292,6 +2294,8 @@ impl WgpuRenderer {
         let context = ctx_ref.as_ref().expect("context should exist");
 
         self.state = RendererState::Released;
+        #[cfg(target_os = "linux")]
+        crate::register_video_device(window_handle.as_raw(), &context.device);
         self.atlas.handle_device_lost(context);
 
         let is_bgr = self.is_bgr;

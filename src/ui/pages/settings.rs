@@ -202,7 +202,7 @@ fn after_change(id: &str, window: &mut Window, cx: &mut App) {
     if id == "app-language" {
         crate::i18n::apply_component_locale();
         window.set_window_title(&format!("{} - Stream Tube", t("Settings")));
-    } else {
+    } else if id != "gpu-video" {
         apply_theme(Some(window), cx);
         crate::player::controller::apply_settings(cx);
     }
@@ -951,7 +951,11 @@ impl SettingsPage {
             ))
             .child(row(
                 "Hardware decoding",
-                "Takes effect after restart. Direct may avoid a decoder copy, but frames still reach the CPU for rendering",
+                if cfg!(target_os = "linux") {
+                    "With GPU video rendering, Auto (direct) can keep frames on the GPU. Auto (copy) copies them to system memory."
+                } else {
+                    "Takes effect after restart. Direct may avoid a decoder copy, but frames still reach the CPU for rendering"
+                },
                 self.choice(
                     "hwdec",
                     &[
@@ -965,6 +969,12 @@ impl SettingsPage {
                 ),
                 cx,
             ))
+            .when(cfg!(target_os = "linux"), |card| card.child(row(
+                "GPU video rendering",
+                "Experimental. Requires Wayland and an app restart. Works with any hardware decoding mode.",
+                switch("gpu-video", s.gpu_video, |s, v| s.gpu_video = v, cx),
+                cx,
+            )))
             .child(row(
                 "Full-resolution rendering",
                 "Render video at its native size, up to 4K, instead of downscaling it to the player. Sharper, but uses more CPU and GPU",

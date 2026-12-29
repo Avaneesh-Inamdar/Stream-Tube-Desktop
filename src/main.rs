@@ -18,6 +18,8 @@ mod media_session;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod perf;
+#[cfg(all(test, target_os = "linux"))]
+mod playback_bench;
 mod player;
 mod recommend;
 mod store;
@@ -108,6 +110,24 @@ pub(crate) fn flush_watch_history(cx: &mut App) {
     }
 }
 
+fn application() -> Application {
+    #[cfg(target_os = "linux")]
+    gpui_wgpu::configure_gpu_video(store::settings_snapshot().gpu_video);
+    gpui_kit::application().with_assets(assets::Assets)
+}
+
+fn init_app(cx: &mut App) {
+    gpui_kit::init(cx);
+    i18n::apply_component_locale();
+    perf::mark("gpui_kit init");
+    player::preview::init(cx);
+    perf::mark("preview init");
+    cx.set_global(ui::Pal::new(true, store::settings_snapshot().accent));
+    ui::apply_theme(None, cx);
+    player::controller::init(cx);
+    perf::mark("player init");
+}
+
 fn main() {
     perf::mark("main");
     // the local stream proxy must never be reached through the user's proxy
@@ -133,20 +153,11 @@ fn main() {
     perf::mark("display");
     let incoming = links::listen();
     perf::mark("links");
-    gpui_kit::application()
-        .with_assets(assets::Assets)
+    application()
         .with_http_client(ui::UreqHttp::new())
         .run(|cx: &mut App| {
             perf::mark("gpui running");
-            gpui_kit::init(cx);
-            i18n::apply_component_locale();
-            perf::mark("gpui_kit init");
-            player::preview::init(cx);
-            perf::mark("preview init");
-            cx.set_global(ui::Pal::new(true, store::settings_snapshot().accent));
-            ui::apply_theme(None, cx);
-            player::controller::init(cx);
-            perf::mark("player init");
+            init_app(cx);
             let (window_bounds, display_id) = saved_window_placement(cx);
             let opts = WindowOptions {
                 // Without this the Wayland/X11 window has no identity, so docks and
