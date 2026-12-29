@@ -79,6 +79,9 @@ pub struct WatchPage {
     related_pages: u8,
     last_auto_load_offset: Option<f32>,
     scroll: ScrollHandle,
+    /// the finger's pan over the page, and whether it started with the page at the top
+    pan: touch::Pan,
+    pan_from_top: bool,
     local_playlist: Option<(i64, String, Vec<VideoItem>)>,
     /// the queue list; it opens scrolled to the video playing (each video is a
     /// new page, so its scroll position isn't kept)
@@ -285,6 +288,8 @@ impl WatchPage {
             related_pages: 0,
             last_auto_load_offset: None,
             scroll: ScrollHandle::new(),
+            pan: touch::Pan::default(),
+            pan_from_top: false,
             local_playlist,
             queue_scroll,
             queue_scrolled_to,
@@ -334,6 +339,19 @@ impl WatchPage {
             scroll: ScrollHandle::new(),
             _input_sub: sub,
         });
+    }
+
+    /// Swiping down on the page from its top goes back, like on the video.
+    fn pan_page(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.source != ScrollSource::Touch {
+            return;
+        }
+        if ev.touch_phase == TouchPhase::Started {
+            self.pan_from_top = self.scroll.offset().y >= px(-1.);
+        }
+        if self.pan.follow(ev) == Some(touch::Swipe::Down) && self.pan_from_top {
+            crate::ui::app::go_back_keep_playing(window, cx);
+        }
     }
 
     /// Starts (or restarts, after a view switch) polling the live chat.
@@ -2446,10 +2464,12 @@ impl Render for WatchPage {
             (Load::Error(e), _) => selectable_text("watch-err", tf!("Could not load video details: {0}", e)).py_4().text_color(p.text2).into_any_element(),
             _ => spinner(cx).into_any_element(),
         };
+        let primary_info = div().on_scroll(cx.listener(Self::pan_page)).child(primary_info);
         let chapters_panel = self.render_chapters_panel(cx);
         let queue_panel = self.render_queue_panel(window, cx);
         let chat_panel = self.render_chat((two_col && !theater).then_some(player_h), window, cx);
         let related = info.as_ref().map(|w| self.render_related(w, cx));
+        let related = related.map(|r| div().on_scroll(cx.listener(Self::pan_page)).child(r));
         let secondary = div()
             .flex()
             .flex_col()

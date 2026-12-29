@@ -539,8 +539,8 @@ impl PlayerView {
     }
 
     /// Swiping up on the video fills the screen with it. Swiping down leaves full screen,
-    /// or shrinks the video to the miniplayer; with the page scrolled past the video's
-    /// top it scrolls back up instead. A sideways pan does nothing.
+    /// or goes back to the page before with the video in the mini player; with the page
+    /// scrolled past the video's top it scrolls back up instead. A sideways pan does nothing.
     fn pan_video(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ui = *cx.global::<UiState>();
         if ev.source != ScrollSource::Touch || ui.shorts {
@@ -563,7 +563,7 @@ impl PlayerView {
         match swipe {
             Some(touch::Swipe::Up) if !ui.fullscreen => crate::ui::app::toggle_fullscreen(window, cx),
             Some(touch::Swipe::Down) if ui.fullscreen => crate::ui::app::exit_fullscreen(window, cx),
-            Some(touch::Swipe::Down) => crate::ui::app::open_miniplayer(window, cx),
+            Some(touch::Swipe::Down) => crate::ui::app::go_back_keep_playing(window, cx),
             _ => {}
         }
     }
