@@ -902,6 +902,30 @@ struct Tab {
     last_active: std::time::Instant,
 }
 
+/// The tab's speaker icon: `Some(true)` playing with sound, `Some(false)` playing
+/// muted, `None` when nothing plays.
+fn player_sound(p: &Player) -> Option<bool> {
+    let playing = p.has_engine() && p.video.is_some() && p.error.is_none() && !p.paused && !p.loading && !p.eof;
+    tab_sound(playing, p.muted, p.volume)
+}
+
+fn tab_sound(playing: bool, muted: bool, volume: f64) -> Option<bool> {
+    playing.then_some(!muted && volume > 0.)
+}
+
+#[cfg(test)]
+mod tab_sound_tests {
+    use super::tab_sound;
+
+    #[::core::prelude::v1::test]
+    fn speaker_shows_only_while_playing() {
+        assert_eq!(tab_sound(true, false, 50.), Some(true));
+        assert_eq!(tab_sound(true, true, 50.), Some(false));
+        assert_eq!(tab_sound(true, false, 0.), Some(false));
+        assert_eq!(tab_sound(false, false, 50.), None);
+    }
+}
+
 impl Tab {
     fn new(id: u64, route: Route, pinned: bool) -> Self {
         Self {
@@ -1689,6 +1713,19 @@ impl AppView {
         .detach();
     }
 
+    /// Redraws the tabs when a player's speaker icon changes, not on every frame.
+    fn observe_tab_sound(player: &Entity<Player>, cx: &mut Context<Self>) {
+        let mut shown = None;
+        cx.observe(player, move |_, player, cx| {
+            let now = player_sound(player.read(cx));
+            if now != shown {
+                shown = now;
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
     fn observe_current_player(player: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
         let ended = cx.subscribe(player, |this: &mut Self, player, event: &crate::player::controller::PlayerEvent, cx| {
             if matches!(event, crate::player::controller::PlayerEvent::Ended) {
@@ -1771,6 +1808,7 @@ impl AppView {
         // Only re-render the shell when the mini player's video changes; the player
         // views are drawn outside it (see `Shell`) and re-render themselves per frame.
         let player_observer = Self::observe_current_player(&p, cx);
+        Self::observe_tab_sound(&p, cx);
         // The shell is a cached view: it re-renders when it or a view inside it notifies,
         // and when one of the globals it draws from changes.
         subs.push(cx.observe_global::<Pal>(|_, cx| cx.notify()));
@@ -2670,7 +2708,15 @@ impl AppView {
 
     fn activate_tab_player(&mut self, index: usize, cx: &mut Context<Self>) {
         self.tabs[index].last_active = std::time::Instant::now();
-        let selected = self.tabs[index].player.get_or_insert_with(|| new_tab_player(cx)).clone();
+        let selected = match &self.tabs[index].player {
+            Some(player) => player.clone(),
+            None => {
+                let player = new_tab_player(cx);
+                Self::observe_tab_sound(&player, cx);
+                self.tabs[index].player = Some(player.clone());
+                player
+            }
+        };
         set_active_player(selected.clone(), cx);
         selected.update(cx, |p, cx| p.set_foreground(true, cx));
         self.had_mini_video = Self::mini_video(selected.read(cx)).is_some();
@@ -2832,6 +2878,12 @@ impl AppView {
             let route = if active { self.route.clone() } else { self.tabs[i].route.clone() };
             let id = self.tabs[i].id;
             let label = Self::tab_label(&route, self.tabs[i].player.as_ref(), cx);
+            // without a player per tab, the shared one belongs to the tab showing its video
+            let sound = self.tabs[i].player.clone().or_else(|| {
+                let shared = player(cx);
+                let owns = matches!((&route, &shared.read(cx).video), (Route::Watch { id, .. }, Some(v)) if &v.id == id);
+                (!self.independent_tab_playback && owns).then_some(shared)
+            }).and_then(|pl| player_sound(pl.read(cx)).map(|audible| (pl, audible)));
             strip = strip.child(
                 div()
                     .id(("tab", id))
@@ -2905,6 +2957,28 @@ impl AppView {
                             .text_color(if active { p.text } else { p.text2 })
                             .child(label),
                     )
+                    .when_some(sound, |d, (pl, audible)| {
+                        d.child(
+                            div()
+                                .id(("tab-sound", id))
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(22.))
+                                .rounded_md()
+                                .hover(|d| d.bg(p.hover))
+                                .tooltip(move |window, cx| component::tooltip::Tooltip::new(t(if audible { "Mute" } else { "Unmute" })).build(window, cx))
+                                .child(icon(if audible { "volume-2" } else { "volume-x" }).size_3p5().text_color(if audible { p.accent } else { p.text2 }))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    pl.update(cx, |pl, cx| {
+                                        pl.toggle_mute();
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                    })
                     .when(pinned, |d| {
                         d.child(
                             div()
