@@ -883,6 +883,33 @@ pub fn confirm(title: &str, body: &str, confirm: &str, window: &mut Window, cx: 
 
 // ───────────────────────── AppView ─────────────────────────
 
+/// Whether both show the same page: for a video, wherever it starts or is played from.
+fn same_page(a: &Route, b: &Route) -> bool {
+    match (a, b) {
+        (Route::Watch { id: a, .. }, Route::Watch { id: b, .. }) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The YouTube link in copied text, which may have words around it (a shared message).
+fn copied_link(text: &str) -> Option<&str> {
+    text.split_whitespace().find(|w| w.contains("youtube.com/") || w.contains("youtu.be/"))
+}
+
+#[cfg(test)]
+mod copied_link_tests {
+    use super::copied_link;
+
+    #[test]
+    fn finds_the_link_in_copied_text() {
+        assert_eq!(copied_link(" https://youtu.be/dQw4w9WgXcQ?t=42\n"), Some("https://youtu.be/dQw4w9WgXcQ?t=42"));
+        assert_eq!(copied_link("look at this: https://www.youtube.com/watch?v=dQw4w9WgXcQ lol"), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert_eq!(copied_link("https://example.com/video"), None);
+        assert_eq!(copied_link("youtube"), None);
+        assert_eq!(copied_link(""), None);
+    }
+}
+
 /// A tab that isn't the one shown. The shown tab lives in AppView's own
 /// route/page/history fields; switching swaps them with one of these.
 #[derive(Clone)]
@@ -2568,6 +2595,42 @@ impl AppView {
         }
     }
 
+    /// Opens the copied YouTube link: on the tab that already shows it, or a new one.
+    fn paste_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        let Some(link) = copied_link(&text) else {
+            toast(cx, t("No YouTube link to paste"));
+            return;
+        };
+        if let Some(route) = route_from_link(link) {
+            self.show_in_tab(route, window, cx);
+            return;
+        }
+        // channel names (/@name) have to be looked up
+        let url = link.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let r = blocking(move || innertube::resolve_url(&url)).await;
+            let _ = this.update_in(cx, |a, window, cx| {
+                let route = match r {
+                    Ok(innertube::ResolvedUrl::Channel(id)) => Route::Channel(id),
+                    Ok(innertube::ResolvedUrl::Playlist(id)) => Route::Playlist(id),
+                    Ok(innertube::ResolvedUrl::Video(id)) => Route::Watch { id, playlist: None, start: None },
+                    Err(e) => return toast(cx, tf!("Could not open link: {0}", crate::ui::friendly_error(&e.to_string()))),
+                };
+                a.show_in_tab(route, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn show_in_tab(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        let open = (0..self.tabs.len()).find(|&i| same_page(if i == self.active_tab { &self.route } else { &self.tabs[i].route }, &route));
+        match open {
+            Some(i) => self.switch_tab(i, window, cx),
+            None => self.new_tab(route, true, window, cx),
+        }
+    }
+
     /// The confirm dialog's button. Its action runs once this view is no longer being
     /// updated: actions that refresh the pages (clearing the watch history) update this
     /// view, which GPUI refuses from inside its own update and closed the app (#503).
@@ -3562,6 +3625,13 @@ impl AppView {
         if m.control && (k == "l" || k == "k") || k == "/" {
             let fh = self.search.read(cx).focus_handle(cx);
             window.focus(&fh, cx);
+            return;
+        }
+        // Ctrl+V: open the copied YouTube link (text fields paste as usual)
+        if m.control && !m.shift && !m.alt && k == "v" && window.focused(cx).map(|f| f == self.focus).unwrap_or(true) {
+            if !ev.is_held {
+                self.paste_link(window, cx);
+            }
             return;
         }
         // Ctrl+Left / Ctrl+Right: previous / next chapter (not while typing)
