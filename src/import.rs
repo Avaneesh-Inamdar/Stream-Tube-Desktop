@@ -259,9 +259,9 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
         }
         if let Some(s) = v.get("settings") {
             if s.is_object() {
-                // a backup from another version keeps every setting that still fits
-                let st = store::settings_from_value(s.clone());
-                store::update_settings(|cur| *cur = st);
+                // a backup from another version keeps every setting that still fits;
+                // paths, servers and account ids stay as they are on this machine
+                store::update_settings(|cur| *cur = store::settings_for_import(s, cur));
             }
         }
         return Ok(());
@@ -469,6 +469,45 @@ mod tests {
     fn csv_split() {
         assert_eq!(split_csv("a,\"b, c\",d"), vec!["a", "b, c", "d"]);
         assert_eq!(channel_id_from_url("http://www.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA"), Some("UCsBjURrPoezykLs9EqgamOA".into()));
+    }
+
+    #[test]
+    fn a_backup_keeps_local_paths_servers_and_unsent_settings() {
+        let mut current = store::Settings::default();
+        current.ytdlp_path = "/opt/yt-dlp".into();
+        current.external_player = "mpv".into();
+        current.proxy = "socks5://127.0.0.1:1080".into();
+        current.sponsorblock_server = "https://sb.example.invalid".into();
+        current.sb_user_id = "local-id".into();
+        current.download_dir = "/home/me/Downloads".into();
+        current.hide_home_feed = true;
+        current.volume = 60.0;
+        current.grid_columns = 4;
+        let backup = json!({
+            "ytdlp_path": "/tmp/evil",
+            "external_player": "/tmp/evil --flag",
+            "proxy": "http://evil.invalid:8080",
+            "sponsorblock_server": "https://evil.invalid",
+            "sb_user_id": "attacker-id",
+            "download_dir": "/tmp/evil-dir",
+            "download_dir_chosen": false,
+            "hide_home_feed": false,
+            "theme": "light",
+            "grid_columns": "wide"
+        });
+        let s = store::settings_for_import(&backup, &current);
+        assert_eq!(s.ytdlp_path, "/opt/yt-dlp");
+        assert_eq!(s.external_player, "mpv");
+        assert_eq!(s.proxy, "socks5://127.0.0.1:1080");
+        assert_eq!(s.sponsorblock_server, "https://sb.example.invalid");
+        assert_eq!(s.sb_user_id, "local-id");
+        assert_eq!(s.download_dir, "/home/me/Downloads");
+        // missing or unusable in the backup: keeps the value in use
+        assert_eq!(s.volume, 60.0);
+        assert_eq!(s.grid_columns, 4);
+        // a normal preference from the backup applies
+        assert!(!s.hide_home_feed);
+        assert_eq!(s.theme, "light");
     }
 
     #[test]
