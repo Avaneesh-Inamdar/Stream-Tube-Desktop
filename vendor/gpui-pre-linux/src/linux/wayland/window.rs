@@ -1,6 +1,5 @@
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
-    ffi::c_void,
     ptr::NonNull,
     rc::Rc,
     sync::Arc,
@@ -63,28 +62,23 @@ pub(crate) struct Callbacks {
     button_layout_changed: Option<Box<dyn FnMut()>>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct RawWindow {
-    window: *mut c_void,
-    display: *mut c_void,
+    window: ObjectId,
+    // Texture-backed images can keep EGL alive after the last window closes.
+    display: wayland_backend::client::Backend,
 }
-
-// Safety: The raw pointers in RawWindow point to Wayland surface/display
-// which are valid for the window's lifetime. These are used only for
-// passing to wgpu which needs Send+Sync for surface creation.
-unsafe impl Send for RawWindow {}
-unsafe impl Sync for RawWindow {}
 
 impl rwh::HasWindowHandle for RawWindow {
     fn window_handle(&self) -> Result<rwh::WindowHandle<'_>, rwh::HandleError> {
-        let window = NonNull::new(self.window).unwrap();
+        let window = NonNull::new(self.window.as_ptr().cast()).ok_or(rwh::HandleError::Unavailable)?;
         let handle = rwh::WaylandWindowHandle::new(window);
         Ok(unsafe { rwh::WindowHandle::borrow_raw(handle.into()) })
     }
 }
 impl rwh::HasDisplayHandle for RawWindow {
     fn display_handle(&self) -> Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
-        let display = NonNull::new(self.display).unwrap();
+        let display = NonNull::new(self.display.display_ptr().cast()).ok_or(rwh::HandleError::Unavailable)?;
         let handle = rwh::WaylandDisplayHandle::new(display);
         Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
     }
@@ -570,13 +564,8 @@ impl WaylandWindowState {
     ) -> anyhow::Result<Self> {
         let renderer = {
             let raw_window = RawWindow {
-                window: surface.id().as_ptr().cast::<c_void>(),
-                display: surface
-                    .backend()
-                    .upgrade()
-                    .unwrap()
-                    .display_ptr()
-                    .cast::<c_void>(),
+                window: surface.id(),
+                display: surface.backend().upgrade().unwrap(),
             };
             let config = WgpuSurfaceConfig {
                 size: Size {
@@ -2030,14 +2019,8 @@ impl PlatformWindow for WaylandWindow {
 
         if renderer.device_lost() {
             let raw_window = RawWindow {
-                window: state.surface.id().as_ptr().cast::<std::ffi::c_void>(),
-                display: state
-                    .surface
-                    .backend()
-                    .upgrade()
-                    .unwrap()
-                    .display_ptr()
-                    .cast::<std::ffi::c_void>(),
+                window: state.surface.id(),
+                display: state.surface.backend().upgrade().unwrap(),
             };
             match renderer.recover(&raw_window) {
                 Ok(()) => {}

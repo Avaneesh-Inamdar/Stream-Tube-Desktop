@@ -762,7 +762,17 @@ impl Render for PlayerView {
                                 )
                             };
                             let clip = snap(clip.intersect(&picture_area));
-                            let _ = window.paint_image(clip, image, corners, f, 0, false);
+                            #[cfg(all(test, target_os = "linux"))]
+                            let frame_id = f.id;
+                            if let Err(e) = window.paint_image(clip, image, corners, f, 0, false) {
+                                static WARNED: std::sync::Once = std::sync::Once::new();
+                                WARNED.call_once(|| eprintln!("[player] frame paint failed: {e}"));
+                            } else {
+                                #[cfg(all(test, target_os = "linux"))]
+                                if !clip.intersect(&image).is_empty() {
+                                    crate::playback_bench::painted(frame_id);
+                                }
+                            }
                             for color in picture_layers {
                                 window.paint_quad(fill(clip, color).corner_radii(corners));
                             }

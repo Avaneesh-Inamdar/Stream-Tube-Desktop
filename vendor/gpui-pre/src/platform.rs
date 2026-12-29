@@ -1801,6 +1801,14 @@ pub trait PlatformAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>>;
+    #[cfg(target_os = "linux")]
+    fn get_or_insert_texture(
+        &self,
+        _params: RenderImageParams,
+        _source: &dyn std::any::Any,
+    ) -> Result<AtlasTile> {
+        bail!("this atlas does not support texture-backed images")
+    }
     fn remove(&self, key: &AtlasKey);
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -1857,16 +1865,26 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
+        self.get_or_insert_tile_with(key, |backend, kind| {
+            let Some((size, bytes)) = build()? else {
+                return Ok(None);
+            };
+            backend.insert(kind, size, &bytes).map(Some)
+        })
+    }
+
+    pub fn get_or_insert_tile_with(
+        &mut self,
+        key: AtlasKey,
+        build: impl FnOnce(&mut Backend, AtlasTextureKind) -> Result<Option<AtlasTile>>,
+    ) -> Result<Option<AtlasTile>> {
         match self.tiles_by_key.entry(key) {
             Entry::Occupied(entry) => Ok(Some(*entry.get())),
             Entry::Vacant(entry) => {
                 profiling::scope!("new tile");
-                let Some((size, bytes)) = build()? else {
+                let Some(tile) = build(&mut self.backend, entry.key().texture_kind())? else {
                     return Ok(None);
                 };
-                let tile = self
-                    .backend
-                    .insert(entry.key().texture_kind(), size, &bytes)?;
                 entry.insert(tile);
                 Ok(Some(tile))
             }

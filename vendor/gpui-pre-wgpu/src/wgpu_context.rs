@@ -533,6 +533,13 @@ impl WgpuContext {
         }
 
         Self::sort_adapters(&mut adapters, device_id_filter, compositor_gpu);
+        #[cfg(target_os = "linux")]
+        if crate::video_enabled() && device_id_filter.is_none() && gpui::guess_compositor() == "Wayland" {
+            adapters.sort_by_key(|adapter| {
+                let info = adapter.get_info();
+                info.backend != wgpu::Backend::Gl || info.device_type == wgpu::DeviceType::Cpu
+            });
+        }
 
         // Log all available adapters (in sorted order)
         log::info!("Found {} GPU adapter(s):", adapters.len());

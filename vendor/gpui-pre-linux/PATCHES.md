@@ -27,3 +27,9 @@ which makes the server send real touches instead, and `src/linux/x11/client.rs`
 forwards them as `PlatformInput::Touch` to the same recognizer. XI2 touch ids are
 unique per device, so `TouchId` is `(deviceid << 32) | detail`. This also covers
 XWayland sessions and gamescope (Steam Game Mode), which gives apps only X11.
+
+## Wayland display lifetime
+
+In `src/linux/wayland/window.rs`, wgpu's display handle owns the Wayland
+backend. A video texture can keep EGL alive after the last window closes.
+The connection must remain valid until EGL finishes shutting down.

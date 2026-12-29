@@ -1,4 +1,4 @@
-//! Minimal dynamic binding to libmpv (client API + software render API).
+//! Minimal dynamic binding to libmpv (client and render APIs).
 //! libmpv-2.dll is loaded at runtime so no import library is required.
 #![allow(non_camel_case_types)]
 use anyhow::{Result, anyhow};
@@ -9,6 +9,9 @@ use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+#[cfg(target_os = "linux")]
+mod gl;
 
 type mpv_handle = c_void;
 type mpv_render_context = c_void;
@@ -461,21 +464,116 @@ struct Handle(*mut mpv_handle);
 unsafe impl Send for Handle {}
 unsafe impl Sync for Handle {}
 
-struct RenderCtx(*mut mpv_render_context);
-unsafe impl Send for RenderCtx {}
+struct RenderCtx<'a> {
+    f: &'a Fns,
+    raw: *mut mpv_render_context,
+    #[cfg(target_os = "linux")]
+    gpu: Option<gl::Renderer<'a>>,
+}
 
-/// A rendered video frame (BGRA, alpha forced to 255).
+impl<'a> RenderCtx<'a> {
+    unsafe fn new(
+        f: &'a Fns,
+        handle: *mut mpv_handle,
+        #[cfg(target_os = "linux")] device: Option<(&'a Arc<gpui_wgpu::wgpu::Device>, &'a gpui_wgpu::wgpu::hal::gles::Device)>,
+    ) -> Result<Self> {
+        #[cfg(target_os = "linux")]
+        if let Some((device, hal)) = device {
+            match unsafe { gl::Renderer::new(device, hal, f, handle) } {
+                Ok((gpu, raw)) => {
+                    eprintln!("[mpv] renderer: OpenGL, shared with wgpu");
+                    return Ok(Self { f, raw, gpu: Some(gpu) });
+                }
+                Err(e) => eprintln!("[mpv] OpenGL unavailable: {e:#}"),
+            }
+        }
+        let mut params = [
+            mpv_render_param { kind: RP_API_TYPE, data: c"sw".as_ptr().cast_mut().cast() },
+            mpv_render_param { kind: 0, data: std::ptr::null_mut() },
+        ];
+        let mut raw = std::ptr::null_mut();
+        let rc = unsafe { (f.rc_create)(&mut raw, handle, params.as_mut_ptr()) };
+        if rc < 0 {
+            return Err(anyhow!("render context: {}", err_str(rc)));
+        }
+        if crate::perf::on() {
+            eprintln!("[mpv] renderer: software");
+        }
+        Ok(Self {
+            f,
+            raw,
+            #[cfg(target_os = "linux")]
+            gpu: None,
+        })
+    }
+
+    fn bind(&self) -> Result<()> {
+        // Dropping a previous frame on this thread can switch to wgpu's context.
+        #[cfg(target_os = "linux")]
+        if let Some(gpu) = &self.gpu {
+            gpu.bind()?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RenderCtx<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.bind() {
+            eprintln!("[mpv] could not bind OpenGL context for teardown: {e}");
+        }
+        unsafe { (self.f.rc_free)(self.raw) };
+    }
+}
+
+/// A software frame holds opaque BGRA bytes. GPU frames keep their pixels in GL.
 pub struct VideoFrame {
-    pub width: u32,
-    pub height: u32,
-    pub data: Vec<u8>,
+    pub pixels: FramePixels,
     pub picture_serial: u64,
+}
+
+pub enum FramePixels {
+    Bgra(image::RgbaImage),
+    #[cfg(target_os = "linux")]
+    Texture(Arc<gpui_kit::RenderImage>, Option<image::RgbaImage>),
+}
+
+impl FramePixels {
+    fn into_buffer(self) -> Option<Vec<u8>> {
+        match self {
+            Self::Bgra(buf) => Some(buf.into_raw()),
+            #[cfg(target_os = "linux")]
+            Self::Texture(..) => None,
+        }
+    }
+
+    pub fn into_image(self) -> Arc<gpui_kit::RenderImage> {
+        match self {
+            Self::Bgra(buf) => Arc::new(gpui_kit::RenderImage::new(smallvec::smallvec![image::Frame::new(buf)])),
+            #[cfg(target_os = "linux")]
+            Self::Texture(img, _) => img,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RenderTarget {
+    size: (u32, u32),
+    video_start: u64,
+    last_glow: Option<std::time::Instant>,
+}
+
+#[cfg(target_os = "linux")]
+impl RenderTarget {
+    fn glow_due(&self) -> bool {
+        self.last_glow.is_none_or(|t| t.elapsed() >= AMBIENT_INTERVAL)
+    }
 }
 
 struct RenderShared {
     wake: Mutex<bool>,
     cv: Condvar,
-    target: Mutex<(u32, u32)>,
+    target: Mutex<RenderTarget>,
     frame: Mutex<Option<VideoFrame>>,
     presented_frames: AtomicU64,
     stop: AtomicBool,
@@ -485,8 +583,12 @@ struct RenderShared {
 pub struct Mpv {
     h: Arc<Handle>,
     render: Arc<RenderShared>,
-    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+    pub(super) uses_gl: bool,
 }
+
+pub(super) const AMBIENT_GRID: (u32, u32) = (16, 12);
+pub(super) const AMBIENT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(900);
 
 /// The shortest time between two rendered pictures (60 a second).
 const MIN_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_micros(16_400);
@@ -504,7 +606,11 @@ struct Block([u8; 64]);
 
 impl Mpv {
     /// Creates a player. `events` receives property changes and frame notifications.
-    pub fn new(options: &[(&str, &str)], events: impl Fn(MpvEvent) + Send + Sync + 'static) -> Result<Arc<Self>> {
+    pub fn new(
+        options: &[(&str, &str)],
+        #[cfg(target_os = "linux")] device: Option<Arc<gpui_wgpu::wgpu::Device>>,
+        events: impl Fn(MpvEvent) + Send + Sync + 'static,
+    ) -> Result<Arc<Self>> {
         let (_, f) = lib()?;
         let events = Arc::new(events);
         unsafe {
@@ -528,34 +634,19 @@ impl Mpv {
             let render = Arc::new(RenderShared {
                 wake: Mutex::new(false),
                 cv: Condvar::new(),
-                target: Mutex::new((640, 360)),
+                target: Mutex::new(RenderTarget { size: (640, 360), video_start: 0, last_glow: None }),
                 frame: Mutex::new(None),
                 presented_frames: AtomicU64::new(0),
                 stop: AtomicBool::new(false),
                 force: AtomicBool::new(false),
             });
-            // render context
-            let api = CString::new("sw")?;
-            let mut params = [
-                mpv_render_param { kind: RP_API_TYPE, data: api.as_ptr() as *mut c_void },
-                mpv_render_param { kind: 0, data: std::ptr::null_mut() },
-            ];
-            let mut rctx: *mut mpv_render_context = std::ptr::null_mut();
-            let rc = (f.rc_create)(&mut rctx, h, params.as_mut_ptr());
-            if rc < 0 {
-                (f.terminate_destroy)(h);
-                return Err(anyhow!("render context: {}", err_str(rc)));
-            }
-            (f.rc_set_update_callback)(rctx, Some(on_render_update), Arc::as_ptr(&render) as *mut c_void);
-
             let handle = Arc::new(Handle(h));
-            let mpv = Arc::new(Mpv { h: handle.clone(), render: render.clone(), threads: Mutex::new(Vec::new()) });
+            let mut mpv = Mpv { h: handle.clone(), render: render.clone(), threads: Vec::new(), uses_gl: false };
 
             // event thread
             let ev_handle = handle.clone();
             let ev_cb = events.clone();
             let t1 = std::thread::Builder::new().name("mpv-events".into()).spawn(move || {
-                let (_, f) = lib().unwrap();
                 loop {
                     let e = (f.wait_event)(ev_handle.0, -1.0);
                     if e.is_null() {
@@ -614,46 +705,44 @@ impl Mpv {
             })?;
 
             // render thread
-            let r = render.clone();
-            let frame_cb = events.clone();
-            let rc_ptr = RenderCtx(rctx);
+            let r = render;
+            let (initialized, ready) = std::sync::mpsc::channel();
+            mpv.threads.push(t1);
             let t2 = std::thread::Builder::new().name("mpv-render".into()).spawn(move || {
-                let rc_ptr = rc_ptr;
-                let (_, f) = lib().unwrap();
+                #[cfg(target_os = "linux")]
+                let hal = device.as_ref().and_then(|d| d.as_hal::<gpui_wgpu::wgpu::hal::api::Gles>());
+                let mut context = match RenderCtx::new(
+                    f, handle.0,
+                    #[cfg(target_os = "linux")]
+                    device.as_ref().zip(hal.as_deref()),
+                ) {
+                    Ok(context) => context,
+                    Err(e) => {
+                        let _ = initialized.send(Err(e));
+                        return;
+                    }
+                };
+                (f.rc_set_update_callback)(context.raw, Some(on_render_update), Arc::as_ptr(&r) as *mut c_void);
+                #[cfg(target_os = "linux")]
+                let uses_gl = context.gpu.is_some();
+                #[cfg(not(target_os = "linux"))]
+                let uses_gl = false;
+                let _ = initialized.send(Ok(uses_gl));
                 let mut buf: Vec<Block> = Vec::new();
                 let mut last_size = (0u32, 0u32);
                 let mut last_render = std::time::Instant::now() - MIN_FRAME_INTERVAL;
-                let fmt = CString::new("bgr0").unwrap();
-                loop {
-                    {
-                        let mut w = r.wake.lock();
-                        while !*w && !r.stop.load(Ordering::Relaxed) {
-                            r.cv.wait(&mut w);
-                        }
-                        *w = false;
-                    }
-                    if r.stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let flags = (f.rc_update)(rc_ptr.0);
-                    let forced = r.force.swap(false, Ordering::Relaxed);
-                    if flags & RENDER_UPDATE_FRAME == 0 && !forced {
-                        continue;
-                    }
-                    // At most 60 pictures a second: a 60 fps video at 2x would otherwise
-                    // render, copy and upload 120 full frames a second and fall behind
-                    // (stutter, then freezes). mpv drops the frames that arrive meanwhile
-                    // and the next render shows the newest one.
-                    if !forced {
-                        let since = last_render.elapsed();
-                        if since < MIN_FRAME_INTERVAL {
-                            std::thread::sleep(MIN_FRAME_INTERVAL - since);
-                        }
-                    }
-                    last_render = std::time::Instant::now();
-                    let (tw, th) = *r.target.lock();
-                    let w = ((tw.max(16) + 15) / 16) * 16;
+                let mut render_frame = |context: &mut RenderCtx<'_>, target: RenderTarget, _picture: u64, _new_picture: bool| -> Result<FramePixels> {
+                    let (tw, th) = target.size;
+                    let w = tw.max(16).next_multiple_of(16);
                     let h = th.max(16);
+                    #[cfg(target_os = "linux")]
+                    if let Some(gpu) = &mut context.gpu {
+                        let start = crate::perf::on().then(std::time::Instant::now);
+                        let sample = target.sample_size(_picture, _new_picture);
+                        let pixels = gpu.render(f, context.raw, w, h, sample)?;
+                        if let Some(t) = start { crate::perf::add(&crate::perf::MPV_RENDER_US, t.elapsed().as_micros() as u64); }
+                        return Ok(pixels);
+                    }
                     let stride = w as usize * 4;
                     let bytes = stride * h as usize;
                     let blocks = bytes.div_ceil(64);
@@ -669,29 +758,26 @@ impl Mpv {
                     let mut no_block: c_int = 0;
                     let mut params = [
                         mpv_render_param { kind: RP_SW_SIZE, data: size.as_mut_ptr() as *mut c_void },
-                        mpv_render_param { kind: RP_SW_FORMAT, data: fmt.as_ptr() as *mut c_void },
+                        mpv_render_param { kind: RP_SW_FORMAT, data: c"bgr0".as_ptr().cast_mut().cast() },
                         mpv_render_param { kind: RP_SW_STRIDE, data: &mut stride_v as *mut usize as *mut c_void },
                         mpv_render_param { kind: RP_SW_POINTER, data: buf.as_mut_ptr() as *mut c_void },
                         mpv_render_param { kind: RP_BLOCK_FOR_TARGET_TIME, data: &mut no_block as *mut c_int as *mut c_void },
                         mpv_render_param { kind: 0, data: std::ptr::null_mut() },
                     ];
-                    let t0 = std::time::Instant::now();
-                    let mut info = RenderFrameInfo::default();
-                    let param = mpv_render_param { kind: RP_NEXT_FRAME_INFO, data: (&mut info as *mut RenderFrameInfo).cast() };
-                    let info_result = (f.rc_get_info)(rc_ptr.0, param);
-                    let rc = (f.rc_render)(rc_ptr.0, params.as_mut_ptr());
-                    crate::perf::add(&crate::perf::MPV_RENDER_US, t0.elapsed().as_micros() as u64);
-                    crate::perf::add(&crate::perf::MPV_FRAMES, 1);
+                    let t0 = crate::perf::on().then(std::time::Instant::now);
+                    let rc = (f.rc_render)(context.raw, params.as_mut_ptr());
+                    if let Some(t) = t0 { crate::perf::add(&crate::perf::MPV_RENDER_US, t.elapsed().as_micros() as u64); }
                     if rc < 0 {
-                        continue;
+                        return Err(anyhow!("libmpv render: {}", err_str(rc)));
                     }
+                    let copy_start = crate::perf::on().then(std::time::Instant::now);
                     // one pass: copy each pixel out with its padding byte set to opaque
                     // (the buffer is 64-byte aligned, so reading it as u32 is fine)
                     let src = std::slice::from_raw_parts(buf.as_ptr() as *const u32, bytes / 4);
                     let opaque = u32::from_ne_bytes([0, 0, 0, 0xFF]);
                     // a frame the UI never picked up gives its buffer back; otherwise a
                     // fresh one, written once (not zeroed first: ~8 MB a frame at 1080p)
-                    let mut data = r.frame.lock().take().map(|f| f.data).filter(|d| d.capacity() >= bytes).unwrap_or_default();
+                    let mut data = r.frame.lock().take().and_then(|f| f.pixels.into_buffer()).filter(|d| d.capacity() >= bytes).unwrap_or_default();
                     data.clear();
                     data.reserve_exact(bytes);
                     for (d, s) in data.spare_capacity_mut()[..bytes].chunks_exact_mut(4).zip(src) {
@@ -701,6 +787,43 @@ impl Mpv {
                     }
                     // SAFETY: the loop above wrote all `bytes` bytes (bytes is w*h*4, src has w*h pixels)
                     data.set_len(bytes);
+                    if let Some(t) = copy_start { crate::perf::add(&crate::perf::MPV_COPY_US, t.elapsed().as_micros() as u64); }
+                    Ok(FramePixels::Bgra(image::RgbaImage::from_raw(w, h, data).expect("one BGRA pixel per four bytes")))
+                };
+                loop {
+                    {
+                        let mut w = r.wake.lock();
+                        while !*w && !r.stop.load(Ordering::Relaxed) {
+                            r.cv.wait(&mut w);
+                        }
+                        *w = false;
+                    }
+                    if r.stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Err(e) = context.bind() {
+                        eprintln!("[mpv] OpenGL context lost: {e}");
+                        break;
+                    }
+                    let flags = (f.rc_update)(context.raw);
+                    let forced = r.force.swap(false, Ordering::Relaxed);
+                    if flags & RENDER_UPDATE_FRAME == 0 && !forced {
+                        continue;
+                    }
+                    // At most 60 pictures a second: a 60 fps video at 2x would otherwise
+                    // render, copy and upload 120 full frames a second and fall behind
+                    // (stutter, then freezes). mpv drops the frames that arrive meanwhile
+                    // and the next render shows the newest one.
+                    if !forced {
+                        let since = last_render.elapsed();
+                        if since < MIN_FRAME_INTERVAL {
+                            std::thread::sleep(MIN_FRAME_INTERVAL - since);
+                        }
+                    }
+                    last_render = std::time::Instant::now();
+                    let mut info = RenderFrameInfo::default();
+                    let param = mpv_render_param { kind: RP_NEXT_FRAME_INFO, data: (&mut info as *mut RenderFrameInfo).cast() };
+                    let info_result = (f.rc_get_info)(context.raw, param);
                     // Resizing the window and redrawing subtitles can both
                     // repaint the last picture while the decoder is stuck.
                     let new_picture = if info_result >= 0 {
@@ -708,18 +831,27 @@ impl Mpv {
                     } else {
                         flags & RENDER_UPDATE_FRAME != 0
                     };
-                    let picture_serial = if new_picture {
-                        r.presented_frames.fetch_add(1, Ordering::Relaxed) + 1
-                    } else {
-                        r.presented_frames.load(Ordering::Relaxed)
+                    let target = *r.target.lock();
+                    let picture_serial = r.presented_frames.load(Ordering::Relaxed) + u64::from(new_picture);
+                    let pixels = match render_frame(&mut context, target, picture_serial, new_picture) {
+                        Ok(frame) => frame,
+                        Err(e) => {
+                            eprintln!("[mpv] {e}");
+                            continue;
+                        }
                     };
-                    *r.frame.lock() = Some(VideoFrame { width: w, height: h, data, picture_serial });
-                    frame_cb(MpvEvent::Frame);
+                    crate::perf::add(&crate::perf::MPV_FRAMES, 1);
+                    if new_picture {
+                        r.presented_frames.store(picture_serial, Ordering::Relaxed);
+                    }
+                    let previous = r.frame.lock().replace(VideoFrame { pixels, picture_serial });
+                    drop(previous);
+                    events(MpvEvent::Frame);
                 }
-                (f.rc_free)(rc_ptr.0);
             })?;
-            mpv.threads.lock().extend([t1, t2]);
-            Ok(mpv)
+            mpv.threads.push(t2);
+            mpv.uses_gl = ready.recv()??;
+            Ok(Arc::new(mpv))
         }
     }
 
@@ -727,8 +859,8 @@ impl Mpv {
     pub fn set_render_size(&self, w: u32, h: u32) {
         let mut t = self.render.target.lock();
         let (w, h) = (w.clamp(16, 3840), h.clamp(16, 2160));
-        if *t != (w, h) {
-            *t = (w, h);
+        if t.size != (w, h) {
+            t.size = (w, h);
             drop(t);
             self.redraw();
         }
@@ -744,6 +876,23 @@ impl Mpv {
 
     pub fn presented_frames(&self) -> u64 {
         self.render.presented_frames.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn begin_video(&self) -> u64 {
+        let mut target = self.render.target.lock();
+        target.video_start = self.presented_frames();
+        target.last_glow = None;
+        target.video_start
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn consume_glow(&self) -> bool {
+        let mut target = self.render.target.lock();
+        if !target.glow_due() {
+            return false;
+        }
+        target.last_glow = Some(std::time::Instant::now());
+        true
     }
 
     pub fn take_frame(&self) -> Option<VideoFrame> {
@@ -838,8 +987,7 @@ impl Drop for Mpv {
             *w = true;
             self.render.cv.notify_all();
         }
-        let threads: Vec<_> = self.threads.lock().drain(..).collect();
-        let mut it = threads.into_iter();
+        let mut it = self.threads.drain(..);
         let ev = it.next();
         // 1) join the render thread (it frees the render context)
         for t in it {

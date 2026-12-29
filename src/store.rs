@@ -84,6 +84,7 @@ pub struct Settings {
     /// libmpv `hwdec`: "auto" (direct where supported), "auto-copy" or "no"
     #[serde(default = "default_hwdec", deserialize_with = "deserialize_hwdec")]
     pub hwdec: String,
+    pub gpu_video: bool,
     /// render video at its native size instead of downscaling it to the player
     pub full_resolution: bool,
     pub audio_only: bool,
@@ -306,6 +307,7 @@ impl Default for Settings {
             resume_playback: true,
             volume: 80.0,
             hwdec: default_hwdec(),
+            gpu_video: false,
             full_resolution: false,
             audio_only: false,
             captions_enabled: false,
@@ -1915,6 +1917,17 @@ mod settings_tests {
         let off = Settings { miniplayer_on_leave: false, ..old };
         let restored = settings_from_value(serde_json::to_value(off).unwrap());
         assert!(!restored.miniplayer_on_leave);
+    }
+
+    #[test]
+    fn gpu_video_round_trips_independently_of_hardware_decoding() {
+        let old = settings_from_value(serde_json::json!({"hwdec": "auto"}));
+        assert!(!old.gpu_video);
+
+        let enabled = Settings { gpu_video: true, hwdec: "no".into(), ..old };
+        let restored = settings_from_value(serde_json::to_value(enabled).unwrap());
+        assert!(restored.gpu_video);
+        assert_eq!(restored.hwdec, "no");
     }
 
     #[test]

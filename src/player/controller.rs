@@ -1,5 +1,5 @@
 //! Player controller: owns the mpv instance, stream selection, SponsorBlock, queue and progress.
-use super::mpv::{Mpv, MpvEvent, PropValue};
+use super::mpv::{AMBIENT_GRID, AMBIENT_INTERVAL, FramePixels, Mpv, MpvEvent, PropValue};
 use crate::i18n::{t as translate, tf};
 use crate::api::services::{self, Segment};
 use crate::api::streams;
@@ -168,7 +168,7 @@ pub struct Player {
     feedback_serial: u64,
     pub eof: bool,
     pub frame: Option<Arc<RenderImage>>,
-    old_frames: Vec<Arc<RenderImage>>,
+    previous_frame: Option<Arc<RenderImage>>,
     pub video_size: (f64, f64),
     pub segments: Vec<Segment>,
     skipped: SbSkips,
@@ -429,7 +429,7 @@ impl Player {
             feedback_serial: 0,
             eof: false,
             frame: None,
-            old_frames: Vec::new(),
+            previous_frame: None,
             video_size: (16.0, 9.0),
             segments: Vec::new(),
             skipped: SbSkips::default(),
@@ -608,14 +608,7 @@ impl Player {
             // while mpv reopens the video track, instead of a black frame (#586). A
             // background tab lets go of it (there can be several).
             let keep_last = self.foreground && self.window_hidden && !self.audio_only;
-            if !keep_last {
-                if let Some(frame) = self.frame.take() {
-                    cx.drop_image(frame, None);
-                }
-            }
-            for frame in self.old_frames.drain(..) {
-                cx.drop_image(frame, None);
-            }
+            self.release_frames(keep_last, cx);
             self.frame_progress = None;
         }
         self.sync_idle(cx);
@@ -628,7 +621,7 @@ impl Player {
         self.mpv = None;
     }
 
-    fn ensure_mpv(&mut self, cx: &mut Context<Self>) -> Option<Arc<Mpv>> {
+    pub(crate) fn ensure_mpv(&mut self, cx: &mut Context<Self>) -> Option<Arc<Mpv>> {
         if let Some(m) = &self.mpv {
             return Some(m.clone());
         }
@@ -707,7 +700,7 @@ impl Player {
         }
         let refs: Vec<(&str, &str)> = opts_owned.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
         let t_init = std::time::Instant::now();
-        let created = Mpv::new(&refs, move |ev| {
+        let created = Mpv::new(&refs, #[cfg(target_os = "linux")] gpui_wgpu::video_device(), move |ev| {
             let _ = tx.unbounded_send(ev);
         });
         if crate::perf::on() {
@@ -770,6 +763,60 @@ impl Player {
         self.mpv.clone()
     }
 
+    fn sample_frame(&mut self, pixels: &FramePixels, cx: &mut Context<Self>) {
+        let (sample, glow, crop, bgra) = match pixels {
+            FramePixels::Bgra(buf) => {
+                self.ambient_tick += 1;
+                let glow = self.ambient_tick % 12 == 1 && (self.ambient.is_none() || self.ambient_at.elapsed() >= AMBIENT_INTERVAL);
+                let crop = self.ambient_tick % 10 == 0;
+                if !glow && !crop {
+                    return;
+                }
+                let settings = store::settings_snapshot();
+                (buf, glow && settings.ambient_mode, crop && settings.aspect_mode == "auto", true)
+            }
+            #[cfg(target_os = "linux")]
+            FramePixels::Texture(_, sample) => {
+                let Some(buf) = sample else { return };
+                let settings = store::settings_snapshot();
+                let glow = settings.ambient_mode && self.mpv.as_ref().is_some_and(|m| m.consume_glow());
+                (buf, glow, buf.dimensions() != AMBIENT_GRID && settings.aspect_mode == "auto", false)
+            }
+        };
+        // Each glow change re-renders the whole watch page.
+        if glow {
+            let c = average_color(sample, bgra);
+            let changed = self.ambient.is_none_or(|o| (o.r - c.r).abs() + (o.g - c.g).abs() + (o.b - c.b).abs() > 0.08);
+            if changed {
+                if bgra {
+                    self.ambient_at = Instant::now();
+                }
+                self.ambient = Some(c);
+                cx.emit(PlayerEvent::Ambient);
+            }
+        }
+        if crop {
+            self.auto_crop.feed(super::aspect::detect_bars(sample, sample.width(), sample.height()));
+        }
+    }
+
+    fn present_frame(&mut self, pixels: FramePixels, cx: &mut Context<Self>) {
+        self.sample_frame(&pixels, cx);
+        if let Some(old) = self.previous_frame.take() {
+            cx.drop_image(old, None);
+        }
+        self.previous_frame = self.frame.replace(pixels.into_image());
+        cx.notify();
+    }
+
+    fn release_frames(&mut self, keep_last: bool, cx: &mut App) {
+        let current = if keep_last { None } else { self.frame.take() };
+        for frame in [current, self.previous_frame.take()].into_iter().flatten() {
+            // GPUI returns the active window to the app after the callback.
+            cx.defer(move |cx| cx.drop_image(frame, None));
+        }
+    }
+
     fn handle_event(&mut self, ev: MpvEvent, cx: &mut Context<Self>) {
         let tracked = matches!(
             &ev,
@@ -796,36 +843,7 @@ impl Player {
                             return;
                         }
                         self.hold_picture = None;
-                        self.ambient_tick += 1;
-                        // Each change re-renders the whole watch page around the glow: follow
-                        // the picture's colours about once a second, and only clear changes
-                        let ambient_due = self.ambient.is_none() || self.ambient_at.elapsed() >= std::time::Duration::from_millis(900);
-                        if ambient_due && self.ambient_tick % 12 == 1 && store::settings_snapshot().ambient_mode {
-                            if let Some(c) = average_color(&f.data, f.width, f.height) {
-                                let changed = self.ambient.map(|o| (o.r - c.r).abs() + (o.g - c.g).abs() + (o.b - c.b).abs() > 0.08).unwrap_or(true);
-                                if changed {
-                                    self.ambient_at = std::time::Instant::now();
-                                    self.ambient = Some(c);
-                                    cx.emit(PlayerEvent::Ambient);
-                                }
-                            }
-                        }
-                        // a few looks a second are enough to follow the bars
-                        if self.ambient_tick % 10 == 0 && store::settings_snapshot().aspect_mode == "auto" {
-                            self.auto_crop.feed(super::aspect::detect_bars(&f.data, f.width, f.height));
-                        }
-                        if let Some(buf) = image::RgbaImage::from_raw(f.width, f.height, f.data) {
-                            let img = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buf)]));
-                            if let Some(old) = self.frame.replace(img) {
-                                self.old_frames.push(old);
-                            }
-                            // drop textures of frames that are no longer displayed
-                            while self.old_frames.len() > 1 {
-                                let o = self.old_frames.remove(0);
-                                cx.drop_image(o, None);
-                            }
-                            cx.notify();
-                        }
+                        self.present_frame(f.pixels, cx);
                     }
                 }
             }
@@ -1404,6 +1422,7 @@ impl Player {
         self.set_playback_ready(false, cx);
         self.save_progress(true);
         self.finish_playback_history();
+        self.release_frames(false, cx);
         let Some(mpv) = self.ensure_mpv(cx) else {
             self.video = Some(video);
             self.sync_idle(cx);
@@ -1444,9 +1463,6 @@ impl Player {
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
-        if let Some(old) = self.frame.take() {
-            cx.drop_image(old, None);
-        }
         let _ = mpv.command(&["stop"]);
         self.apply_ab_loop();
         // mpv can still redraw the stopped video's last picture (when the player moves to
@@ -1692,7 +1708,6 @@ impl Player {
         if let Some(("open", started)) = self.playback_timing {
             eprintln!("[player] open to stream selection: {} ms ({})", started.elapsed().as_millis(), info.source);
         }
-        self.hold_picture = Some(mpv.presented_frames());
         let s = store::settings_snapshot();
         // The static loudness offset and per-video rotation belong to this video,
         // so refresh both filter chains before a new file starts.
@@ -1754,10 +1769,9 @@ impl Player {
             return;
         };
         let was_paused = self.paused;
-        let mut opts = vec![format!("speed={}", self.speed)];
-        if self.recovering_picture {
-            opts.push("hwdec=no".into());
-        } else if info.hls_only && !info.is_live {
+        let hwdec = self.effective_hwdec(&mpv, &s.hwdec);
+        let mut opts = vec![format!("speed={}", self.speed), format!("hwdec={hwdec}")];
+        if !self.recovering_picture && info.hls_only && !info.is_live {
             // The proxy already selects one HLS rendition. Limit how much of its
             // opening segments libavformat reads before it can start or resume.
             opts.push("demuxer-lavf-analyzeduration=0.8".into());
@@ -1783,16 +1797,20 @@ impl Player {
         }
         mpv.set("vid", if self.audio_only || !self.video_visible() { "no" } else { "auto" });
         self.loading = true;
-        // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
-        let joined = opts.join(",");
-        let res = mpv.command(&["loadfile", &src, "replace", "-1", &joined]).or_else(|_| mpv.command(&["loadfile", &src, "replace", &joined]));
-        if let Err(e) = res {
+        if let Err(e) = self.load_source(&mpv, &src, &opts.join(",")) {
             self.loading = false;
             self.error = Some(e.to_string());
         } else {
             self.preloaded_until = opening;
         }
         cx.notify();
+    }
+
+    pub(crate) fn load_source(&mut self, mpv: &Mpv, src: &str, options: &str) -> anyhow::Result<()> {
+        self.hold_picture = Some(mpv.begin_video());
+        // mpv 0.38 added an index argument; older libmpv (Ubuntu 22.04's 0.34) takes options third
+        mpv.command(&["loadfile", src, "replace", "-1", options])
+            .or_else(|_| mpv.command(&["loadfile", src, "replace", options]))
     }
 
     pub fn buffered_ranges(&self) -> Vec<(f64, f64)> {
@@ -1871,7 +1889,7 @@ impl Player {
         let s = store::settings_snapshot();
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
-            m.set("hwdec", store::hwdec_value(&s.hwdec));
+            m.set("hwdec", self.effective_hwdec(m, &s.hwdec));
             m.set(
                 "af",
                 &audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
@@ -2001,9 +2019,7 @@ impl Player {
     pub fn set_audio_only(&mut self, on: bool, cx: &mut Context<Self>) {
         self.audio_only = on;
         store::update_settings(|s| s.audio_only = on);
-        if let Some(old) = self.frame.take() {
-            cx.drop_image(old, None);
-        }
+        self.release_frames(false, cx);
         let t = self.time;
         self.load_current(Some(t), true, cx);
     }
@@ -2078,6 +2094,11 @@ impl Player {
             }
             let hw = st("hwdec-current").filter(|s| s != "no").unwrap_or_else(|| translate("off (software)").into());
             out.push(("Hardware decoding", hw));
+            #[cfg(target_os = "linux")]
+            {
+                let renderer = if m.uses_gl { "OpenGL (GPU)" } else { "Software (CPU)" };
+                out.push(("Video renderer", translate(renderer).into()));
+            }
             let color = [st("video-params/colormatrix"), st("video-params/primaries"), st("video-params/gamma")].into_iter().flatten().collect::<Vec<_>>();
             if !color.is_empty() {
                 out.push(("Color", color.join(" / ")));
@@ -2516,14 +2537,30 @@ impl Player {
         self.set_speed(next * 0.25);
     }
 
+    fn effective_hwdec<'a>(&self, mpv: &Mpv, mode: &'a str) -> &'a str {
+        if self.recovering_picture {
+            "no"
+        } else if mpv.uses_gl && mode == "auto" && self.rotation != 0 {
+            // The transpose and flip filters need CPU-accessible pictures.
+            "auto-copy"
+        } else {
+            store::hwdec_value(mode)
+        }
+    }
+
     pub fn set_rotation(&mut self, degrees: u16) {
         let degrees = degrees % 360;
         if self.rotation == degrees {
             return;
         }
+        let toggling_rotation = (self.rotation == 0) != (degrees == 0);
         self.rotation = degrees;
         self.auto_crop = Default::default();
         if let Some(mpv) = &self.mpv {
+            let s = store::settings_snapshot();
+            if toggling_rotation && mpv.uses_gl && s.hwdec == "auto" && !self.recovering_picture {
+                mpv.set("hwdec", self.effective_hwdec(mpv, &s.hwdec));
+            }
             mpv.set("vf", rotation_filter(degrees));
             if self.paused && !self.loading && !self.is_live() {
                 let _ = mpv.command(&["seek", "0", "relative+exact"]);
@@ -2687,9 +2724,7 @@ impl Player {
         self.autoplay_next = None;
         self.played_before.clear();
         self.reset_queue();
-        if let Some(old) = self.frame.take() {
-            cx.drop_image(old, None);
-        }
+        self.release_frames(false, cx);
         self.sync_idle(cx);
         cx.notify();
     }
@@ -2733,26 +2768,26 @@ fn scopeguard<F: FnMut()>(f: F) -> Guard<F> {
     Guard(f)
 }
 
-/// Average colour of a BGRA frame from a sparse sample grid, slightly brightened
+/// Average colour of a video frame from a sparse sample grid, slightly brightened
 /// so dark scenes still give a visible glow.
-fn average_color(data: &[u8], w: u32, h: u32) -> Option<Rgba> {
-    if w < 4 || h < 4 || data.len() < (w * h * 4) as usize {
-        return None;
-    }
-    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
-    for gy in 0..12 {
-        for gx in 0..16 {
-            let x = (w - 1) * gx / 15;
-            let y = (h - 1) * gy / 11;
-            let i = ((y * w + x) * 4) as usize;
-            b += data[i] as u64;
-            g += data[i + 1] as u64;
-            r += data[i + 2] as u64;
-            n += 1;
+fn average_color(sample: &::image::RgbaImage, bgra: bool) -> Rgba {
+    let (w, h) = sample.dimensions();
+    let (cols, rows) = AMBIENT_GRID;
+    let (red, blue) = if bgra { (2, 0) } else { (0, 2) };
+    let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
+    for gy in 0..rows {
+        let y = (h - 1) * gy / (rows - 1);
+        for gx in 0..cols {
+            let x = (w - 1) * gx / (cols - 1);
+            let pixel = sample.get_pixel(x, y).0;
+            r += pixel[red] as u32;
+            g += pixel[1] as u32;
+            b += pixel[blue] as u32;
         }
     }
-    let f = |v: u64| ((v as f32 / n as f32) / 255.0 * 1.25).min(1.0);
-    Some(Rgba { r: f(r), g: f(g), b: f(b), a: 1.0 })
+    let count = (cols * rows) as f32;
+    let f = |v: u32| ((v as f32 / count) / 255.0 * 1.25).min(1.0);
+    Rgba { r: f(r), g: f(g), b: f(b), a: 1.0 }
 }
 
 /// Shuffles a queue with the playing item moved to the front, so everything else
@@ -3131,7 +3166,7 @@ pub const CAPTION_SIZE_MAX: u32 = 64;
 const CAPTION_SIZE_REFERENCE: u32 = 40;
 
 /// The PNG mpv is writing to `path`, once it is complete: mpv saves screenshots in the background.
-fn finished_png(path: &std::path::Path, wait: std::time::Duration) -> Option<Vec<u8>> {
+pub(crate) fn finished_png(path: &std::path::Path, wait: std::time::Duration) -> Option<Vec<u8>> {
     let until = std::time::Instant::now() + wait;
     loop {
         match std::fs::read(path) {
@@ -3408,8 +3443,7 @@ fn rotation_for_video(current_id: Option<&str>, next_id: &str, rotation: u16) ->
 
 /// mpv `vf` chain for per-video rotation.
 ///
-/// Stream Tube renders through libmpv's software render API (`"sw"`), whose
-/// `libswscale` path does not apply VO-level `video-rotate`. Rotating in `vf`
+/// The default software renderer ignores VO-level `video-rotate`. Rotating in `vf`
 /// transforms the decoded frame before rendering, updates `dwidth`/`dheight`
 /// for aspect layout, and keeps subtitles upright.
 fn rotation_filter(degrees: u16) -> &'static str {

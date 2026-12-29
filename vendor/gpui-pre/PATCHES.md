@@ -35,3 +35,9 @@ position put the end of the text on the first line. When such a line is wider th
 wrap width, `layout_wrapped_line` now wraps it in logical order (UAX #14 break
 opportunities, honouring `max_lines`), shapes every line on its own and joins them with
 wrap boundaries. Test: `right_to_left_lines_wrap_in_logical_order`.
+
+## Texture-backed images
+
+`src/assets.rs`, `src/platform.rs` and `src/window.rs` let a renderer supply
+a texture for an image and resolve it through the window's atlas. CPU-backed
+images keep their existing byte upload path.
