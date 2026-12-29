@@ -205,7 +205,7 @@ pub fn download_menu_items(video: &VideoItem, anchor: Point<Pixels>) -> Vec<Menu
         .iter()
         .map(|&(format, label, group)| {
             let video = video.clone();
-            let icon = if format == "audio" { "music" } else { "film" };
+            let icon = if matches!(format, "audio" | "music") { "music" } else { "film" };
             MenuItem::new(icon, t(label), move |_, cx| {
                 crate::downloads::start(video.clone(), Some(format.into()), cx);
             })

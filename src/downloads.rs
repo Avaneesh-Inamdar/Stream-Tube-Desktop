@@ -55,6 +55,8 @@ pub const FORMATS: &[(&str, &str, bool)] = &[
     ("720", "Up to 720p", false),
     ("480", "Up to 480p", false),
     ("audio", "Audio only", true),
+    // the audio without the parts SponsorBlock lists as not music
+    ("music", "Music only (cuts talking and intros)", false),
 ];
 
 /// Where a video stands in the download list: `Some(false)` while a download of
@@ -65,7 +67,7 @@ pub fn video_state(id: &str, cx: &App) -> Option<bool> {
     let d = cx.try_global::<Downloads>()?;
     let jobs = d.jobs.lock();
     let mut state = None;
-    for j in jobs.iter().filter(|j| j.video.id == id && j.format != "audio" && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format)) {
+    for j in jobs.iter().filter(|j| j.video.id == id && !matches!(j.format.as_str(), "audio" | "music") && !TRANSCRIPTS.iter().any(|(f, _)| *f == j.format)) {
         match &j.status {
             JobStatus::Queued | JobStatus::Running => return Some(false),
             JobStatus::Done(path) if std::path::Path::new(path).is_file() => state = Some(true),
@@ -324,10 +326,19 @@ fn custom_name(video: &crate::api::types::VideoItem, template: &str) -> Option<S
     (!name.is_empty()).then_some(name)
 }
 
+/// A name of its own for the cut file: with the same name, yt-dlp would take a full
+/// "Audio only" download for this one and cut that file.
+fn music_name(video: &crate::api::types::VideoItem, custom: Option<&str>) -> String {
+    match custom {
+        Some(name) => format!("{name} (music)"),
+        None => format!("{} (music) [{}]", sanitize(&video.title), video.id),
+    }
+}
+
 /// yt-dlp's format selector for a download format.
 fn ytdlp_format(format: &str) -> String {
     match format {
-        "audio" => "bestaudio[ext=m4a]/bestaudio".to_string(),
+        "audio" | "music" => "bestaudio[ext=m4a]/bestaudio".to_string(),
         // one file with video and audio (no FFmpeg needed)
         "single" => "b".to_string(),
         // H.264 + AAC in an MP4 file, which TVs and older players can open (#301).
@@ -350,7 +361,7 @@ fn run_job(job: &Job, track: Option<&CaptionTrack>, cancel: &AtomicBool, progres
     let s = store::settings_snapshot();
     // yt-dlp reads % in the output name as a template
     let custom = custom_name(&job.video, &s.download_name);
-    let ytdlp_name = custom.as_ref().map(|n| n.replace('%', "%%"));
+    let ytdlp_name = if job.format == "music" { Some(music_name(&job.video, custom.as_deref())) } else { custom.clone() }.map(|n| n.replace('%', "%%"));
     let dir = std::path::PathBuf::from(if s.download_dir.is_empty() { ".".into() } else { s.download_dir.clone() });
     std::fs::create_dir_all(&dir)?;
     if TRANSCRIPTS.iter().any(|(format, _)| *format == job.format) {
@@ -384,12 +395,13 @@ fn run_job(job: &Job, track: Option<&CaptionTrack>, cancel: &AtomicBool, progres
 fn ytdlp_download(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, job: &Job, s: &store::Settings, ytdlp_name: Option<&str>, cookies: Option<&std::path::Path>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
         // The MP4 options ("mp4", "mp4-720"…) promise a plain MP4 even when yt-dlp has to merge.
         let merge_mp4 = job.format.starts_with("mp4");
-        let res = match ytdlp_run(bin, dir, url, fmt, s, &[], merge_mp4, ytdlp_name, cookies, cancel, progress) {
+        let music = job.format == "music";
+        let res = match ytdlp_run(bin, dir, url, fmt, s, &[], merge_mp4, music, ytdlp_name, cookies, cancel, progress) {
             Err(e) if e.to_string().contains("403") && !cancel.load(Ordering::SeqCst) => {
                 // a stream URL was refused: retry preferring the HLS formats, which don't need a PO token
                 progress(0.0, translate("Retrying…"));
                 let hls = format!("{}/{}", fmt.replace("bv*", "bv*[protocol^=m3u8]"), fmt);
-                ytdlp_run(bin, dir, url, &hls, s, &[], merge_mp4, ytdlp_name, cookies, cancel, progress)
+                ytdlp_run(bin, dir, url, &hls, s, &[], merge_mp4, music, ytdlp_name, cookies, cancel, progress)
             }
             other => other,
         };
@@ -398,7 +410,7 @@ fn ytdlp_download(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, job: &
                 // videos made for kids are refused to yt-dlp's default clients;
                 // the iOS client still serves them (its HLS formats need no PO token)
                 progress(0.0, translate("Retrying…"));
-                match ytdlp_run(bin, dir, url, fmt, s, &["--extractor-args", YTDLP_IOS], merge_mp4, ytdlp_name, cookies, cancel, progress) {
+                match ytdlp_run(bin, dir, url, fmt, s, &["--extractor-args", YTDLP_IOS], merge_mp4, music, ytdlp_name, cookies, cancel, progress) {
                     Err(e2) if e2.to_string() == "cancelled" => Err(e2),
                     Err(_) if !cancel.load(Ordering::SeqCst) => {
                         // yt-dlp found no formats either: download the HLS manifest the
@@ -407,7 +419,7 @@ fn ytdlp_download(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, job: &
                             Ok(manifest) => {
                                 let fmt = if job.format == "single" { "bv*+ba/b".to_string() } else { fmt.to_string() };
                                 let name = ytdlp_name.map(str::to_string).unwrap_or_else(|| format!("{} [{}]", sanitize(&job.video.title).trim_end_matches('.').replace('%', "%%"), job.video.id));
-                                ytdlp_run(bin, dir, &manifest, &fmt, s, &[], merge_mp4, Some(&name), cookies, cancel, progress)
+                                ytdlp_run(bin, dir, &manifest, &fmt, s, &[], merge_mp4, music, Some(&name), cookies, cancel, progress)
                                     .map_err(|e3| if e3.to_string() == "cancelled" { e3 } else { e })
                             }
                             Err(_) => Err(e),
@@ -434,7 +446,7 @@ pub fn retry_with_ios(err: &str) -> bool {
 /// `name`: the file name without extension, when the URL isn't a YouTube page
 /// (yt-dlp would otherwise name the file after the manifest).
 #[allow(clippy::too_many_arguments)]
-fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::Settings, extra: &[&str], merge_mp4: bool, name: Option<&str>, cookies: Option<&std::path::Path>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
+fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::Settings, extra: &[&str], merge_mp4: bool, music: bool, name: Option<&str>, cookies: Option<&std::path::Path>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
     {
         let mut cmd = Command::new(bin);
         cmd.args(extra);
@@ -473,7 +485,9 @@ fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::
         let (stdout, out_end) = std::io::pipe()?;
         let (stderr, err_end) = std::io::pipe()?;
         cmd.stdin(Stdio::null()).stdout(out_end).stderr(err_end);
-        if s.sponsorblock && ffmpeg_path().is_some() {
+        if music {
+            cmd.args(["--sponsorblock-remove", "music_offtopic"]);
+        } else if s.sponsorblock && ffmpeg_path().is_some() {
             cmd.args(["--sponsorblock-mark", "all"]);
         }
         hide_window(&mut cmd);
@@ -1179,13 +1193,13 @@ mod kids_download_tests {
         let url = "https://www.youtube.com/watch?v=e_04ZrNroTo";
         let fmt = "bv*[height<=360]+ba/b[height<=360]/b";
         // the retry clients (iOS, and Android, the one still served these since late 2026)
-        let path = match super::ytdlp_run(&bin, &dir, url, fmt, &s, &["--extractor-args", super::YTDLP_IOS], false, None, None, &cancel, &|p, d| println!("{p:.2} {d}")) {
+        let path = match super::ytdlp_run(&bin, &dir, url, fmt, &s, &["--extractor-args", super::YTDLP_IOS], false, false, None, None, &cancel, &|p, d| println!("{p:.2} {d}")) {
             Ok(path) => path,
             Err(e) => {
                 println!("yt-dlp iOS/Android: {e}");
                 let manifest = crate::api::streams::ios_hls_manifest("e_04ZrNroTo").unwrap();
                 let name = format!("{} [e_04ZrNroTo]", super::sanitize("Kids: test / video?").replace('%', "%%"));
-                super::ytdlp_run(&bin, &dir, &manifest, fmt, &s, &[], false, Some(&name), None, &cancel, &|p, d| println!("{p:.2} {d}")).unwrap()
+                super::ytdlp_run(&bin, &dir, &manifest, fmt, &s, &[], false, false, Some(&name), None, &cancel, &|p, d| println!("{p:.2} {d}")).unwrap()
             }
         };
         println!("{path}");
@@ -1208,7 +1222,7 @@ mod ytdlp_live_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let run = |id: &str, fmt: &str, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)| {
-            super::ytdlp_run(&bin, &dir, &format!("https://www.youtube.com/watch?v={id}"), fmt, &s, &[], false, None, None, cancel, progress)
+            super::ytdlp_run(&bin, &dir, &format!("https://www.youtube.com/watch?v={id}"), fmt, &s, &[], false, false, None, None, cancel, progress)
         };
         let path = run("jNQXAC9IVRw", "ba/b", &AtomicBool::new(false), &|_, _| {}).unwrap();
         assert!(std::fs::metadata(&path).unwrap().len() > 100_000, "{path}");
@@ -1226,6 +1240,45 @@ mod ytdlp_live_tests {
         std::thread::sleep(std::time::Duration::from_secs(3));
         assert_eq!(names().len(), 1, "{:?}", names());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod music_download_tests {
+    use std::sync::atomic::AtomicBool;
+    /// "Music only" cuts the parts that aren't music and leaves the full audio alone,
+    /// also when it's downloaded twice.
+    /// network + yt-dlp + ffmpeg: cargo test --release music_download -- --ignored
+    #[::core::prelude::v1::test]
+    #[ignore]
+    fn music_download() {
+        let bin = crate::api::streams::ytdlp_path().expect("yt-dlp");
+        let dir = std::env::temp_dir().join("st-music-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = crate::store::settings_snapshot();
+        let secs = |path: &str| -> f64 {
+            let out = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+        };
+        let get = |format: &str| {
+            let video = crate::api::types::VideoItem { id: "sOnqjkJTMaA".into(), title: "Thriller: 100%".into(), ..Default::default() };
+            let name = (format == "music").then(|| super::music_name(&video, None).replace('%', "%%"));
+            let job = super::Job { id: 1, video, format: format.into(), status: super::JobStatus::Queued, progress: 0.0, detail: String::new(), cancel: Default::default() };
+            let url = "https://www.youtube.com/watch?v=sOnqjkJTMaA";
+            super::ytdlp_download(&bin, &dir, url, &super::ytdlp_format(format), &job, &s, name.as_deref(), None, &AtomicBool::new(false), &|_, _| {}).unwrap()
+        };
+        let full = get("audio");
+        let full_secs = secs(&full);
+        let music = get("music");
+        let music_secs = secs(&music);
+        println!("{full} {full_secs}\n{music} {music_secs}");
+        assert!(music.ends_with("Thriller_ 100% (music) [sOnqjkJTMaA].m4a"), "{music}");
+        assert!(music_secs < full_secs - 10.0);
+        assert_eq!(get("music"), music);
+        assert!((secs(&music) - music_secs).abs() < 0.1, "cut twice");
+        assert_eq!(secs(&full), full_secs);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -1259,6 +1312,7 @@ mod format_tests {
         assert_eq!(super::ytdlp_format("best"), "bv*+ba/b");
         assert_eq!(super::ytdlp_format("720"), "bv*[height<=720]+ba/b[height<=720]/b");
         assert_eq!(super::ytdlp_format("audio"), "bestaudio[ext=m4a]/bestaudio");
+        assert_eq!(super::ytdlp_format("music"), super::ytdlp_format("audio"));
     }
 }
 
@@ -1295,5 +1349,8 @@ mod name_tests {
         assert_eq!(super::custom_name(&v, "  "), None);
         assert_eq!(super::custom_name(&v, "{channel} - {title} ({id})").as_deref(), Some("Chan - A_B_ test_ (e_04ZrNroTo)"));
         assert_eq!(super::custom_name(&v, "{title}...").as_deref(), Some("A_B_ test_"));
+        // the music file never shares a name with the full audio
+        assert_eq!(super::music_name(&v, None), "A_B_ test_ (music) [e_04ZrNroTo]");
+        assert_eq!(super::music_name(&v, Some("Song")), "Song (music)");
     }
 }
