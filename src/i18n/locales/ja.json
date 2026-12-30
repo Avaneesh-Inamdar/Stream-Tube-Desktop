@@ -528,6 +528,8 @@
   "{0} replies": "{0} 件の返信",
   "Comments are turned off.": "コメントは無効です。",
   "Comments": "コメント",
+  "Search comments": "コメントを検索",
+  "No matching comments": "一致するコメントはありません",
   "Timed": "タイム",
   "Newest": "最新",
   "Queue": "キュー",
