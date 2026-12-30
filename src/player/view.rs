@@ -282,7 +282,7 @@ fn quality_label(q: u32, fps: f64) -> String {
     let badge = match q {
         4320.. => " 8K",
         2160.. => " 4K",
-        720.. => " HD",
+        1080.. => " HD",
         _ => "",
     };
     format!("{q}p{}{badge}", fps_suffix(fps))
@@ -298,6 +298,8 @@ mod quality_label_tests {
         assert_eq!(quality_label(2160, 59.94), "2160p60 4K");
         assert_eq!(quality_label(4320, 60.0), "4320p60 8K");
         assert_eq!(quality_label(1080, 30.0), "1080p HD");
+        assert_eq!(quality_label(720, 60.0), "720p60");
+        assert_eq!(quality_label(720, 30.0), "720p");
         assert_eq!(quality_label(480, 0.0), "480p");
     }
 
@@ -2074,6 +2076,18 @@ impl PlayerView {
         let caption_on = pl.caption.is_some();
         let pl_speed = pl.speed;
         let pl_audio_only = pl.audio_only;
+        let quality_badge: Option<&'static str> = if pl_audio_only {
+            None
+        } else {
+            let h = pl.current_height();
+            let h = if h > 0 { h } else { pl.quality };
+            match h {
+                4320.. => Some("8K"),
+                2160.. => Some("4K"),
+                1080.. => Some("HD"),
+                _ => None,
+            }
+        };
         let bar_speed_button = store::settings_snapshot().speed_button;
         let bar_picture_button = store::settings_snapshot().picture_button;
         let has_captions = pl.streams.as_ref().map(|s| !s.captions.is_empty()).unwrap_or(false);
@@ -2610,12 +2624,34 @@ impl PlayerView {
                     cx.notify();
                 })))
             })
-            .child(ctl_btn("c-settings", "settings").when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Settings")).build(window, cx))).on_click(cx.listener(|this, _, _, cx| {
-                // a mouse-down here already closed an open menu (outside click); don't reopen it
-                let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
-                this.menu = if this.menu.is_some() || just_closed { None } else { Some(Menu::Main) };
-                cx.notify();
-            })))
+            .child(
+                ctl_btn("c-settings", "settings")
+                    .relative()
+                    .when_some(quality_badge, |b, badge| {
+                        b.child(
+                            div()
+                                .absolute()
+                                .top(if compact { px(3.) } else { px(5.) })
+                                .right(if compact { px(1.) } else { px(2.) })
+                                .px(px(2.5))
+                                .py(px(1.))
+                                .rounded(px(2.))
+                                .bg(rgb(0xe50019))
+                                .text_color(white())
+                                .text_size(if compact { px(7.5) } else { px(8.5) })
+                                .font_weight(FontWeight::BOLD)
+                                .line_height(px(if compact { 8. } else { 9. }))
+                                .child(badge),
+                        )
+                    })
+                    .when(self.menu.is_none(), |b| b.tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Settings")).build(window, cx)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        // a mouse-down here already closed an open menu (outside click); don't reopen it
+                        let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                        this.menu = if this.menu.is_some() || just_closed { None } else { Some(Menu::Main) };
+                        cx.notify();
+                    })),
+            )
             .when(!self.pip && !narrow, |d| {
                 d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| {
                     if store::settings_snapshot().pip_always_on_top {
