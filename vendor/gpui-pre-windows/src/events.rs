@@ -10,7 +10,7 @@ use windows::{
         UI::{
             Controls::*,
             HiDpi::*,
-            Input::{Ime::*, KeyboardAndMouse::*, Touch::*},
+            Input::{Ime::*, KeyboardAndMouse::*, Pointer::*},
             WindowsAndMessaging::*,
         },
     },
@@ -147,8 +147,9 @@ impl WindowsWindowInner {
             WM_MOUSEWHEEL => self.handle_mouse_wheel_msg(handle, wparam, lparam),
             WM_MOUSEHWHEEL => self.handle_mouse_horizontal_wheel_msg(handle, wparam, lparam),
             // Stream Tube patch: the Direct Manipulation path handles precision touchpads.
-            WM_GESTURENOTIFY => self.configure_touch_pan(handle),
-            WM_GESTURE => self.handle_touch_pan(handle, lparam),
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => {
+                self.handle_touch_msg(handle, msg, wparam, lparam)
+            }
             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
             WM_CHAR => self.handle_char_msg(wparam),
@@ -666,57 +667,98 @@ impl WindowsWindowInner {
         if handled { Some(0) } else { Some(1) }
     }
 
-    fn configure_touch_pan(&self, handle: HWND) -> Option<isize> {
-        let config = GESTURECONFIG {
-            dwID: GID_PAN,
-            dwWant: GC_PAN.0 | GC_PAN_WITH_SINGLE_FINGER_VERTICALLY.0 | GC_PAN_WITH_INERTIA.0,
-            dwBlock: 0,
+    /// Stream Tube patch: forwards each finger as a raw `PlatformInput::Touch`, which
+    /// GPUI's gesture recognizer turns into taps, long presses, drags and pans.
+    /// Handling the message also keeps Windows from emulating a mouse for it. Pens and
+    /// mice are left to the default handler.
+    fn handle_touch_msg(
+        &self,
+        handle: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<isize> {
+        const POINTER_CANCELED: u16 = 0x8000;
+        let pointer_id = wparam.loword() as u32;
+        let (id, phase) = if msg == WM_POINTERDOWN {
+            let mut pointer_type = POINTER_INPUT_TYPE::default();
+            unsafe { GetPointerType(pointer_id, &mut pointer_type).ok()? };
+            if pointer_type != PT_TOUCH {
+                return None;
+            }
+            let id = TouchId(self.state.next_touch_id.get());
+            self.state.next_touch_id.set(id.0 + 1);
+            self.state.touches.borrow_mut().push((pointer_id, id));
+            (id, TouchPhase::Started)
+        } else {
+            let id = self
+                .state
+                .touches
+                .borrow()
+                .iter()
+                .find_map(|(pointer, id)| (*pointer == pointer_id).then_some(*id))?;
+            let phase = match msg {
+                WM_POINTERUPDATE => TouchPhase::Moved,
+                WM_POINTERUP if wparam.hiword() & POINTER_CANCELED == 0 => TouchPhase::Ended,
+                _ => TouchPhase::Cancelled,
+            };
+            if phase != TouchPhase::Moved {
+                self.state.touches.borrow_mut().retain(|(_, touch)| *touch != id);
+            }
+            (id, phase)
         };
-        // Leave horizontal single-finger input to the default handler for the seek and volume sliders.
-        unsafe { SetGestureConfig(handle, 0, &[config], std::mem::size_of::<GESTURECONFIG>() as u32).log_err() };
-        None
-    }
 
-    fn handle_touch_pan(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
-        const BEGIN: u32 = 1;
-        const END: u32 = 4;
-        let gesture = HGESTUREINFO(lparam.0 as _);
-        let mut info = GESTUREINFO {
-            cbSize: std::mem::size_of::<GESTUREINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe { GetGestureInfo(gesture, &mut info).ok()? };
-        if info.dwID != GID_PAN.0 {
-            return None;
-        }
-        let mut location = POINT { x: info.ptsLocation.x.into(), y: info.ptsLocation.y.into() };
-        unsafe { ScreenToClient(handle, &mut location).ok().log_err() };
-        let location = logical_point(location.x as f32, location.y as f32, self.state.scale_factor.get());
-        let (origin, previous) = if info.dwFlags & BEGIN != 0 {
-            (location, location.y)
+        // a lost capture carries no position
+        let position = if msg == WM_POINTERCAPTURECHANGED {
+            self.state.mouse_position.get()
         } else {
-            self.state.touch_pan.get().unwrap_or((location, location.y))
-        };
-        let phase = if info.dwFlags & END != 0 {
-            self.state.touch_pan.set(None);
-            TouchPhase::Ended
-        } else {
-            self.state.touch_pan.set(Some((origin, location.y)));
-            if info.dwFlags & BEGIN != 0 { TouchPhase::Started } else { TouchPhase::Moved }
+            self.client_position(handle, lparam)
         };
         if let Some(mut input) = self.state.callbacks.input.take() {
-            input(PlatformInput::Scroll(ScrollEvent {
-                position: origin,
-                delta: ScrollDelta::Pixels(point(px(0.), location.y - previous)),
-                modifiers: current_modifiers(),
-                touch_phase: phase,
-                source: ScrollSource::Touch,
+            input(PlatformInput::Touch(TouchEvent {
+                id,
+                phase,
+                position,
+                predicted_position: None,
+                force: None,
             }));
             self.state.callbacks.input.set(Some(input));
         }
-        // The default window procedure owns handles for gestures we don't consume.
-        unsafe { CloseGestureInfoHandle(gesture).log_err() };
         Some(0)
+    }
+
+    /// Stream Tube patch: the screen position in `lparam`, inside the window.
+    fn client_position(&self, handle: HWND, lparam: LPARAM) -> Point<Pixels> {
+        let mut location = POINT {
+            x: lparam.signed_loword().into(),
+            y: lparam.signed_hiword().into(),
+        };
+        unsafe { ScreenToClient(handle, &mut location).ok().log_err() };
+        logical_point(location.x as f32, location.y as f32, self.state.scale_factor.get())
+    }
+
+    /// Stream Tube patch: GPUI answers `WM_NCHITTEST` for where the mouse last was. A
+    /// finger lands anywhere without moving the mouse there first, so the answer would
+    /// be the previous touch's (a tap on the search field dragging the window, say).
+    /// Cancelling a touch drag that never started moves GPUI's hit test there without
+    /// any other effect.
+    fn hit_test_touch(&self, handle: HWND, lparam: LPARAM) {
+        let mut cursor = POINT::default();
+        let from_mouse = unsafe { GetCursorPos(&mut cursor) }.is_err()
+            || (cursor.x == lparam.signed_loword() as i32
+                && cursor.y == lparam.signed_hiword() as i32);
+        if from_mouse {
+            return;
+        }
+        let position = self.client_position(handle, lparam);
+        if let Some(mut input) = self.state.callbacks.input.take() {
+            input(PlatformInput::TouchDrag(TouchDragEvent {
+                phase: TouchPhase::Cancelled,
+                start_position: position,
+                position,
+            }));
+            self.state.callbacks.input.set(Some(input));
+        }
     }
 
     fn retrieve_caret_position(&self) -> Option<POINT> {
@@ -1044,6 +1086,7 @@ impl WindowsWindowInner {
         if self.state.is_fullscreen() {
             return None;
         }
+        self.hit_test_touch(handle, lparam);
 
         let callback = self.state.callbacks.hit_test_window_control.take();
         let drag_area = if let Some(mut callback) = callback {

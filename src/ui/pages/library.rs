@@ -657,6 +657,10 @@ fn shorts_shelf(key: String, rows: Vec<&HistRow>, shelf: &mut Shelf, view_w: f32
                 .overflow_hidden()
                 // the wheel pages the shelf like the arrows, and never the page under it
                 .on_scroll(cx.listener(move |this, ev: &ScrollEvent, window, cx| {
+                    // a finger moving up or down scrolls the page
+                    if ev.source == ScrollSource::Touch && !touch::is_sideways(ev) {
+                        return;
+                    }
                     cx.stop_propagation();
                     let d = ev.delta.pixel_delta(window.line_height());
                     let mut amount: f32 = (if d.x.abs() > d.y.abs() { d.x } else { d.y }).into();
