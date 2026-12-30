@@ -2313,17 +2313,30 @@ impl Render for WatchPage {
             return self.render_now_playing(cx);
         }
         let vp = ui.viewport;
-        let avail = vp.width - px(48.);
+        // `vp` (`window.viewport_size()`) is the outer window box; on non-maximized
+        // Linux windows with client decorations `page_area` is narrower by the
+        // window frame margins. Size columns from the measured page content width
+        // (inside `px_6` gutters) and `page_area` bounds, not `vp.width`, so the
+        // player and the right-hand column are never clipped on the right.
+        let content_w = content_width(cx);
+        let (page_w, page_h) = cx
+            .global::<crate::ui::slot::PageClip>()
+            .0
+            .get()
+            .map(|b| (b.size.width, b.size.height))
+            .filter(|(w, h)| *w > px(100.) && *h > px(100.))
+            .unwrap_or((content_w + px(48.), vp.height));
+        let avail = content_w;
         let side_w = px(402.);
         let two_col = avail > px(1000.);
         self.narrow = !two_col;
         // the main column grows with the window, as long as the player still fits
         // below the top bar with the start of the title showing (#230)
-        let max_primary = ((vp.height - px(56. + 120.)) * (16. / 9.)).max(px(1280.));
+        let max_primary = ((page_h - px(56. + 120.)) * (16. / 9.)).max(px(1280.));
         let primary_w = if two_col { (avail - side_w - px(24.)).min(max_primary) } else { avail };
         let full_height = theater && settings.theater_full_height;
         let player_h = if theater {
-            (vp.width * (9. / 16.)).min(vp.height - px(56. + 120.))
+            (page_w * (9. / 16.)).min(page_h - px(56. + 120.)).max(px(160.))
         } else {
             primary_w * (9. / 16.)
         };
@@ -2363,7 +2376,7 @@ impl Render for WatchPage {
                 h
             });
         let player_box = div()
-            .w(if theater { vp.width } else { primary_w })
+            .w(if theater { page_w } else { primary_w })
             .h(player_h)
             .flex_none()
             .when(theater, |d| d.bg(black()))
@@ -2383,13 +2396,13 @@ impl Render for WatchPage {
                 .child(
                     div()
                         .flex()
-                        .flex_none()
+                        .justify_center()
                         .gap_6()
                         .px_6()
                         .pb_24()
                         .when(!two_col, |d| d.flex_col())
                         .child(div().w(primary_w).flex_none().child(primary_info))
-                        .child(div().pt_3().child(secondary)),
+                        .child(div().w(if two_col { side_w } else { avail }).flex_none().pt_3().child(secondary)),
                 )
                 .into_any_element();
         } else {
