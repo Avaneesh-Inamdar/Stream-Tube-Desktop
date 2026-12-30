@@ -569,21 +569,12 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
         text = super::shorts_preload::cached(url)
             .and_then(|media| std::str::from_utf8(&media.bytes).ok().map(Arc::from));
     }
-    for attempt in 0..3u64 {
-        if text.is_some() {
-            break;
-        }
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        if let Ok(mut r) = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).call() {
-            if r.status().as_u16() < 400 {
-                if let Ok(body) = r.body_mut().with_config().limit(16 << 20).read_to_string() {
-                    let body: Arc<str> = body.into();
-                    remember_media_playlist(url, body.clone());
-                    text = Some(body);
-                    break;
-                }
+    if text.is_none() {
+        if let Ok(mut r) = request_hops(url, &OpenPlan::new(None, std::time::Duration::from_secs(25))) {
+            if let Ok(body) = r.body_mut().with_config().limit(16 << 20).read_to_string() {
+                let body: Arc<str> = body.into();
+                remember_media_playlist(url, body.clone());
+                text = Some(body);
             }
         }
     }
@@ -594,6 +585,7 @@ fn serve_playlist(conn: &mut TcpStream, p: &Proxy, url: &str, max_height: u32, a
         write!(conn, "HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return conn.flush();
     };
+    register_playlist_order(url, &text);
     let selected = text.contains("#EXT-X-STREAM-INF").then(|| select_master(&text, max_height, audio, prefer_avc)).flatten();
     let body = rewrite_playlist(p, url, selected.as_deref().unwrap_or(&text), max_height);
     let head = format!(
@@ -743,6 +735,12 @@ fn serve_pass(conn: &mut TcpStream, url: &str, range: Option<(u64, Option<u64>)>
             return conn.flush();
         }
     }
+    if matches!(range, None | Some((0, None))) && !head_only
+        && std::env::var_os("ST_DISABLE_HLS_PREFETCH").is_none()
+        && is_indexed_segment(url)
+    {
+        return serve_streaming_segment(conn, url);
+    }
     let Some(r) = open_pass(url, range) else {
         // Same fallback as for playlists: redirect the segment to mpv's
         // libcurl instead of returning 502 when our agent cannot reach the CDN.
@@ -850,29 +848,374 @@ fn relay_pass(
     writer.flush()
 }
 
-/// Requests `url` (optionally a byte range), retrying a few times on errors.
-fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> Option<ureq::http::Response<ureq::Body>> {
-    for attempt in 0..3u64 {
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(200));
+fn format_elapsed(d: std::time::Duration) -> String {
+    format!("{:.2}s", d.as_secs_f64())
+}
+
+/// Timeout for one TCP connect + TLS handshake on the manual-hop agent.
+/// Healthy DPI-bypassed handshakes to googlevideo complete in 20-160 ms (p99 ~162 ms
+/// measured), while a middlebox-dropped ClientHello never answers. Abandoning a
+/// stalled handshake after ~650 ms lets retries roll fresh connections ~3x sooner
+/// than the old 2 s timeout without cutting off healthy handshakes.
+/// Env `ST_OPENPASS_CONN_TIMEOUT_MS` overrides the default of 650 ms.
+fn open_connect_timeout() -> std::time::Duration {
+    let ms = std::env::var("ST_OPENPASS_CONN_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .unwrap_or(650);
+    std::time::Duration::from_millis(ms)
+}
+
+/// Max wait for response headers after sending a hop request. Healthy GVS header
+/// latency is ~20-150 ms; a post-handshake stall should be retried on a fresh
+/// connection rather than tying up a slot for 6+ s. Env `ST_OPENPASS_RECV_TIMEOUT_MS`.
+fn open_recv_timeout() -> std::time::Duration {
+    let ms = std::env::var("ST_OPENPASS_RECV_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .unwrap_or(2500);
+    std::time::Duration::from_millis(ms)
+}
+
+/// Delay after which a still-running hop attempt gets parallel "hedge" attempts
+/// (fresh sockets and fresh SNI case masks). Healthy pooled/fast attempts finish
+/// within this window and never trigger extra requests. Env `ST_OPENPASS_HEDGE_MS`.
+fn open_hedge_delay() -> std::time::Duration {
+    let ms = std::env::var("ST_OPENPASS_HEDGE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(250);
+    std::time::Duration::from_millis(ms)
+}
+
+/// Overall header budget for a whole manual redirect chain. Unlike ureq's
+/// `timeout_global`, this only bounds acquiring the final response (headers) —
+/// once returned, the caller streams the body limited only by `timeout_per_read`.
+/// Env `ST_OPENPASS_BUDGET_MS` overrides the default of 30000 ms.
+fn open_budget() -> std::time::Duration {
+    let ms = std::env::var("ST_OPENPASS_BUDGET_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .unwrap_or(30_000);
+    std::time::Duration::from_millis(ms)
+}
+
+struct OpenPlan {
+    range: Option<String>,
+    max_redirects: u32,
+    hop_attempts: u32,
+    budget: std::time::Duration,
+    hedge_delay: std::time::Duration,
+}
+
+impl OpenPlan {
+    fn new(range: Option<String>, budget: std::time::Duration) -> Self {
+        let hop_attempts = std::env::var("ST_OPENPASS_HOP_ATTEMPTS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(200);
+        Self { range, max_redirects: 8, hop_attempts, budget, hedge_delay: open_hedge_delay() }
+    }
+}
+
+enum HopFailure {
+    /// The server answered with a non-retried 4xx status.
+    Http(Box<ureq::http::Response<ureq::Body>>),
+    /// Transport failure / 5xx retries exhausted, or the header budget ran out.
+    Transport(ureq::Error),
+    /// Redirect loop limit exceeded, or a 3xx lacked a usable http(s) Location.
+    Redirect,
+}
+
+fn base_host_for_log(raw: &str) -> String {
+    url::Url::parse(raw).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default()
+}
+
+fn short_url(raw: &str) -> String {
+    if let Ok(u) = url::Url::parse(raw) {
+        let host = u.host_str().unwrap_or("?");
+        let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+        let path: String = u.path().chars().take(120).collect();
+        return format!("{host}{port}{path}");
+    }
+    raw[..raw.len().min(120)].to_string()
+}
+
+enum AttemptOutcome {
+    Response(ureq::http::Response<ureq::Body>),
+    Error(ureq::Error),
+}
+
+/// Performs one single HTTP GET attempt on the shared agent (runs in a worker
+/// thread of the hedge coordinator) and reports its own elapsed time.
+fn one_hop_attempt(
+    agent: &ureq::Agent,
+    url: &str,
+    range: Option<&str>,
+) -> (std::time::Duration, AttemptOutcome) {
+    let t0 = std::time::Instant::now();
+    let mut req = agent
+        .get(url)
+        .header("User-Agent", crate::api::http::BROWSER_UA)
+        .header("Accept-Encoding", "identity");
+    if let Some(rg) = range {
+        req = req.header("Range", rg);
+    }
+    // Never set Host explicitly: ureq derives it from this hop's URI.
+    match req.call() {
+        Ok(r) => (t0.elapsed(), AttemptOutcome::Response(r)),
+        Err(e) => (t0.elapsed(), AttemptOutcome::Error(e)),
+    }
+}
+
+/// Follows redirects hop by hop and retries EACH hop independently. Retries use
+/// hedged parallelism: attempt 1 runs alone; only if it has not answered within
+/// `open_hedge_delay()` (typical sign of a middlebox-dropped ClientHello) further
+/// attempts are launched in parallel (up to 4 in flight), each with a fresh socket
+/// and a fresh SNI case pattern from `dpi.rs`. The first usable answer wins and
+/// leftover workers finish on their own short timeouts and discard their result.
+/// Healthy pooled/fast answers and deterministic 4xx (400/401/403/404) return after
+/// a single attempt with no extra requests. Bounded by `plan.budget` (headers only)
+/// and a safety cap `plan.hop_attempts`.
+fn request_hops(url: &str, plan: &OpenPlan) -> Result<ureq::http::Response<ureq::Body>, HopFailure> {
+    let dbg = std::env::var_os("ST_OPENPASS_DEBUG").is_some();
+    let deadline = std::time::Instant::now() + plan.budget;
+    let mut current_url = url.to_owned();
+    let mut redirects = 0u32;
+    const MAX_PARALLEL: u32 = 4;
+
+    'hops: loop {
+        let agent = open_agent(&current_url);
+        let hedge_delay = plan.hedge_delay;
+        let (tx, rx) = std::sync::mpsc::channel::<(u32, std::time::Duration, AttemptOutcome)>();
+        let mut launched = 0u32;
+        let mut active = 0u32;
+        let mut last_err: Option<ureq::Error> = None;
+        let mut fast_fails = 0u32;
+        let hop_start = std::time::Instant::now();
+        let mut next_launch_at = hop_start; // launch attempt #1 immediately
+
+        // Result of this hop's attempts: move to next hop URL or finish request.
+        enum HopStep {
+            Redirect(String),
         }
-        let mut req = agent(url).get(url)
-            .header("User-Agent", crate::api::http::BROWSER_UA)
-            .header("Accept-Encoding", "identity");
-        let rg;
-        if let Some((a, b)) = range {
-            rg = match b {
-                Some(b) => format!("bytes={a}-{b}"),
-                None => format!("bytes={a}-"),
+
+        let step = 'hop_inner: loop {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break Err(HopFailure::Transport(last_err.unwrap_or(ureq::Error::ConnectionFailed)));
+            }
+            // Launch scheduled attempts (initial, backoff-next, or parallel hedge).
+            if active < MAX_PARALLEL && now >= next_launch_at && launched < plan.hop_attempts {
+                launched += 1;
+                active += 1;
+                let id = launched;
+                let a = agent.clone();
+                let u = current_url.clone();
+                let rg = plan.range.clone();
+                let wtx = tx.clone();
+                let spawned = std::thread::Builder::new().spawn(move || {
+                    let (dt, outcome) = one_hop_attempt(&a, &u, rg.as_deref());
+                    let _ = wtx.send((id, dt, outcome));
+                });
+                if spawned.is_err() {
+                    last_err = Some(ureq::Error::ConnectionFailed);
+                    break Err(HopFailure::Transport(last_err.take().unwrap_or(ureq::Error::ConnectionFailed)));
+                }
+                next_launch_at = now + hedge_delay;
+                continue;
+            }
+            if active == 0 {
+                // No worker running and cannot launch more (limit or past schedule).
+                if launched >= plan.hop_attempts {
+                    break Err(HopFailure::Transport(last_err.unwrap_or(ureq::Error::ConnectionFailed)));
+                }
+                if next_launch_at >= deadline {
+                    break Err(HopFailure::Transport(last_err.unwrap_or(ureq::Error::ConnectionFailed)));
+                }
+                // Small backoff after a fast failure before next sequential try.
+                let wait = next_launch_at.saturating_duration_since(now);
+                std::thread::sleep(wait);
+                next_launch_at = std::time::Instant::now();
+                continue;
+            }
+
+            // Compute how long to block waiting for a worker result.
+            let mut wait_until = deadline;
+            if active < MAX_PARALLEL && launched < plan.hop_attempts && next_launch_at < wait_until {
+                wait_until = next_launch_at;
+            }
+            let wait = wait_until.saturating_duration_since(std::time::Instant::now());
+            let msg = if wait.is_zero() {
+                match rx.try_recv() {
+                    Ok(v) => Ok(v),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+                }
+            } else {
+                rx.recv_timeout(wait)
             };
-            req = req.header("Range", &rg);
-        }
-        match req.call() {
-            Ok(r) if r.status().as_u16() < 400 => return Some(r),
-            _ => continue,
+
+            match msg {
+                Ok((id, elapsed, outcome)) => {
+                    active -= 1;
+                    match outcome {
+                        AttemptOutcome::Response(r) => {
+                            let status = r.status().as_u16();
+                            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                                let location = r
+                                    .headers()
+                                    .get("location")
+                                    .and_then(|v| v.to_str().ok())
+                                    .map(str::to_owned);
+                                drop(r);
+                                let next = location
+                                    .as_deref()
+                                    .and_then(|loc| url::Url::parse(&current_url).ok()?.join(loc).ok());
+                                let Some(next) = next.filter(|u| matches!(u.scheme(), "http" | "https")) else {
+                                    if dbg {
+                                        eprintln!("[open_pass] bad/missing Location on {status} from {} ({})", short_url(&current_url), location.as_deref().unwrap_or("<none>"));
+                                    }
+                                    break Err(HopFailure::Redirect);
+                                };
+                                redirects += 1;
+                                if redirects > plan.max_redirects {
+                                    if dbg {
+                                        eprintln!("[open_pass] redirect limit {} exceeded at {}", plan.max_redirects, short_url(&current_url));
+                                    }
+                                    break Err(HopFailure::Redirect);
+                                }
+                                if dbg {
+                                    eprintln!(
+                                        "[open_pass] redirect {status} hop {} -> {} in {} (from {} attempt {id}, launched {launched})",
+                                        redirects,
+                                        short_url(next.as_str()),
+                                        format_elapsed(elapsed),
+                                        short_url(&current_url)
+                                    );
+                                }
+                                break 'hop_inner Ok(HopStep::Redirect(next.to_string()));
+                            }
+                            if status < 400 {
+                                if dbg {
+                                    eprintln!(
+                                        "[open_pass] OK {status} hop {} attempt {} in {} {} (launched {launched})",
+                                        redirects + 1,
+                                        id,
+                                        format_elapsed(elapsed),
+                                        short_url(&current_url)
+                                    );
+                                }
+                                return Ok(r);
+                            }
+                            if matches!(status, 400 | 401 | 403 | 404) {
+                                if dbg {
+                                    let server = r.headers().get("server").and_then(|v| v.to_str().ok()).unwrap_or("?").to_string();
+                                    let mut headers = String::new();
+                                    for (name, value) in r.headers().iter() {
+                                        headers.push_str(&format!("  {name}: {}\n", String::from_utf8_lossy(value.as_bytes())));
+                                    }
+                                    let itag = url::Url::parse(&current_url).ok().and_then(|u| {
+                                        u.query_pairs().find(|(k, _)| k == "itag").map(|(_, v)| v.into_owned())
+                                    }).or_else(|| current_url.split("/itag/").nth(1).and_then(|r| r.split('/').next()).map(str::to_owned));
+                                    eprintln!(
+                                        "[open_pass] fatal status {status} server={server} hop {} attempt {} in {} itag={itag:?} range={:?} host={}\n{headers}",
+                                        redirects + 1,
+                                        id,
+                                        format_elapsed(elapsed),
+                                        plan.range,
+                                        base_host_for_log(&current_url),
+                                    );
+                                }
+                                return Err(HopFailure::Http(Box::new(r)));
+                            }
+                            last_err = Some(ureq::Error::StatusCode(status));
+                            if elapsed < hedge_delay { fast_fails += 1; } else { fast_fails = 0; }
+                            if dbg {
+                                eprintln!(
+                                    "[open_pass] retryable status {status} hop {} attempt {} in {} {}",
+                                    redirects + 1,
+                                    id,
+                                    format_elapsed(elapsed),
+                                    short_url(&current_url)
+                                );
+                            }
+                            drop(r);
+                            if fast_fails >= 8 && active == 0 {
+                                break Err(HopFailure::Transport(last_err.take().unwrap_or(ureq::Error::ConnectionFailed)));
+                            }
+                            if active == 0 {
+                                next_launch_at = std::time::Instant::now() + std::time::Duration::from_millis(30);
+                            }
+                        }
+                        AttemptOutcome::Error(e) => {
+                            if dbg {
+                                eprintln!(
+                                    "[open_pass] ERR hop {} attempt {} {e} in {} {} (active {} of launched {})",
+                                    redirects + 1,
+                                    id,
+                                    format_elapsed(elapsed),
+                                    short_url(&current_url),
+                                    active,
+                                    launched
+                                );
+                            }
+                            last_err = Some(e);
+                            if elapsed < hedge_delay { fast_fails += 1; } else { fast_fails = 0; }
+                            if fast_fails >= 8 {
+                                break Err(HopFailure::Transport(last_err.take().unwrap_or(ureq::Error::ConnectionFailed)));
+                            }
+                            if active == 0 {
+                                next_launch_at = std::time::Instant::now() + std::time::Duration::from_millis(30);
+                            }
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    // Time to launch another parallel hedge (if budget allows) — handled at loop top.
+                    if next_launch_at > std::time::Instant::now() {
+                        next_launch_at = std::time::Instant::now();
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    if launched >= plan.hop_attempts || std::time::Instant::now() >= deadline {
+                        break Err(HopFailure::Transport(last_err.unwrap_or(ureq::Error::ConnectionFailed)));
+                    }
+                    next_launch_at = std::time::Instant::now();
+                }
+            }
+        };
+
+        match step {
+            Ok(HopStep::Redirect(next)) => {
+                current_url = next;
+                // Move to the next hop immediately; `rx` drops here so any leftover
+                // hedge workers drop their results as soon as they finish.
+                continue 'hops;
+            }
+            Err(e) => return Err(e),
         }
     }
-    None
+}
+
+/// Requests `url` (optionally a byte range), following redirects and retrying
+/// per hop. The response body is NOT read here and carries no global timeout.
+fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> Option<ureq::http::Response<ureq::Body>> {
+    let rg = range.map(|(a, b)| match b {
+        Some(b) => format!("bytes={a}-{b}"),
+        None => format!("bytes={a}-"),
+    });
+    request_hops(url, &OpenPlan::new(rg, open_budget())).ok()
+}
+
+fn agent_family(url: &str, settings: &crate::store::Settings) -> ureq::config::IpFamily {
+    crate::api::http::family_of_url(url)
+        .filter(|_| crate::store::proxy_setting().is_none())
+        .unwrap_or_else(|| crate::api::http::family(settings))
 }
 
 /// The agent to fetch `url` with: over the address family a googlevideo URL was
@@ -880,9 +1223,7 @@ fn open_pass(url: &str, range: Option<(u64, Option<u64>)>) -> Option<ureq::http:
 pub(crate) fn agent(url: &str) -> ureq::Agent {
     static AGENT: crate::api::http::NetworkAgent = crate::api::http::NetworkAgent::new();
     let settings = crate::store::settings_snapshot();
-    let family = crate::api::http::family_of_url(url)
-        .filter(|_| crate::store::proxy_setting().is_none())
-        .unwrap_or_else(|| crate::api::http::family(&settings));
+    let family = agent_family(url, &settings);
     AGENT.get_with(&settings, family, |builder| {
         builder
             .http_status_as_error(false)
@@ -894,19 +1235,46 @@ pub(crate) fn agent(url: &str) -> ureq::Agent {
     })
 }
 
+/// Agent for manual redirect following: never follows 3xx itself and never
+/// turns 3xx/4xx/5xx into errors. Deliberately has NO `timeout_global` or
+/// `timeout_per_call`: `timeout_recv_response` ends at the response headers, so
+/// a long segment body streams under `timeout_per_read` alone afterwards.
+fn open_agent(url: &str) -> ureq::Agent {
+    static OPEN_AGENT: crate::api::http::NetworkAgent = crate::api::http::NetworkAgent::new();
+    let settings = crate::store::settings_snapshot();
+    let family = agent_family(url, &settings);
+    OPEN_AGENT.get_with(&settings, family, |builder| {
+        builder
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .timeout_connect(Some(open_connect_timeout()))
+            .timeout_recv_response(Some(open_recv_timeout()))
+            .timeout_per_read(Some(std::time::Duration::from_secs(10)))
+    })
+}
+
 /// Learns the total size with a 1-byte request when the API didn't provide it.
 fn probe_len(url: &str) -> Option<u64> {
-    let r = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).header("Range", "bytes=0-0").call().ok()?;
+    // A 1-byte probe must fail fast when the host is unreachable (e.g. TCP SYN
+    // retransmissions on Windows can take >250 ms per attempt instead of an
+    // instant RST): the caller falls back to a 502 promptly.
+    let plan = OpenPlan::new(Some("bytes=0-0".into()), std::time::Duration::from_secs(3));
+    let r = request_hops(url, &plan).ok()?;
     let cr = r.headers().get("content-range")?.to_str().ok()?.to_string();
     cr.rsplit('/').next()?.trim().parse().ok()
 }
 
 fn fetch_range(url: &str, start: u64, end: u64) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    agent(url)
-        .get(url)
-        .header("User-Agent", crate::api::http::BROWSER_UA)
-        .header("Range", &format!("bytes={start}-{end}"))
-        .call()
+    let plan = OpenPlan::new(Some(format!("bytes={start}-{end}")), std::time::Duration::from_secs(20));
+    match request_hops(url, &plan) {
+        Ok(r) => Ok(r),
+        // Keep returning the HTTP response on 4xx like the old http_status_as_error(false)
+        // call did, so the caller's fresh-URL 403 grace window still sees status 403.
+        Err(HopFailure::Http(r)) => Ok(*r),
+        Err(HopFailure::Transport(e)) => Err(e),
+        Err(HopFailure::Redirect) => Err(ureq::Error::TooManyRedirects),
+    }
 }
 
 fn serve(mut conn: TcpStream) -> std::io::Result<()> {
@@ -1016,77 +1384,127 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
         media.record_served(stop - start);
         pos = stop;
     }
+    // First chunk is requested inline (keeps the first upstream Range strictly
+    // ordered), its body is streamed to mpv as it arrives, and while it streams
+    // a small window of subsequent chunks downloads in parallel. Subsequent
+    // chunks are assembled from verified-length byte buffers so mpv gets an
+    // uninterrupted byte stream in exact offset order.
     let mut first = true;
     let mut stalls = 0;
     let mut buf = vec![0u8; 64 * 1024];
-    let mut upcoming: Option<(u64, std::thread::JoinHandle<_>)> = None;
+    let mut window: HashMap<u64, (u64, Arc<RangeChunkSlot>)> = HashMap::new();
+
     while pos <= end {
         let size = if first { FIRST_CHUNK } else { CHUNK };
+        let was_first = first;
         first = false;
         let chunk_end = pos.saturating_add(size - 1).min(end);
-        let mut attempt = 0;
-        loop {
-            let resp = upcoming.take()
-                .filter(|(start, _)| *start == pos)
-                .and_then(|(_, task)| task.join().ok())
-                .unwrap_or_else(|| fetch_range(&url, pos, chunk_end));
-            if crate::perf::on() {
-                match &resp {
-                    Ok(r) => eprintln!("[proxy] {pos}-{chunk_end} -> {}", r.status()),
-                    Err(e) => eprintln!("[proxy] {pos}-{chunk_end} -> error {e}"),
-                }
-            }
-            let status = resp.as_ref().ok().map(|r| r.status().as_u16());
-            match resp {
-                Ok(r) if r.status().as_u16() == 206 || r.status().as_u16() == 200 => {
-                    // Overlap the next request's setup with forwarding this body.
-                    if r.status().as_u16() == 206 && chunk_end < end {
-                        let start = chunk_end + 1;
-                        let stop = chunk_end.saturating_add(CHUNK).min(end);
-                        let url = url.clone();
-                        upcoming = std::thread::Builder::new().spawn(move || fetch_range(&url, start, stop))
-                            .ok().map(|task| (start, task));
-                    }
-                    let mut body = r.into_body().into_reader();
-                    loop {
-                        let n = match body.read(&mut buf) {
-                            Ok(n) => n,
-                            Err(e) => {
-                                if crate::perf::on() {
-                                    eprintln!("[proxy] upstream read error at {pos}: {e}");
-                                }
-                                break;
-                            }
-                        };
-                        if n == 0 {
-                            break;
-                        }
-                        // a write error means mpv closed the connection (e.g. it seeked)
-                        if let Err(e) = conn.write_all(&buf[..n]) {
-                            if crate::perf::on() {
-                                eprintln!("[proxy] client closed at {pos}: {e}");
-                            }
-                            return Err(e);
-                        }
-                        pos += n as u64;
-                    }
+
+        if was_first {
+            // Stream the first chunk from upstream to mpv as bytes arrive, and keep
+            // fetching any remaining tail of this chunk on read errors so `pos`
+            // always lands on the exact chunk boundary before entering the window.
+            let target_end = chunk_end;
+            let first_deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+            let mut started_window = false;
+            loop {
+                if pos > target_end {
                     break;
                 }
-                // YouTube refuses some clients' stream URLs (the signed-in TV
-                // client's) for the first seconds after handing them out: keep
-                // asking at a short interval rather than backing off
-                _ if status == Some(403) && added.elapsed() < FRESH_URL_WAIT => {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                if pos <= target_end && std::time::Instant::now() >= first_deadline {
+                    return Ok(());
                 }
-                _ if attempt < 3 => {
-                    attempt += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
+                let resp = fetch_range(&url, pos, target_end);
+                let status = resp.as_ref().ok().map(|r| r.status().as_u16());
+                match resp {
+                    Ok(r) if r.status().as_u16() == 206 || (r.status().as_u16() == 200 && pos == start) => {
+                        if !started_window {
+                            ensure_window_tail(&url, target_end, end, &mut window);
+                            started_window = true;
+                        }
+                        let mut body = r.into_body().into_reader();
+                        while pos <= target_end {
+                            let n = match body.read(&mut buf) {
+                                Ok(n) => n,
+                                Err(_) => break,
+                            };
+                            if n == 0 { break; }
+                            if let Err(e) = conn.write_all(&buf[..n]) {
+                                return Err(e);
+                            }
+                            pos += n as u64;
+                        }
+                    }
+                    _ if status == Some(403) && added.elapsed() < FRESH_URL_WAIT => {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    _ => {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                    }
                 }
-                _ => return Ok(()),
+                // Safety bound against an endlessly failing upstream on this chunk:
+                // give up after generous attempts (request_hops itself retries).
+                if pos <= target_end && !started_window {
+                    // Count retries only before the first successful header open to
+                    // keep existing unit tests bounded on dead ports.
+                    stalls += 1;
+                    if stalls > 12 {
+                        return Ok(());
+                    }
+                }
+            }
+            stalls = 0;
+        } else {
+            ensure_window_tail(&url, chunk_end, end, &mut window);
+            let mut attempt = 0;
+            loop {
+                // Ensure current chunk is present in window (e.g. after a retry).
+                if !window.contains_key(&pos) {
+                    spawn_range_chunk(&url, pos, chunk_end, &mut window);
+                }
+                let slot = window.get(&pos).map(|(_, s)| s.clone());
+                let mut got: Option<Result<Vec<u8>, ureq::Error>> = None;
+                if let Some(slot) = slot {
+                    let mut res = slot.result.lock();
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                    while res.is_none() {
+                        let remain = deadline.saturating_duration_since(std::time::Instant::now());
+                        if remain.is_zero() { break; }
+                        if slot.cv.wait_for(&mut res, remain).timed_out() { break; }
+                    }
+                    if let Some(r) = res.take() {
+                        got = Some(match r {
+                            Ok(bytes) => Ok(bytes),
+                            Err(e) => Err(e),
+                        });
+                    }
+                }
+                match got {
+                    Some(Ok(bytes)) if bytes.len() as u64 == chunk_end - pos + 1 => {
+                        if let Err(e) = conn.write_all(&bytes) {
+                            return Err(e);
+                        }
+                        pos += bytes.len() as u64;
+                        window.remove(&pos.saturating_sub(bytes.len() as u64));
+                        // Advance window behind consumed chunk.
+                        ensure_window_tail(&url, chunk_end, end, &mut window);
+                        break;
+                    }
+                    _ => {
+                        window.remove(&pos);
+                        if attempt < 3 {
+                            attempt += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(200 * attempt));
+                            spawn_range_chunk(&url, pos, chunk_end, &mut window);
+                        } else {
+                            return Ok(());
+                        }
+                    }
+                }
             }
         }
+
         if pos <= chunk_end {
-            // upstream ended early; retry from where we are (but don't spin forever)
             stalls += 1;
             if stalls > 5 {
                 return Ok(());
@@ -1094,6 +1512,614 @@ fn serve(mut conn: TcpStream) -> std::io::Result<()> {
         }
     }
     conn.flush()
+}
+
+struct RangeChunkSlot {
+    result: Mutex<Option<Result<Vec<u8>, ureq::Error>>>,
+    cv: parking_lot::Condvar,
+}
+
+/// Fetches a byte range and returns its body only if the exact requested number
+/// of bytes arrived with a matching status (206, or 200 for offset 0).
+fn fetch_chunk_verified(url: &str, start: u64, end: u64) -> Result<Vec<u8>, ureq::Error> {
+    let expected = end.saturating_sub(start) + 1;
+    let mut r = fetch_range(url, start, end)?;
+    let status = r.status().as_u16();
+    if status != 206 && !(status == 200 && start == 0) {
+        return Err(ureq::Error::StatusCode(status));
+    }
+    let mut reader = r.body_mut().as_reader().take(expected.saturating_add(1));
+    let mut buf = Vec::with_capacity(expected.min(8 << 20) as usize);
+    std::io::Read::read_to_end(&mut reader, &mut buf)
+        .map_err(|_| ureq::Error::ConnectionFailed)?;
+    if buf.len() as u64 != expected {
+        return Err(ureq::Error::ConnectionFailed);
+    }
+    Ok(buf)
+}
+
+fn spawn_range_chunk(url: &str, start: u64, end: u64, window: &mut HashMap<u64, (u64, Arc<RangeChunkSlot>)>) {
+    let slot = Arc::new(RangeChunkSlot {
+        result: Mutex::new(None),
+        cv: parking_lot::Condvar::new(),
+    });
+    window.insert(start, (end, slot.clone()));
+    let u = url.to_owned();
+    let _ = std::thread::Builder::new().spawn(move || {
+        let res = fetch_chunk_verified(&u, start, end);
+        *slot.result.lock() = Some(res);
+        slot.cv.notify_all();
+    });
+}
+
+/// Ensures background downloads are running for up to `AHEAD` chunks following
+/// `after_end` (stepping by `CHUNK` from the highest scheduled chunk end).
+fn ensure_window_tail(url: &str, after_end: u64, total_end: u64, window: &mut HashMap<u64, (u64, Arc<RangeChunkSlot>)>) {
+    const AHEAD: u64 = 4; // 4 parallel chunk downloads ahead (~32 MiB window)
+    if after_end >= total_end || window.len() >= AHEAD as usize {
+        return;
+    }
+    let mut highest_end = after_end;
+    for (_, (e, _)) in window.iter() {
+        if *e > highest_end {
+            highest_end = *e;
+        }
+    }
+    let mut next_start = highest_end.saturating_add(1);
+    while next_start <= total_end && window.len() < AHEAD as usize {
+        let c_end = next_start.saturating_add(CHUNK - 1).min(total_end);
+        spawn_range_chunk(url, next_start, c_end, window);
+        next_start = c_end.saturating_add(1);
+    }
+}
+
+// ---- streaming HLS segment cache & lookahead prefetch ----------------------
+//
+// One shared slot per segment URL. A single background worker downloads the
+// segment body from YouTube (using the same `pass_span`/`resume_pass_span`
+// validation and resume rules as `relay_pass`) into a growing memory buffer and
+// notifies Condvar readers. Readers stream bytes to mpv as soon as they arrive
+// (no whole-segment prebuffering delay on start or seek) and finished buffers stay
+// cached in RAM. Lookahead keeps the next `SEG_LOOKAHEAD` segments of a playlist
+// downloading in parallel, and a seek (`SEG_EPOCH` bump) promptly cancels
+// unread background downloads from the previous position.
+//
+// Lock discipline: holding `SEG_CACHE` we never lock `SegSlot::state` (only atomic
+// flags on the slot are read); holding `SegSlot::state` we never lock `SEG_CACHE`.
+
+const SEG_CACHE_LIMIT_BYTES: usize = 192 << 20; // cap on completed cached bytes
+const SEG_MAX_BYTES: u64 = 96 << 20; // refuse runaway segment bodies > 96 MiB
+const SEG_LOOKAHEAD: usize = 3; // segments to prefetch ahead in each playlist
+const MAX_BG_SEG_FETCH: usize = 4; // max concurrent background segment downloads
+
+struct SegSlot {
+    state: Mutex<SegSlotState>,
+    cv: parking_lot::Condvar,
+    complete_flag: std::sync::atomic::AtomicBool,
+    failed_flag: std::sync::atomic::AtomicBool,
+    readers_count: std::sync::atomic::AtomicUsize,
+    ready_len: std::sync::atomic::AtomicUsize,
+}
+
+struct SegSlotState {
+    headers: Option<(u16, String, Option<u64>)>, // status, mime, content-length
+    data: Vec<u8>,
+    complete: bool,
+    failed: bool,
+    bg_only: bool,
+    last_used: u64,
+}
+
+struct SegCache {
+    slots: HashMap<String, Arc<SegSlot>>,
+    total_bytes: usize,
+    tick: u64,
+    bg_active: usize,
+    index: HashMap<String, (Arc<Vec<String>>, usize)>,
+    recent_idx: HashMap<usize, usize>,
+}
+
+static SEG_CACHE: std::sync::LazyLock<parking_lot::Mutex<SegCache>> = std::sync::LazyLock::new(|| {
+    parking_lot::Mutex::new(SegCache {
+        slots: HashMap::new(),
+        total_bytes: 0,
+        tick: 0,
+        bg_active: 0,
+        index: HashMap::new(),
+        recent_idx: HashMap::new(),
+    })
+});
+static SEG_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct BgPermitGuard(bool);
+impl Drop for BgPermitGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            let mut cache = SEG_CACHE.lock();
+            cache.bg_active = cache.bg_active.saturating_sub(1);
+        }
+    }
+}
+
+struct ReaderGuard(Arc<SegSlot>);
+impl ReaderGuard {
+    fn attach(slot: &Arc<SegSlot>) -> Self {
+        slot.readers_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(slot.clone())
+    }
+}
+impl Drop for ReaderGuard {
+    fn drop(&mut self) {
+        self.0.readers_count.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Records the ordered segment URLs of a media playlist. Master playlists and
+/// `#EXT-X-MAP` init sections are intentionally excluded so init requests on
+/// seeks never trigger lookahead of segments from the start of the video.
+fn register_playlist_order(base_url: &str, text: &str) {
+    if text.contains("#EXT-X-STREAM-INF") || !text.contains("#EXTINF") {
+        return;
+    }
+    let mut media: Vec<String> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(u) = playlist_url(base_url, line) {
+            media.push(u);
+        }
+    }
+    if media.is_empty() {
+        return;
+    }
+    let arc_list = Arc::new(media);
+    let mut cache = SEG_CACHE.lock();
+    if cache.index.len() > 120_000 {
+        cache.index.clear();
+        cache.recent_idx.clear();
+    }
+    for (i, u) in arc_list.iter().enumerate() {
+        cache.index.insert(u.clone(), (arc_list.clone(), i));
+    }
+}
+
+fn is_indexed_segment(url: &str) -> bool {
+    SEG_CACHE.lock().index.contains_key(url)
+}
+
+fn remove_slot_if_same(cache: &mut SegCache, url: &str, slot: &Arc<SegSlot>) {
+    if cache.slots.get(url).is_some_and(|cur| Arc::ptr_eq(cur, slot)) {
+        cache.slots.remove(url);
+    }
+}
+
+/// Evicts completed cached buffers (no active readers) by oldest last_used until
+/// total completed bytes fit within `SEG_CACHE_LIMIT_BYTES`.
+fn evict_segment_cache_locked(cache: &mut SegCache, keep: &Arc<SegSlot>) {
+    while cache.total_bytes > SEG_CACHE_LIMIT_BYTES {
+        let victim = cache
+            .slots
+            .iter()
+            .filter(|(_, s)| {
+                !Arc::ptr_eq(s, keep)
+                    && s.complete_flag.load(std::sync::atomic::Ordering::Relaxed)
+                    && s.readers_count.load(std::sync::atomic::Ordering::Relaxed) == 0
+            })
+            .min_by_key(|(_, s)| s.state.lock().last_used)
+            .map(|(u, s)| (u.clone(), s.clone()));
+        let Some((k, slot)) = victim else { break };
+        // Safe: we only lock slot.state when we never hold another slot's lock,
+        // and eviction never touches SEG_CACHE from inside slot.state critical sections.
+        cache.slots.remove(&k);
+        cache.total_bytes = cache.total_bytes.saturating_sub(slot.ready_len.load(std::sync::atomic::Ordering::Relaxed));
+        let mut st = slot.state.lock();
+        st.data = Vec::new();
+        st.data.shrink_to_fit();
+        // Keep st.complete false so any future direct slot reference treats it as miss;
+        // slot is removed from map so new lookups create a fresh task.
+        st.complete = false;
+        drop(st);
+    }
+}
+
+/// Returns an existing live/cached slot or claims a new slot and starts its
+/// download worker. Background requests (`bg == true`) are limited by
+/// `MAX_BG_SEG_FETCH`; foreground requests always get a worker.
+fn get_or_spawn_slot(url: &str, bg: bool) -> Option<Arc<SegSlot>> {
+    let (slot, counted_bg, is_new) = {
+        let mut cache = SEG_CACHE.lock();
+        if let Some(existing) = cache.slots.get(url).cloned() {
+            if existing.failed_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                remove_slot_if_same(&mut cache, url, &existing);
+            } else {
+                cache.tick = cache.tick.wrapping_add(1);
+                let now_tick = cache.tick;
+                if !bg {
+                    let mut st = existing.state.lock();
+                    st.bg_only = false;
+                    st.last_used = now_tick;
+                }
+                return Some(existing);
+            }
+        }
+        let counted_bg = if bg {
+            if cache.bg_active >= MAX_BG_SEG_FETCH {
+                return None;
+            }
+            cache.bg_active += 1;
+            true
+        } else {
+            false
+        };
+        cache.tick = cache.tick.wrapping_add(1);
+        let slot = Arc::new(SegSlot {
+            state: Mutex::new(SegSlotState {
+                headers: None,
+                data: Vec::new(),
+                complete: false,
+                failed: false,
+                bg_only: bg,
+                last_used: cache.tick,
+            }),
+            cv: parking_lot::Condvar::new(),
+            complete_flag: std::sync::atomic::AtomicBool::new(false),
+            failed_flag: std::sync::atomic::AtomicBool::new(false),
+            readers_count: std::sync::atomic::AtomicUsize::new(0),
+            ready_len: std::sync::atomic::AtomicUsize::new(0),
+        });
+        cache.slots.insert(url.to_owned(), slot.clone());
+        (slot, counted_bg, true)
+    };
+    if is_new {
+        let u = url.to_owned();
+        let s = slot.clone();
+        let spawned = std::thread::Builder::new().spawn(move || {
+            let _permit = BgPermitGuard(counted_bg);
+            run_seg_slot_worker(&u, &s);
+        });
+        if spawned.is_err() {
+            let mut cache = SEG_CACHE.lock();
+            remove_slot_if_same(&mut cache, url, &slot);
+            if counted_bg {
+                cache.bg_active = cache.bg_active.saturating_sub(1);
+            }
+            slot.failed_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            slot.state.lock().failed = true;
+            return None;
+        }
+    }
+    Some(slot)
+}
+
+fn bg_task_cancelled(slot: &Arc<SegSlot>, epoch: u64) -> bool {
+    if SEG_EPOCH.load(std::sync::atomic::Ordering::Relaxed) == epoch {
+        return false;
+    }
+    // Only cancel if no reader is attached and this slot is still background-only.
+    let st = slot.state.lock();
+    st.bg_only && slot.readers_count.load(std::sync::atomic::Ordering::Relaxed) == 0
+}
+
+fn mark_slot_failed(url: &str, slot: &Arc<SegSlot>) {
+    {
+        let mut st = slot.state.lock();
+        st.failed = true;
+        st.complete = false;
+    }
+    slot.failed_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    slot.cv.notify_all();
+    let mut cache = SEG_CACHE.lock();
+    remove_slot_if_same(&mut cache, url, slot);
+}
+
+/// Downloads segment body into `slot.data` with resume on transport errors,
+/// appending chunks and waking Condvar readers as bytes arrive. Uses `pass_span`
+/// and `resume_pass_span` exactly like `relay_pass`. Returns final data length on
+/// full completion, or None on failure/cancellation.
+fn fill_seg_slot(url: &str, slot: &Arc<SegSlot>) -> Option<usize> {
+    let fail_reason = |why: &str| {
+        if cfg!(test) || std::env::var_os("ST_OPENPASS_DEBUG").is_some() {
+            eprintln!("[seg-slot] failed url={} reason={why}", short_url(url));
+        }
+        None
+    };
+    let epoch = SEG_EPOCH.load(std::sync::atomic::Ordering::Relaxed);
+    let started = std::time::Instant::now();
+    let mut sent = 0u64;
+    let mut span = PassSpan { start: 0, len: None, total: None };
+    let mut expected: Option<u64> = None;
+    let mut etag: Option<String> = None;
+    let mut no_progress_fails = 0u32;
+    let mut buf = [0u8; 32 * 1024];
+
+    loop {
+        if expected == Some(sent) {
+            return Some(slot.state.lock().data.len());
+        }
+        if bg_task_cancelled(slot, epoch) {
+            return fail_reason("cancelled before/during body stream");
+        }
+        if started.elapsed() > std::time::Duration::from_secs(45) || no_progress_fails >= 8 {
+            return fail_reason(&format!(
+                "resume budget exhausted at sent={sent} expected={expected:?} no_progress_fails={no_progress_fails}"
+            ));
+        }
+
+        let offset = span.start.checked_add(sent)?;
+        let end = expected.and_then(|len| span.start.checked_add(len - 1));
+        let req_range = if sent == 0 { None } else { Some((offset, end)) };
+        let r = match open_pass(url, req_range) {
+            Some(r) => r,
+            None => {
+                no_progress_fails += 1;
+                std::thread::sleep(std::time::Duration::from_millis(40 * no_progress_fails.min(5) as u64));
+                continue;
+            }
+        };
+        if etag.is_none() {
+            etag = r.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_owned)
+                .filter(|tag| tag.starts_with('"') && tag.ends_with('"'));
+        } else if let Some(tag) = etag.as_deref() {
+            if etag_mismatch(&r, tag) {
+                return fail_reason("ETag changed during resume");
+            }
+        }
+
+        let mut cand_span = span;
+        let mut cand_expected = expected;
+        let skip = if sent == 0 {
+            match pass_span(&r, None) {
+                Ok(sp) => {
+                    cand_span = sp;
+                    cand_expected = sp.len;
+                    0
+                }
+                Err(e) => {
+                    no_progress_fails += 1;
+                    if cfg!(test) {
+                        eprintln!("[seg-slot] initial pass_span rejected: {e}");
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                    continue;
+                }
+            }
+        } else {
+            match resume_pass_span(&r, &mut cand_span, offset, &mut cand_expected) {
+                Ok(sk) => sk,
+                Err(e) => {
+                    no_progress_fails += 1;
+                    if cfg!(test) { eprintln!("[seg-slot] resume_pass_span rejected offset={offset}: {e} (retry {no_progress_fails})"); }
+                    std::thread::sleep(std::time::Duration::from_millis(40 * no_progress_fails.min(5) as u64));
+                    continue;
+                }
+            }
+        };
+
+        if slot.state.lock().headers.is_none() {
+            let status = r.status().as_u16();
+            let mime = r.headers().get("content-type").and_then(|v| v.to_str().ok())
+                .unwrap_or("application/octet-stream").to_string();
+            let mut st = slot.state.lock();
+            if st.headers.is_none() {
+                st.headers = Some((status, mime, cand_expected));
+                st.data.reserve(cand_expected.unwrap_or(4 << 20).min(SEG_MAX_BYTES) as usize);
+            }
+        }
+        span = cand_span;
+        expected = cand_expected;
+        slot.cv.notify_all();
+
+        let mut body = r.into_body().into_reader();
+        let mut skipped = 0u64;
+        let mut skip_failed = false;
+        while skipped < skip {
+            let want = (skip - skipped).min(buf.len() as u64) as usize;
+            match std::io::Read::read(&mut body, &mut buf[..want]) {
+                Ok(0) => { skip_failed = true; break; }
+                Ok(n) => skipped += n as u64,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    if cfg!(test) { eprintln!("[seg-slot] prefix skip read error at offset={offset} skipped={skipped}/{skip}: {e}"); }
+                    skip_failed = true;
+                    break;
+                }
+            }
+        }
+        if skip_failed {
+            no_progress_fails += 1;
+            continue;
+        }
+
+        let before = sent;
+        let mut broke_for_reconnect = false;
+        loop {
+            if expected == Some(sent) {
+                break;
+            }
+            if bg_task_cancelled(slot, epoch) {
+                return fail_reason("cancelled during body stream");
+            }
+            let limit = expected.map_or(buf.len() as u64, |n| (n - sent).min(buf.len() as u64)) as usize;
+            match std::io::Read::read(&mut body, &mut buf[..limit]) {
+                Ok(0) if expected.is_none() => return Some(slot.state.lock().data.len()),
+                Ok(0) => {
+                    if cfg!(test) { eprintln!("[seg-slot] incomplete read: got 0 at sent={sent} expected={expected:?}"); }
+                    broke_for_reconnect = true;
+                    break;
+                }
+                Ok(n) => {
+                    {
+                        let mut st = slot.state.lock();
+                        if st.data.len() as u64 > SEG_MAX_BYTES {
+                            return fail_reason("segment exceeded SEG_MAX_BYTES");
+                        }
+                        st.data.extend_from_slice(&buf[..n]);
+                    }
+                    sent += n as u64;
+                    slot.cv.notify_all();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    if cfg!(test) { eprintln!("[seg-slot] read error at sent={sent} expected={expected:?}: {e} ({:?})", e.kind()); }
+                    broke_for_reconnect = true;
+                    break;
+                }
+            }
+        }
+        if sent > before {
+            no_progress_fails = 0;
+        } else if broke_for_reconnect {
+            no_progress_fails += 1;
+        }
+    }
+}
+
+fn etag_mismatch(r: &ureq::http::Response<ureq::Body>, tag: &str) -> bool {
+    r.headers().get("etag").is_some_and(|v| v.to_str().ok() != Some(tag))
+}
+
+fn run_seg_slot_worker(url: &str, slot: &Arc<SegSlot>) {
+    let len = fill_seg_slot(url, slot);
+    match len {
+        Some(n) => {
+            {
+                let mut st = slot.state.lock();
+                st.complete = true;
+            }
+            slot.complete_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            slot.ready_len.store(n, std::sync::atomic::Ordering::Relaxed);
+            let mut cache = SEG_CACHE.lock();
+            cache.total_bytes += n;
+            evict_segment_cache_locked(&mut cache, slot);
+            slot.cv.notify_all();
+        }
+        None => {
+            mark_slot_failed(url, slot);
+        }
+    }
+}
+
+/// Schedules background prefetch of the next `SEG_LOOKAHEAD` segments in the same
+/// playlist after `url`. No-op for URLs outside a known media playlist.
+fn trigger_segment_lookahead(url: &str) {
+    if std::env::var_os("ST_DISABLE_HLS_PREFETCH").is_some() {
+        return;
+    }
+    let upcoming: Vec<String> = {
+        let cache = SEG_CACHE.lock();
+        match cache.index.get(url) {
+            Some((list, idx)) if *idx < list.len() => {
+                let end = (*idx + SEG_LOOKAHEAD).min(list.len() - 1);
+                if *idx >= end { Vec::new() } else { list[(*idx + 1)..=end].to_vec() }
+            }
+            _ => Vec::new(),
+        }
+    };
+    for next in upcoming {
+        let _ = get_or_spawn_slot(&next, true);
+    }
+}
+
+/// Streams a known full HLS segment to `conn` from its shared slot (starting the
+/// slot download if needed). First bytes are forwarded as soon as upstream body
+/// data arrives; complete slots are served straight from RAM.
+fn serve_streaming_segment(conn: &mut TcpStream, url: &str) -> std::io::Result<()> {
+    // Track sequential position and detect seek jumps to cancel old prefetches.
+    {
+        let mut cache = SEG_CACHE.lock();
+        if let Some((list, idx)) = cache.index.get(url) {
+            let key = Arc::as_ptr(list) as usize;
+            let idx = *idx;
+            if let Some(prev) = cache.recent_idx.get(&key) {
+                if idx.abs_diff(*prev) > 6 {
+                    SEG_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            cache.recent_idx.insert(key, idx);
+        }
+    }
+    trigger_segment_lookahead(url);
+
+    let Some(slot) = get_or_spawn_slot(url, false) else {
+        write!(conn, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        return conn.flush();
+    };
+    let _reader = ReaderGuard::attach(&slot);
+    // Also keep `bg_only` false on slot state.
+    slot.state.lock().bg_only = false;
+
+    // Wait until upstream headers arrive (or slot failed).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let headers = {
+        let mut st = slot.state.lock();
+        while st.headers.is_none() && !st.failed {
+            let remain = deadline.saturating_duration_since(std::time::Instant::now());
+            if remain.is_zero() { break; }
+            if slot.cv.wait_for(&mut st, remain).timed_out() { break; }
+        }
+        st.headers.clone()
+    };
+    let Some((status, mime, expected_len)) = headers else {
+        write!(conn, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        return conn.flush();
+    };
+
+    let mut head = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: {mime}\r\nConnection: close\r\n",
+        if status == 206 { "Partial Content" } else { "OK" }
+    );
+    let chunked = expected_len.is_none();
+    if let Some(l) = expected_len {
+        head.push_str(&format!("Content-Length: {l}\r\n"));
+    } else {
+        head.push_str("Transfer-Encoding: chunked\r\n");
+    }
+    head.push_str("\r\n");
+    conn.write_all(head.as_bytes())?;
+
+    let mut pos = 0usize;
+    loop {
+        let next_chunk: Option<Vec<u8>> = {
+            let st = slot.state.lock();
+            if pos < st.data.len() {
+                let stop = (pos + 64 * 1024).min(st.data.len());
+                Some(st.data[pos..stop].to_vec())
+            } else {
+                None
+            }
+        };
+        if let Some(bytes) = next_chunk {
+            let n = bytes.len();
+            if chunked {
+                write!(conn, "{n:x}\r\n")?;
+            }
+            conn.write_all(&bytes)?;
+            if chunked {
+                write!(conn, "\r\n")?;
+            }
+            conn.flush()?;
+            pos += n;
+            continue;
+        }
+        let (complete, failed) = {
+            let st = slot.state.lock();
+            (st.complete, st.failed)
+        };
+        if complete {
+            if chunked {
+                write!(conn, "0\r\n\r\n")?;
+            }
+            return conn.flush();
+        }
+        if failed {
+            // Close without completing the advertised length: mpv's libcurl
+            // retries the remaining byte offset on a fresh connection.
+            return Ok(());
+        }
+        let mut st = slot.state.lock();
+        slot.cv.wait_for(&mut st, std::time::Duration::from_secs(5));
+    }
 }
 
 // ---- opening prefetch ----------------------------------------------------
@@ -1303,28 +2329,20 @@ fn take_opening(url: &str) -> Option<Slot> {
 
 fn fetch_text(url: &str) -> Option<Arc<str>> {
     if let Some(text) = cached_playlist(url) {
+        register_playlist_order(url, &text);
         return Some(text);
     }
     let body = fetch_bytes(url)?;
     let text: Arc<str> = std::str::from_utf8(&body).ok()?.into();
     remember_media_playlist(url, text.clone());
+    register_playlist_order(url, &text);
     Some(text)
 }
 
 fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
-    for attempt in 0..3u64 {
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(300 * attempt));
-        }
-        let Ok(mut r) = agent(url).get(url).header("User-Agent", crate::api::http::BROWSER_UA).call() else { continue };
-        if r.status().as_u16() >= 400 {
-            continue;
-        }
-        if let Ok(body) = r.body_mut().with_config().limit(32 << 20).read_to_vec() {
-            return Some(body);
-        }
-    }
-    None
+    let plan = OpenPlan::new(None, std::time::Duration::from_secs(25));
+    let mut r = request_hops(url, &plan).ok()?;
+    r.body_mut().with_config().limit(32 << 20).read_to_vec().ok()
 }
 
 #[cfg(test)]
@@ -1905,8 +2923,220 @@ mod range_prefetch_tests {
 }
 
 #[cfg(test)]
+mod hop_retry_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    struct Recorded {
+        path: String,
+        headers: String,
+    }
+
+    struct MockServer {
+        base: String,
+        requests: Arc<Mutex<Vec<Recorded>>>,
+        stop: Arc<AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for MockServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(addr) = self.base.strip_prefix("http://") {
+                let _ = TcpStream::connect(addr);
+            }
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    impl MockServer {
+        fn count(&self, path: &str) -> usize {
+            self.requests.lock().iter().filter(|r| r.path == path).count()
+        }
+    }
+
+    /// Local mock CDN. Handler returns raw response bytes, or `None` to close the
+    /// TCP connection without sending a reply (simulating a dropped hop).
+    fn start_server<F>(mut handler: F) -> MockServer
+    where
+        F: FnMut(&str, &str, &str) -> Option<Vec<u8>> + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let requests: Arc<Mutex<Vec<Recorded>>> = Arc::new(Mutex::new(Vec::new()));
+        let reqs2 = requests.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let thread_base = base.clone();
+        let handle = std::thread::spawn(move || {
+            while !stop2.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut socket, _)) => {
+                        socket.set_nonblocking(false).unwrap();
+                        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                        socket.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
+                        let mut reader = BufReader::new(socket.try_clone().unwrap());
+                        let mut head = String::new();
+                        loop {
+                            let mut line = String::new();
+                            match reader.read_line(&mut line) {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {
+                                    head.push_str(&line);
+                                    if line == "\r\n" || line == "\n" {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if head.trim().is_empty() {
+                            continue;
+                        }
+                        let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                        let lower = head.to_ascii_lowercase();
+                        let reply = handler(&path, &lower, &thread_base);
+                        reqs2.lock().push(Recorded { path, headers: lower });
+                        if let Some(bytes) = reply {
+                            let _ = socket.write_all(&bytes);
+                            let _ = socket.flush();
+                        }
+                        drop(socket);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        MockServer { base, requests, stop, handle: Some(handle) }
+    }
+
+    fn redirect(location: &str, code: &str) -> Vec<u8> {
+        format!("HTTP/1.1 {code}\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+    }
+
+    #[test]
+    fn per_hop_retry_passes_chain_without_repeating_passed_hops() {
+        let mut h1_calls = 0;
+        let server = start_server(move |path, _, base| match path {
+            "/h0" => Some(redirect("/h1", "302 Found")),
+            "/h1" => {
+                h1_calls += 1;
+                if h1_calls <= 3 {
+                    None // drop connection before any response bytes
+                } else {
+                    Some(redirect(&format!("{base}/h2"), "302 Found"))
+                }
+            }
+            "/h2" => Some(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello-chain".to_vec()),
+            _ => Some(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()),
+        });
+
+        let t0 = Instant::now();
+        let mut r = open_pass(&format!("{}/h0", server.base), None).expect("chain must succeed");
+        assert_eq!(r.status().as_u16(), 200);
+        let body = r.body_mut().with_config().limit(1024).read_to_string().unwrap();
+        assert_eq!(body, "hello-chain");
+        assert!(t0.elapsed() < Duration::from_secs(10), "took {:?}", t0.elapsed());
+
+        assert_eq!(server.count("/h0"), 1, "successful first hop must not be repeated");
+        assert_eq!(server.count("/h1"), 4, "second hop must be retried in place 3 times then succeed");
+        assert_eq!(server.count("/h2"), 1);
+    }
+
+    #[test]
+    fn status_403_is_not_retried() {
+        let server = start_server(|_, _, _| {
+            Some(b"HTTP/1.1 403 Forbidden\r\nServer: gvs 1.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec())
+        });
+        let t0 = Instant::now();
+        assert!(open_pass(&format!("{}/seg", server.base), None).is_none());
+        assert!(t0.elapsed() < Duration::from_secs(2), "took {:?}", t0.elapsed());
+        assert_eq!(server.requests.lock().len(), 1);
+    }
+
+    #[test]
+    fn status_400_is_not_retried() {
+        let server = start_server(|_, _, _| {
+            Some(b"HTTP/1.1 400 Bad Request\r\nServer: gvs 1.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec())
+        });
+        let t0 = Instant::now();
+        assert!(open_pass(&format!("{}/seg", server.base), None).is_none());
+        assert!(t0.elapsed() < Duration::from_secs(2), "took {:?}", t0.elapsed());
+        assert_eq!(server.requests.lock().len(), 1);
+    }
+
+    #[test]
+    fn range_and_host_are_preserved_across_redirect() {
+        let server = start_server(|path, _, base| match path {
+            "/r1" => Some(redirect(&format!("{base}/r2"), "307 Temporary Redirect")),
+            "/r2" => {
+                let body = vec![b'x'; 100];
+                let mut head = b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 100-199/500\r\nContent-Length: 100\r\nConnection: close\r\n\r\n".to_vec();
+                head.extend_from_slice(&body);
+                Some(head)
+            }
+            _ => None,
+        });
+        let authority = server.base.strip_prefix("http://").unwrap();
+        let r = open_pass(&format!("{}/r1", server.base), Some((100, Some(199)))).expect("206 expected");
+        assert_eq!(r.status().as_u16(), 206);
+
+        let reqs = server.requests.lock();
+        assert_eq!(reqs.len(), 2);
+        for rec in reqs.iter() {
+            assert!(rec.headers.contains("range: bytes=100-199\r\n"), "{}", rec.headers);
+            assert!(rec.headers.contains(&format!("host: {authority}\r\n")), "{}", rec.headers);
+            assert!(!rec.headers.contains("host: localhost"), "{}", rec.headers);
+        }
+    }
+
+    #[test]
+    fn redirect_loop_is_bounded() {
+        let server = start_server(|path, _, _| match path {
+            "/loop1" => Some(redirect("/loop2", "302 Found")),
+            _ => Some(redirect("/loop1", "302 Found")),
+        });
+        let t0 = Instant::now();
+        assert!(open_pass(&format!("{}/loop1", server.base), None).is_none());
+        assert!(t0.elapsed() < Duration::from_secs(10), "took {:?}", t0.elapsed());
+        assert_eq!(server.requests.lock().len(), 9, "initial request + max_redirects (8)");
+    }
+
+    #[test]
+    fn fetch_bytes_loads_playlist_with_redirect_and_hop_retries() {
+        let playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
+        let expected = playlist.to_string();
+        let mut pl_calls = 0;
+        let server = start_server(move |path, _, base| match path {
+            "/start.m3u8" => Some(redirect(&format!("{base}/media.m3u8"), "302 Found")),
+            "/media.m3u8" => {
+                pl_calls += 1;
+                if pl_calls <= 2 {
+                    None
+                } else {
+                    Some(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{expected}", expected.len()).into_bytes())
+                }
+            }
+            _ => None,
+        });
+        let bytes = fetch_bytes(&format!("{}/start.m3u8", server.base)).expect("playlist fetched");
+        assert_eq!(String::from_utf8(bytes).unwrap(), playlist);
+        assert_eq!(server.count("/start.m3u8"), 1);
+        assert_eq!(server.count("/media.m3u8"), 3);
+    }
+}
+
+#[cfg(test)]
 mod live_proxy_tests {
+    use super::*;
     use std::io::Read;
+    use std::time::{Duration, Instant};
 
     fn get(url: &str) -> (u16, usize) {
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
@@ -2033,5 +3263,543 @@ mod live_proxy_tests {
         assert!(reached >= paused_at + 45.0, "playback stopped at {reached:.1}s");
         assert_eq!(broken, 0, "the video broke after the pause, see {}", log.display());
         assert!(after > 45 * 20, "only {after} video frames in 45 s after resuming");
+    }
+
+    struct DpiTestSettings(Option<crate::store::Settings>);
+    impl DpiTestSettings {
+        fn enable_case() -> Self {
+            let prev = (*crate::store::settings_snapshot()).clone();
+            crate::store::update_settings(|s| {
+                s.dpi_bypass = true;
+                s.dpi_strategy = "case".into();
+                s.ipv4_only = true;
+                s.proxy.clear();
+            });
+            Self(Some(prev))
+        }
+    }
+    impl Drop for DpiTestSettings {
+        fn drop(&mut self) {
+            if let Some(prev) = self.0.take() {
+                crate::store::update_settings(|s| *s = prev.clone());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "live: DPI network, set ST_HLS_MASTER"]
+    fn live_local_proxy_serves_hls_segments() {
+        use std::io::Read as _;
+        let _settings = DpiTestSettings::enable_case();
+        let master = std::env::var("ST_HLS_MASTER").expect("ST_HLS_MASTER env");
+        let client = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(60)))
+            .build()
+            .new_agent();
+
+        let get_text = |url: &str, label: &str| -> (String, Duration) {
+            let t0 = Instant::now();
+            let mut r = client.get(url).call().unwrap_or_else(|e| panic!("{label} local fetch failed: {e:?} after {:?}", t0.elapsed()));
+            let status = r.status().as_u16();
+            let text = r.body_mut().with_config().limit(32 << 20).read_to_string().unwrap();
+            assert!(status < 400, "{label} status {status}");
+            (text, t0.elapsed())
+        };
+
+        let local_master = local_hls(&master, 1080, None);
+        let (master_text, master_dt) = get_text(&local_master, "master");
+        println!("[e2e-hls] local master fetched in {master_dt:?}: {} bytes", master_text.len());
+        let variant_local = master_text
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with("http://127.0.0.1") && !l.is_empty())
+            .expect("master has a rewritten variant URL")
+            .to_string();
+        let (variant_text, variant_dt) = get_text(&variant_local, "variant");
+        println!("[e2e-hls] local variant fetched in {variant_dt:?}: {} bytes", variant_text.len());
+
+        let init_url = variant_text.lines().find_map(|l| {
+            let t = l.trim();
+            if t.starts_with("#EXT-X-MAP:") {
+                let s = t.find("URI=\"")? + 5;
+                let e = t[s..].find('"')? + s;
+                Some(t[s..e].to_string())
+            } else {
+                None
+            }
+        });
+        if let Some(u) = init_url {
+            let t0 = Instant::now();
+            let r = client.get(&u).call().expect("init segment fetch");
+            assert!(r.status().as_u16() < 400, "init status {}", r.status());
+            let mut buf = Vec::new();
+            let mut rd = r.into_body().into_reader();
+            rd.read_to_end(&mut buf).unwrap();
+            println!("[e2e-hls] init segment: {} bytes in {:?}", buf.len(), t0.elapsed());
+            assert!(!buf.is_empty());
+        }
+
+        let seg_urls: Vec<String> = variant_text
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("http://127.0.0.1"))
+            .take(12)
+            .map(str::to_string)
+            .collect();
+        assert!(seg_urls.len() >= 2, "expected at least two segments, got {}", seg_urls.len());
+        let total_start = Instant::now();
+        let mut first_seg_dt = None;
+        let mut total_bytes = 0usize;
+        for (i, u) in seg_urls.iter().enumerate() {
+            let t0 = Instant::now();
+            let r = client.get(u).call().unwrap_or_else(|e| panic!("seg {i} local fetch failed: {e:?} after {:?}", t0.elapsed()));
+            let status = r.status().as_u16();
+            let mut buf = Vec::new();
+            let mut rd = r.into_body().into_reader();
+            rd.read_to_end(&mut buf).unwrap();
+            let dt = t0.elapsed();
+            total_bytes += buf.len();
+            first_seg_dt.get_or_insert(dt);
+            println!("[e2e-hls] seg {i}: status={status} bytes={} in {dt:?}", buf.len());
+            assert_eq!(status, 200, "seg {i} status");
+            assert!(buf.len() > 1000, "seg {i} too small: {}", buf.len());
+        }
+        println!(
+            "[e2e-hls] OK: {} segments, total {} bytes, total elapsed {:?}, first seg {:?}, first seg wall from start {:?}",
+            seg_urls.len(),
+            total_bytes,
+            total_start.elapsed(),
+            first_seg_dt.unwrap(),
+            master_dt + variant_dt + first_seg_dt.unwrap()
+        );
+    }
+
+    }
+
+#[cfg(test)]
+mod stream_and_hedge_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    fn http200(body: &[u8], mime: &str) -> Vec<u8> {
+        let mut v = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes();
+        v.extend_from_slice(body);
+        v
+    }
+
+    struct ConcurrentServer {
+        base: String,
+        stop: Arc<AtomicBool>,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Drop for ConcurrentServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(a) = self.base.strip_prefix("http://") {
+                let _ = TcpStream::connect(a);
+            }
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    /// Concurrent local mock: every accepted connection is served on its own
+    /// thread so a hanging/slow request never blocks parallel hedge or cache tests.
+    fn start_concurrent_server<F>(handler: F) -> ConcurrentServer
+    where
+        F: Fn(&str, &str) -> Option<Vec<u8>> + Send + Sync + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let h = Arc::new(handler);
+        let handle = std::thread::spawn(move || {
+            while !stop2.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut sock, _)) => {
+                        let h = h.clone();
+                        let stop_conn = stop2.clone();
+                        std::thread::spawn(move || {
+                            sock.set_nonblocking(false).unwrap();
+                            sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                            sock.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                            let mut reader = BufReader::new(sock.try_clone().unwrap());
+                            let mut head = String::new();
+                            loop {
+                                let mut line = String::new();
+                                match reader.read_line(&mut line) {
+                                    Ok(0) | Err(_) => return,
+                                    Ok(_) => {
+                                        head.push_str(&line);
+                                        if line == "\r\n" || line == "\n" { break; }
+                                    }
+                                }
+                            }
+                            if head.trim().is_empty() || stop_conn.load(Ordering::SeqCst) { return; }
+                            let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                            let lower = head.to_ascii_lowercase();
+                            if let Some(bytes) = h(&path, &lower) {
+                                let _ = sock.write_all(&bytes);
+                                let _ = sock.flush();
+                            }
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                    Err(_) => break,
+                }
+            }
+        });
+        ConcurrentServer { base, stop, handle: Some(handle) }
+    }
+
+    fn hedge_plan(hedge_ms: u64, budget_ms: u64, max_attempts: u32) -> OpenPlan {
+        OpenPlan {
+            range: None,
+            max_redirects: 2,
+            hop_attempts: max_attempts,
+            budget: Duration::from_millis(budget_ms),
+            hedge_delay: Duration::from_millis(hedge_ms),
+        }
+    }
+
+    #[test]
+    fn hedging_faster_second_attempt_wins_over_slow_first() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = calls.clone();
+        let server = start_concurrent_server(move |_, _| {
+            let n = c2.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                std::thread::sleep(Duration::from_millis(900));
+                Some(http200(b"slow-first", "text/plain"))
+            } else {
+                Some(http200(b"fast-second", "text/plain"))
+            }
+        });
+        let url = format!("{}/h", server.base);
+        let t0 = Instant::now();
+        let mut r = request_hops(&url, &hedge_plan(50, 4000, 20)).unwrap_or_else(|_| panic!("hedged request should succeed"));
+        let elapsed = t0.elapsed();
+        let body = r.body_mut().with_config().limit(1024).read_to_string().unwrap();
+        assert_eq!(body, "fast-second");
+        assert!(elapsed < Duration::from_millis(700), "hedge took too long: {elapsed:?}");
+        assert!(calls.load(Ordering::SeqCst) >= 2, "second attempt was not launched");
+    }
+
+    #[test]
+    fn hedging_does_not_duplicate_fast_responses() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = calls.clone();
+        let server = start_concurrent_server(move |_, _| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            Some(http200(b"fast", "text/plain"))
+        });
+        let url = format!("{}/fast", server.base);
+        let r = request_hops(&url, &hedge_plan(150, 2000, 10)).unwrap_or_else(|_| panic!("fast request failed"));
+        assert_eq!(r.status().as_u16(), 200);
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "fast answer must not spawn duplicate requests");
+    }
+
+    #[test]
+    fn hedging_stops_launching_at_budget_when_all_stall() {
+        let server = start_concurrent_server(|_, _| {
+            std::thread::sleep(Duration::from_millis(3000));
+            Some(http200(b"late", "text/plain"))
+        });
+        let url = format!("{}/stall", server.base);
+        let t0 = Instant::now();
+        let res = request_hops(&url, &hedge_plan(40, 500, 50));
+        let elapsed = t0.elapsed();
+        assert!(matches!(res, Err(HopFailure::Transport(_))), "expected transport failure on budget");
+        assert!(elapsed < Duration::from_millis(1200), "budget was not respected: {elapsed:?}");
+    }
+
+    fn call_stream(url: &str) -> (u16, Vec<u8>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let u = url.to_owned();
+        let h = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            sock.set_write_timeout(Some(Duration::from_secs(15))).unwrap();
+            serve_streaming_segment(&mut sock, &u)
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        let _ = h.join();
+        let sep = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("HTTP headers") + 4;
+        let head = String::from_utf8_lossy(&raw[..sep]).into_owned();
+        let status = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        (status, raw[sep..].to_vec(), head)
+    }
+
+    fn remove_test_slot(url: &str) {
+        let mut cache = SEG_CACHE.lock();
+        if let Some(s) = cache.slots.remove(url) {
+            let n = s.ready_len.load(Ordering::Relaxed);
+            cache.total_bytes = cache.total_bytes.saturating_sub(n);
+        }
+    }
+
+    static CACHE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn stream_slot_serves_complete_bytes_and_second_hit_skips_network() {
+        let _g = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let body: Vec<u8> = (0..180_000).map(|i| ((i * 31) % 251) as u8).collect();
+        let expected = body.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = calls.clone();
+        let server = start_concurrent_server(move |_, _| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            Some(http200(&body, "video/mp2t"))
+        });
+        let url = format!("{}/seg-one.ts", server.base);
+        remove_test_slot(&url);
+
+        let (st1, got1, head1) = call_stream(&url);
+        assert_eq!(st1, 200);
+        assert_eq!(got1, expected);
+        assert!(head1.to_ascii_lowercase().contains("content-length: 180000"), "{head1}");
+
+        let (st2, got2, _) = call_stream(&url);
+        assert_eq!(st2, 200);
+        assert_eq!(got2, expected);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "cached segment must not hit upstream again");
+        remove_test_slot(&url);
+    }
+
+    #[test]
+    fn concurrent_readers_share_one_upstream_download() {
+        let _g = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let body: Vec<u8> = (0..120_000).map(|i| ((i * 17) % 253) as u8).collect();
+        let expected = body.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = calls.clone();
+        let server = start_concurrent_server(move |_, _| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(120));
+            Some(http200(&body, "video/mp2t"))
+        });
+        let url = format!("{}/shared.ts", server.base);
+        remove_test_slot(&url);
+
+        let results = std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..4).map(|_| sc.spawn(|| call_stream(&url))).collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>()
+        });
+        for (st, got, _) in results {
+            assert_eq!(st, 200);
+            assert_eq!(got, expected);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "concurrent readers must share a single slot download");
+        remove_test_slot(&url);
+    }
+
+    #[test]
+    fn slot_resumes_across_ignored_range_and_truncated_prefixes() {
+        let _g = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let full: Vec<u8> = (0..120_000).map(|i| ((i * 13) % 249) as u8).collect();
+        let expected = full.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = calls.clone();
+        let server = start_concurrent_server(move |_, headers| {
+            let n = c2.fetch_add(1, Ordering::SeqCst);
+            match n {
+                0 => {
+                    // Initial response truncates at 40 KiB.
+                    let mut v = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 120000\r\nConnection: close\r\n\r\n".to_vec();
+                    v.extend_from_slice(&full[..40_960]);
+                    Some(v)
+                }
+                1 => {
+                    // Server ignores Range (sends 200 full) and cuts mid-prefix skip.
+                    let mut v = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 120000\r\nConnection: close\r\n\r\n".to_vec();
+                    v.extend_from_slice(&full[..20_000]);
+                    Some(v)
+                }
+                2 => {
+                    // Range resume honored partially, then cuts mid-body again.
+                    assert!(headers.contains("range: bytes="), "expected Range header, got {headers}");
+                    let start = headers.split("range: bytes=").nth(1).and_then(|r| r.split('-').next())
+                        .and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                    let tail = &full[start..];
+                    let mut v = format!("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/120000\r\nConnection: close\r\n\r\n",
+                        tail.len(), start, full.len() - 1).into_bytes();
+                    let cut = (tail.len() / 2).max(1024);
+                    v.extend_from_slice(&tail[..cut]);
+                    Some(v)
+                }
+                _ => {
+                    let start = headers.split("range: bytes=").nth(1).and_then(|r| r.split('-').next())
+                        .and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                    let tail = &full[start..];
+                    let mut v = format!("HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/120000\r\nConnection: close\r\n\r\n",
+                        tail.len(), start, full.len() - 1).into_bytes();
+                    v.extend_from_slice(tail);
+                    Some(v)
+                }
+            }
+        });
+        let url = format!("{}/resilient.ts", server.base);
+        remove_test_slot(&url);
+        let (st, got, _) = call_stream(&url);
+        assert_eq!(st, 200);
+        assert_eq!(got, expected, "slot must recover full body across repeated mid-body/prefix failures");
+        assert!(calls.load(Ordering::SeqCst) >= 4);
+        remove_test_slot(&url);
+    }
+
+    #[test]
+    fn truncated_body_is_not_cached_as_complete_and_recovers() {
+        let _g = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let full: Vec<u8> = (0..20_000).map(|i| (i % 251) as u8).collect();
+        let expected = full.clone();
+        let body_for_server = full.clone();
+        let good = Arc::new(AtomicBool::new(false));
+        let g2 = good.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = calls.clone();
+        let server = start_concurrent_server(move |_, _| {
+            c2.fetch_add(1, Ordering::SeqCst);
+            if g2.load(Ordering::SeqCst) {
+                Some(http200(&body_for_server, "video/mp2t"))
+            } else {
+                let mut v = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 20000\r\nConnection: close\r\n\r\n".to_vec();
+                v.extend_from_slice(&body_for_server[..300]);
+                Some(v)
+            }
+        });
+        let url = format!("{}/flaky.ts", server.base);
+        remove_test_slot(&url);
+
+        let (_, got_bad, _) = call_stream(&url);
+        assert!(got_bad.len() < 20_000, "truncated body must not be padded/faked");
+        {
+            let cache = SEG_CACHE.lock();
+            assert!(cache.slots.get(&url).map(|s| !s.complete_flag.load(Ordering::Relaxed)).unwrap_or(true),
+                "incomplete slot must not remain cached as complete");
+        }
+
+        good.store(true, Ordering::SeqCst);
+        let (st_ok, got_ok, _) = call_stream(&url);
+        assert_eq!(st_ok, 200);
+        assert_eq!(got_ok, expected);
+        let after_good = calls.load(Ordering::SeqCst);
+        let (_, got_cached, _) = call_stream(&url);
+        assert_eq!(got_cached, expected);
+        assert_eq!(calls.load(Ordering::SeqCst), after_good, "recovered complete segment should be cached");
+        remove_test_slot(&url);
+    }
+
+    #[test]
+    fn epoch_bump_cancels_unread_background_download_and_frees_permit() {
+        let _g = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let srv = std::thread::spawn(move || {
+            while !stop2.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut sock, _)) => {
+                        std::thread::spawn(move || {
+                            let mut buf = [0u8; 4096];
+                            let _ = std::io::Read::read(&mut sock, &mut buf);
+                            let head = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4000000\r\nConnection: close\r\n\r\n";
+                            if sock.write_all(head).is_err() { return; }
+                            let chunk = [7u8; 16 * 1024];
+                            for _ in 0..120 {
+                                if sock.write_all(&chunk).is_err() { return; }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let baseline_bg = SEG_CACHE.lock().bg_active;
+        let url = format!("http://{addr}/old-pos.ts");
+        remove_test_slot(&url);
+        let slot = get_or_spawn_slot(&url, true).expect("background slot spawned");
+        let mut saw_body = false;
+        for _ in 0..300 {
+            if slot.state.lock().data.len() > 0 { saw_body = true; break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_body, "background download did not start streaming body");
+        assert!(slot.state.lock().bg_only, "slot should still be background-only with no readers");
+
+        SEG_EPOCH.fetch_add(1, Ordering::SeqCst);
+        let mut cancelled = false;
+        for _ in 0..300 {
+            let gone_from_map = SEG_CACHE.lock().slots.get(&url).is_none();
+            if slot.failed_flag.load(Ordering::Relaxed) && gone_from_map {
+                cancelled = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cancelled, "stale background task was not aborted and removed");
+
+        let mut permit_released = false;
+        for _ in 0..200 {
+            if SEG_CACHE.lock().bg_active <= baseline_bg { permit_released = true; break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(permit_released, "background permit was leaked");
+
+        stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(addr);
+        let _ = srv.join();
+    }
+
+    #[test]
+    fn progressive_window_delivers_exact_bytes_when_chunks_finish_out_of_order() {
+        let total = FIRST_CHUNK + 2 * CHUNK;
+        let server = start_concurrent_server(move |path, lower| {
+            if path != "/data" { return None; }
+            let spec = lower.split("bytes=").nth(1).and_then(|r| r.split_whitespace().next()).unwrap_or("0-");
+            let (a, b) = spec.split_once('-').unwrap_or(("0", ""));
+            let start: u64 = a.parse().unwrap_or(0);
+            let end: u64 = b.parse().ok().map(|v: u64| v.min(total - 1)).unwrap_or(total - 1);
+            if start == FIRST_CHUNK {
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            let len = end - start + 1;
+            let body: Vec<u8> = (start..=end).map(|p| (p.wrapping_mul(31) % 251) as u8).collect();
+            let mut head = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n").into_bytes();
+            head.extend_from_slice(&body);
+            Some(head)
+        });
+        let proxy = proxy().unwrap();
+        let url = format!("{}/data", server.base);
+        let id = register(proxy, &url, Some(total), "application/octet-stream");
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        write!(client, "GET /{}/s/{id} HTTP/1.1\r\nHost: localhost\r\n\r\n", proxy.token).unwrap();
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).unwrap();
+        let sep = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let head = String::from_utf8_lossy(&raw[..sep]).to_ascii_lowercase();
+        assert!(raw.starts_with(b"HTTP/1.1 200"), "{head}");
+        assert!(head.contains(&format!("content-length: {total}")), "{head}");
+        let body = &raw[sep..];
+        assert_eq!(body.len() as u64, total, "wrong total byte count from window");
+        for (i, b) in body.iter().enumerate() {
+            assert_eq!(*b, ((i as u64).wrapping_mul(31) % 251) as u8, "byte mismatch at offset {i}");
+        }
     }
 }
