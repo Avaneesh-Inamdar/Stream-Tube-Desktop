@@ -1699,13 +1699,18 @@ fn parse_comments(r: &Value) -> CommentPage {
                     .and_then(Value::as_str)
                     .map(|s| s.contains("HEARTED") && !s.contains("UNHEARTED"))
                     .unwrap_or(false);
-                let liked = state.and_then(|s| s.get("likeState")).and_then(Value::as_str) == Some("TOOLBAR_LIKE_STATE_LIKED");
+                let like_state = state.and_then(|s| s.get("likeState")).and_then(Value::as_str);
+                let liked = like_state == Some("TOOLBAR_LIKE_STATE_LIKED");
+                let disliked = like_state == Some("TOOLBAR_LIKE_STATE_DISLIKED");
                 let surface = vm.get("toolbarSurfaceKey").and_then(Value::as_str).and_then(|key| toolbar_surfaces.get(key));
                 let actions = CommentActions {
                     like: reaction_actions(surface.and_then(|s| s.get("likeCommand"))),
                     unlike: reaction_actions(surface.and_then(|s| s.get("unlikeCommand"))),
+                    dislike: reaction_actions(surface.and_then(|s| s.get("dislikeCommand"))),
+                    undislike: reaction_actions(surface.and_then(|s| s.get("undislikeCommand"))),
                     reply: surface.and_then(|s| s.get("replyCommand")).and_then(reply_params),
                     liked,
+                    disliked,
                     unliked_count: s(&toolbar, "/likeCountNotliked").unwrap_or_default().trim().to_string(),
                     liked_count: s(&toolbar, "/likeCountLiked").unwrap_or_default().trim().to_string(),
                 };
@@ -1794,6 +1799,8 @@ mod tests {
                 { "entityKey": "actions", "payload": { "engagementToolbarSurfaceEntityPayload": {
                     "likeCommand": { "performCommentActionEndpoint": { "action": "like" } },
                     "unlikeCommand": { "performCommentActionEndpoint": { "actions": ["unlike"] } },
+                    "dislikeCommand": { "performCommentActionEndpoint": { "action": "dislike" } },
+                    "undislikeCommand": { "performCommentActionEndpoint": { "actions": ["undislike"] } },
                     "replyCommand": { "openPopupAction": { "popup": { "commentReplyDialogRenderer": {
                         "replyButton": { "buttonRenderer": { "serviceEndpoint": {
                             "createCommentEndpoint": { "createCommentParams": "reply" }
@@ -1808,8 +1815,11 @@ mod tests {
         assert_eq!(comment.id, "id");
         assert_eq!(comment.likes, "2");
         assert!(comment.actions.liked);
+        assert!(!comment.actions.disliked);
         assert_eq!(comment.actions.like, ["like"]);
         assert_eq!(comment.actions.unlike, ["unlike"]);
+        assert_eq!(comment.actions.dislike, ["dislike"]);
+        assert_eq!(comment.actions.undislike, ["undislike"]);
         assert_eq!(comment.actions.reply.as_deref(), Some("reply"));
         assert!(page.account.is_none());
         // youtube.com's reply dialog: its button creates a reply, not a comment

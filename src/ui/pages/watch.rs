@@ -1216,7 +1216,46 @@ impl WatchPage {
                 if result.is_ok() && crate::api::web::is_current_session(&account) {
                     let update = |c: &mut Comment| {
                         c.actions.liked = liked;
+                        if liked {
+                            c.actions.disliked = false;
+                        }
                         c.likes = if liked { &c.actions.liked_count } else { &c.actions.unliked_count }.clone();
+                    };
+                    if let Some(Load::Ready(page)) = this.comments.as_mut() {
+                        Arc::make_mut(page).comments.iter_mut().filter(|c| c.id == id).for_each(update);
+                    }
+                    for replies in this.replies.values_mut() {
+                        if let Load::Ready((list, _)) = replies {
+                            list.iter_mut().filter(|c| c.id == id).for_each(update);
+                        }
+                    }
+                } else if result.is_err() {
+                    toast(cx, translate("Couldn't update the reaction"));
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    fn toggle_comment_dislike(&mut self, comment: Comment, cx: &mut Context<Self>) {
+        let Some(account) = self.comment_account() else { return; };
+        let id = comment.id;
+        let disliked = !comment.actions.disliked;
+        let actions = if disliked { comment.actions.dislike } else { comment.actions.undislike };
+        if actions.is_empty() || !self.sending_reactions.insert(id.clone()) { return; }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let connection = account.clone();
+            let result = blocking(move || innertube::react_to_comment(&connection, &actions)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending_reactions.remove(&id);
+                if result.is_ok() && crate::api::web::is_current_session(&account) {
+                    let update = |c: &mut Comment| {
+                        c.actions.disliked = disliked;
+                        if disliked {
+                            c.actions.liked = false;
+                            c.likes = c.actions.unliked_count.clone();
+                        }
                     };
                     if let Some(Load::Ready(page)) = this.comments.as_mut() {
                         Arc::make_mut(page).comments.iter_mut().filter(|c| c.id == id).for_each(update);
@@ -1321,12 +1360,22 @@ impl WatchPage {
                                 let comment = c.clone();
                                 div().id(SharedString::from(format!("comment-like-{}", c.id)))
                                     .flex().items_center().gap_1().p_1().rounded_md()
-                                    .child(icon("thumbs-up").size_4().text_color(if c.actions.liked { p.link } else { p.text2 }))
+                                    .child(icon(if c.actions.liked { "thumbs-up-fill" } else { "thumbs-up" }).size_4().text_color(if c.actions.liked { p.link } else { p.text2 }))
                                     .child(c.likes.clone())
                                     .when(can_react, |button| button.cursor_pointer().hover(move |s| s.bg(p.hover))
                                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_comment_like(comment.clone(), cx))))
                             })
-                            .child(icon("thumbs-down").size_4().text_color(p.text2))
+                            .child({
+                                let can_dislike = self.comment_account().is_some()
+                                    && !self.sending_reactions.contains(&c.id)
+                                    && !(if c.actions.disliked { &c.actions.undislike } else { &c.actions.dislike }).is_empty();
+                                let comment = c.clone();
+                                div().id(SharedString::from(format!("comment-dislike-{}", c.id)))
+                                    .flex().items_center().p_1().rounded_md()
+                                    .child(icon(if c.actions.disliked { "thumbs-down-fill" } else { "thumbs-down" }).size_4().text_color(if c.actions.disliked { p.link } else { p.text2 }))
+                                    .when(can_dislike, |button| button.cursor_pointer().hover(move |s| s.bg(p.hover))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_comment_dislike(comment.clone(), cx))))
+                            })
                             .when_some(c.actions.reply.clone().filter(|_| self.comment_account().is_some()), |d, params| {
                                 let id = c.id.clone();
                                 d.child(pill(SharedString::from(format!("comment-reply-{}", id)), None, "Reply", cx)
