@@ -12,11 +12,9 @@ use std::rc::Rc;
 use futures::channel::oneshot;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
-/// Web images are decoded to at most this many pixels (854x480), keeping their
-/// shape: cards get 1280x720 thumbnails but draw them about 350 px wide, so
-/// decoding them whole took 3.7 MB each (and as much again on the GPU). Wide
-/// channel banners still come out about 1570 px wide.
-const MAX_PIXELS: u64 = 854 * 480;
+/// Web images are decoded to at most this many pixels (640x360) for low RAM/VRAM
+/// usage while staying crisp on desktop video cards (~44% less memory than 854x480).
+const MAX_PIXELS: u64 = 640 * 360;
 
 type LoadResult = Result<Arc<RenderImage>, ImageCacheError>;
 
@@ -97,7 +95,7 @@ async fn fetch_in_background(url: String) -> anyhow::Result<Arc<RenderImage>> {
     let queue = QUEUE.get_or_init(|| {
         let (sender, receiver) = mpsc::channel::<ImageRequest>();
         let receiver = Arc::new(Mutex::new(receiver));
-        for _ in 0..8 {
+        for _ in 0..4 {
             let receiver = receiver.clone();
             std::thread::spawn(move || loop {
                 let job = receiver.lock().unwrap().recv();
@@ -139,8 +137,8 @@ fn fetch_decode(url: &str) -> anyhow::Result<Arc<RenderImage>> {
 /// off after this many frames, and shrunk further to fit a memory budget, so one
 /// GIF can't take much memory.
 const ANIM_MAX: u32 = 240;
-const ANIM_FRAMES: usize = 150;
-const ANIM_BUDGET: f32 = 6.0 * 1024.0 * 1024.0;
+const ANIM_FRAMES: usize = 90;
+const ANIM_BUDGET: f32 = 3.0 * 1024.0 * 1024.0;
 
 /// Every frame of an animated GIF or WebP (BGRA, scaled down), or None for a still image.
 fn animated(bytes: &[u8]) -> Option<smallvec::SmallVec<[image::Frame; 1]>> {
@@ -192,7 +190,7 @@ fn animated(bytes: &[u8]) -> Option<smallvec::SmallVec<[image::Frame; 1]>> {
 }
 
 /// Decoded images above this are freed, least recently shown first.
-const BUDGET_BYTES: usize = 48 * 1024 * 1024;
+const BUDGET_BYTES: usize = 20 * 1024 * 1024;
 
 /// On the current page, an image last drawn this long before the newest draw has
 /// scrolled off screen (everything on screen is drawn in the same frame).
@@ -380,6 +378,22 @@ impl LruImageCache {
     }
 }
 
+/// Ask Windows to release freed/idle pages from the working set back to standby RAM.
+#[cfg(windows)]
+pub fn trim_working_set() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSize(h_process: isize, min_size: usize, max_size: usize) -> i32;
+    }
+    unsafe {
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn trim_working_set() {}
+
 /// Called when the user navigates: images drawn from now on belong to the new page.
 /// A moment later (once the new page has drawn), images over budget are freed and
 /// the pages kept for Back/Forward are told to redraw, so they reload what they need.
@@ -387,11 +401,12 @@ pub fn on_navigate(cx: &mut App) {
     let Some(images) = cx.try_global::<Images>().map(|i| i.0.clone()) else { return };
     images.update(cx, |c, _| c.gen_ += 1);
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+        cx.background_executor().timer(std::time::Duration::from_millis(800)).await;
         let _ = cx.update(|cx| {
             let freed = images.update(cx, |c, cx| c.trim(cx));
             if freed {
                 crate::ui::app::refresh_all_pages(cx);
+                trim_working_set();
             }
         });
     })

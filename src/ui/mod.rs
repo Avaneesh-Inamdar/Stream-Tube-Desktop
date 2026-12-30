@@ -509,17 +509,31 @@ pub fn logo(size: Pixels) -> Img {
     img(SharedString::from(format!("brand/logo-{accent:06x}.svg"))).size(size).flex_none()
 }
 
-/// "Stream Tube" wordmark next to the logo.
+/// "Premium" wordmark with region superscript next to the logo.
 pub fn wordmark(cx: &App) -> Div {
     let p = pal(cx);
+    let region = crate::store::settings_snapshot().region.trim().to_ascii_uppercase();
     div()
         .flex()
-        .items_baseline()
-        .gap(px(5.))
-        .text_lg()
-        .font_weight(FontWeight::BOLD)
-        .child(div().text_color(p.text).child("Stream"))
-        .child(div().text_color(p.accent).child("Tube"))
+        .items_start()
+        .gap(px(3.))
+        .child(
+            div()
+                .text_lg()
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.text)
+                .child("Premium"),
+        )
+        .when(!region.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text2)
+                    .mt(px(1.))
+                    .child(region),
+            )
+        })
 }
 
 #[cfg(test)]

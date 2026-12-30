@@ -1,10 +1,9 @@
-"""Generates the app icon in every accent colour.
+"""Generates the app icon in every accent colour (Option A Premium play badge).
 
     python tools/accent_icons.py
 
-Writes assets/accent/<rrggbb>.ico (Windows: window, taskbar, shortcuts) and
-assets/accent/<rrggbb>.png (Linux menu icon). The gradient
-math matches `accent_stops` in src/ui/mod.rs, so the in-app logo looks the same.
+Writes assets/accent/<rrggbb>.ico, assets/accent/<rrggbb>.png,
+assets/streamtube.ico, and assets/logo.png.
 """
 import colorsys
 import os
@@ -12,7 +11,9 @@ from PIL import Image, ImageDraw
 
 ACCENTS = [0xFF0033, 0xF0307E, 0xAB47BC, 0x3EA6FF, 0x00BFA5, 0x2BA640, 0xFFA000]
 BRAND = 0xF0307E
-OUT = os.path.join(os.path.dirname(__file__), "..", "assets", "accent")
+RED_PRIMARY = 0xFF0033
+ASSETS = os.path.join(os.path.dirname(__file__), "..", "assets")
+OUT = os.path.join(ASSETS, "accent")
 S = 1024  # drawn large, scaled down for smooth edges
 
 
@@ -31,6 +32,8 @@ def hsl_shift(c, dh, sk, lk):
 
 
 def stops(accent):
+    if accent == RED_PRIMARY:
+        return [rgb(0xFF103A), rgb(0xEB002A), rgb(0xC30022)]
     if accent == BRAND:
         return [rgb(0xFF5A5F), rgb(0xF0307E), rgb(0x7A3CF5)]
     return [hsl_shift(accent, -12, 1.0, 1.18), rgb(accent), hsl_shift(accent, 32, 0.95, 0.72)]
@@ -40,61 +43,52 @@ def lerp(a, b, t):
     return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
-def gradient(st):
-    # diagonal gradient, top-left to bottom-right, through three stops
-    img = Image.new("RGB", (S, S))
-    px = img.load()
-    for y in range(S):
-        for x in range(S):
-            t = (x + y) / (2 * (S - 1))
-            px[x, y] = lerp(st[0], st[1], t * 2) if t < 0.5 else lerp(st[1], st[2], (t - 0.5) * 2)
-    return img
+def rounded_tri(draw, pts, radius, fill):
+    draw.polygon(pts, fill=fill)
+    w = int(radius * 2)
+    for i in range(3):
+        draw.line([pts[i], pts[(i + 1) % 3]], fill=fill, width=w)
+    for x, y in pts:
+        draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=fill)
 
 
 def logo(accent):
-    k = S / 64
-    base = gradient(stops(accent))
+    k = S / 64.0
+    x0, y0, x1, y1 = 2 * k, 11 * k, 62 * k, 53 * k
+    rad = 13 * k
+    st = stops(accent)
+
+    grad = Image.new("RGB", (S, S))
+    px = grad.load()
+    for y in range(S):
+        t = max(0.0, min(1.0, (y - y0) / (y1 - y0)))
+        col = lerp(st[0], st[1], t * 2) if t < 0.5 else lerp(st[1], st[2], (t - 0.5) * 2)
+        for x in range(S):
+            px[x, y] = col
+
     mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([2 * k, 2 * k, 62 * k, 62 * k], radius=17 * k, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle([x0, y0, x1, y1], radius=rad, fill=255)
     out = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    out.paste(base, (0, 0), mask)
-    # gloss on the upper half
-    gloss = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(gloss)
-    for y in range(int(2 * k), int(32 * k)):
-        a = int(255 * 0.28 * (1 - (y - 2 * k) / (30 * k)))
-        gd.line([(0, y), (S, y)], fill=(255, 255, 255, a))
-    gmask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(gmask).rounded_rectangle([2 * k, 2 * k, 62 * k, 62 * k], radius=17 * k, fill=255)
-    out.alpha_composite(Image.composite(gloss, Image.new("RGBA", (S, S), (0, 0, 0, 0)), gmask))
+    out.paste(grad, (0, 0), mask)
+
     d = ImageDraw.Draw(out)
-    w = int(3.6 * k)
-    for (x1, x2, y, op) in [(11, 21, 24, 0.65), (8, 22, 32, 0.9), (11, 21, 40, 0.65)]:
-        layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-        ld = ImageDraw.Draw(layer)
-        ld.line([(x1 * k, y * k), (x2 * k, y * k)], fill=(255, 255, 255, int(255 * op)), width=w)
-        r = w / 2
-        for cx in (x1 * k, x2 * k):
-            ld.ellipse([cx - r, y * k - r, cx + r, y * k + r], fill=(255, 255, 255, int(255 * op)))
-        out.alpha_composite(layer)
-    tri = [(29 * k, 19.5 * k), (48.5 * k, 32 * k), (29 * k, 44.5 * k)]
-    d.polygon(tri, fill=(255, 255, 255, 255))
-    d.line(tri + [tri[0]], fill=(255, 255, 255, 255), width=int(5 * k), joint="curve")
-    for (x, y) in tri:
-        r = 2.5 * k
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, 255))
+    tri = [(26 * k, 22.5 * k), (43 * k, 32 * k), (26 * k, 41.5 * k)]
+    rounded_tri(d, tri, 2.0 * k, (255, 255, 255, 255))
     return out
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    ico_sizes = [(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48), (64, 64), (128, 128), (256, 256)]
     for a in ACCENTS:
         img = logo(a)
         name = f"{a:06x}"
-        img.resize((256, 256), Image.LANCZOS).save(os.path.join(OUT, name + ".png"))
-        img.resize((256, 256), Image.LANCZOS).save(
-            os.path.join(OUT, name + ".ico"), sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48), (64, 64), (128, 128), (256, 256)]
-        )
+        resized = img.resize((256, 256), Image.LANCZOS)
+        resized.save(os.path.join(OUT, name + ".png"))
+        resized.save(os.path.join(OUT, name + ".ico"), sizes=ico_sizes)
+        if a == RED_PRIMARY:
+            resized.save(os.path.join(ASSETS, "logo.png"))
+            resized.save(os.path.join(ASSETS, "streamtube.ico"), sizes=ico_sizes)
         print("wrote", name)
 
 

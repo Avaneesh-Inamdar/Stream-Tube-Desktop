@@ -1,0 +1,287 @@
+name: Premium Tube Sync & Release
+
+on:
+  schedule:
+    # Daily at 03:00 UTC (10:00 AM Vietnam time)
+    - cron: "0 3 * * *"
+  push:
+    branches: [premium-vn]
+    paths:
+      - "src/**"
+      - "assets/**"
+      - "installer/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/premium-sync.yml"
+  workflow_dispatch:
+    inputs:
+      force_release:
+        description: "Build and publish a new release even if upstream has not changed"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: premium-sync
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.sync.outputs.should_build }}
+      tag: ${{ steps.sync.outputs.tag }}
+      version: ${{ steps.sync.outputs.version }}
+      upstream_tag: ${{ steps.sync.outputs.upstream_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: premium-vn
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync upstream and compute version
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          set -euo pipefail
+
+          # Ignore auto-generated release commits pushed by this workflow
+          last_msg=$(git log -1 --pretty=%s)
+          if [ "$EVENT_NAME" = "push" ] && [[ "$last_msg" == "chore(premium): release "* ]]; then
+            echo "Skipping push from automated release commit."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop.git 2>/dev/null || true
+          git fetch upstream --tags --prune
+
+          # Latest non-android upstream release tag (e.g. v1.2.5)
+          upstream_tag=$(git tag -l 'v[0-9]*' --sort=-v:refname | grep -v -- '-p\.' | head -n1)
+          echo "Latest upstream tag: $upstream_tag"
+
+          merged_new=false
+          if [ -n "$upstream_tag" ] && ! git merge-base --is-ancestor "$upstream_tag" HEAD; then
+            echo "Merging new upstream release $upstream_tag into premium-vn..."
+            if ! git merge --no-edit "$upstream_tag"; then
+              conflicts=$(git diff --name-only --diff-filter=U)
+              other=$(echo "$conflicts" | grep -Ev '^(Cargo\.toml|Cargo\.lock)$' || true)
+              if [ -z "$other" ] && [ -n "$conflicts" ]; then
+                echo "Auto-resolving version-only conflict in Cargo.toml / Cargo.lock..."
+                git checkout --theirs -- Cargo.toml Cargo.lock
+                git add Cargo.toml Cargo.lock
+                git commit --no-edit
+              else
+                echo "::error::Merge conflict while syncing $upstream_tag in: $conflicts"
+                exit 1
+              fi
+            fi
+            merged_new=true
+          fi
+
+          # Determine base version (strip any -p.N suffix)
+          raw_ver=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          base_ver="${raw_ver%%-p.*}"
+          if [ "$merged_new" = "true" ] && [ -n "$upstream_tag" ]; then
+            base_ver="${upstream_tag#v}"
+          fi
+
+          # Check existing releases for this base version
+          existing=$(gh release list --limit 50 --json tagName --jq '.[].tagName' | grep -E "^v${base_ver}-p\.[0-9]+$" || true)
+          max_n=0
+          for t in $existing; do
+            n="${t##*-p.}"
+            if [ "$n" -gt "$max_n" ]; then
+              max_n="$n"
+            fi
+          done
+
+          should_build=false
+          if [ "$merged_new" = "true" ] || [ "$EVENT_NAME" = "push" ] || [ "$FORCE_RELEASE" = "true" ] || [ "$max_n" -eq 0 ]; then
+            should_build=true
+          fi
+
+          if [ "$should_build" != "true" ]; then
+            echo "Already up to date with upstream ($upstream_tag) and release v${base_ver}-p.${max_n} exists."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          next_n=$((max_n + 1))
+          next_ver="${base_ver}-p.${next_n}"
+          next_tag="v${next_ver}"
+
+          # Update version in Cargo.toml and Cargo.lock (keep --locked valid)
+          python3 - "$next_ver" <<'PY'
+          import re, sys
+          ver = sys.argv[1]
+          with open("Cargo.toml", "r", encoding="utf-8") as f:
+              t = f.read()
+          t2 = re.sub(r'^(version\s*=\s*")[^"]+(")', rf'\g<1>{ver}\2', t, count=1, flags=re.M)
+          with open("Cargo.toml", "w", encoding="utf-8") as f:
+              f.write(t2)
+          with open("Cargo.lock", "r", encoding="utf-8") as f:
+              l = f.read()
+          l2 = re.sub(r'(name = "streamtube"\r?\nversion = ")[^"]+(")', rf'\g<1>{ver}\2', l, count=1)
+          with open("Cargo.lock", "w", encoding="utf-8") as f:
+              f.write(l2)
+          PY
+
+          if ! git diff --quiet || [ "$merged_new" = "true" ]; then
+            git add Cargo.toml Cargo.lock
+            git commit -m "chore(premium): release ${next_tag}" || true
+            git push origin HEAD:premium-vn
+          fi
+
+          git tag -f "$next_tag"
+          git push origin "$next_tag" --force
+
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+          echo "version=${next_ver}" >> "$GITHUB_OUTPUT"
+          echo "tag=${next_tag}" >> "$GITHUB_OUTPUT"
+          echo "upstream_tag=${upstream_tag}" >> "$GITHUB_OUTPUT"
+
+  build_windows:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Read libmpv and Vulkan versions from upstream workflow
+        id: deps
+        shell: pwsh
+        run: |
+          $wf = Get-Content .github/workflows/windows.yml -Raw
+          $mpvUrl = ([regex]::Match($wf, 'MPV_URL:\s*(\S+)')).Groups[1].Value
+          $mpvSha = ([regex]::Match($wf, 'MPV_SHA256:\s*(\S+)')).Groups[1].Value
+          $vkTag  = ([regex]::Match($wf, 'VULKAN_LOADER_TAG:\s*(\S+)')).Groups[1].Value
+          if (-not $mpvUrl -or -not $mpvSha -or -not $vkTag) { throw "Could not parse dependency pins from windows.yml" }
+          "mpv_url=$mpvUrl" >> $env:GITHUB_OUTPUT
+          "mpv_sha=$mpvSha" >> $env:GITHUB_OUTPUT
+          "vk_tag=$vkTag"   >> $env:GITHUB_OUTPUT
+
+      - name: Get libmpv
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "${{ steps.deps.outputs.mpv_url }}" -OutFile mpv.7z
+          $hash = (Get-FileHash mpv.7z -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "${{ steps.deps.outputs.mpv_sha }}") { throw "libmpv archive checksum mismatch: $hash" }
+          New-Item -ItemType Directory -Force third_party/mpv | Out-Null
+          7z e -y mpv.7z libmpv-2.dll -othird_party/mpv | Out-Null
+          Get-Item third_party/mpv/libmpv-2.dll
+
+      - name: Build the Vulkan loader
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --branch "${{ steps.deps.outputs.vk_tag }}" https://github.com/KhronosGroup/Vulkan-Loader.git vulkan-loader
+          cmake -S vulkan-loader -B vulkan-loader/build -A x64 -D UPDATE_DEPS=ON -D BUILD_TESTS=OFF -D CMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
+          cmake --build vulkan-loader/build --config Release --target vulkan
+          if ($LASTEXITCODE -ne 0) { throw "Vulkan loader build failed" }
+          New-Item -ItemType Directory -Force third_party/vulkan | Out-Null
+          $dll = Get-ChildItem -Recurse vulkan-loader/build -Filter vulkan-1.dll | Select-Object -First 1
+          Copy-Item $dll.FullName third_party/vulkan/vulkan-1.dll
+          Copy-Item vulkan-loader/LICENSE.txt third_party/vulkan/LICENSE.txt
+
+      - name: Check libmpv loads with the bundled Vulkan loader
+        shell: pwsh
+        run: |
+          Add-Type -Namespace Native -Name K32 -MemberDefinition '[DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string p);'
+          $v = [Native.K32]::LoadLibraryW((Resolve-Path third_party/vulkan/vulkan-1.dll).Path)
+          if ($v -eq [IntPtr]::Zero) { throw "vulkan-1.dll did not load: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+          $m = [Native.K32]::LoadLibraryW((Resolve-Path third_party/mpv/libmpv-2.dll).Path)
+          if ($m -eq [IntPtr]::Zero) { throw "libmpv-2.dll did not load: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }
+          "libmpv and the Vulkan loader load"
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = "${{ needs.prepare.outputs.version }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          & $iscc /Q "/DAppVersion=$version" installer\streamtube.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+
+          $name = "PremiumTube-$version-windows-x64"
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item target/release/streamtube.exe, third_party/mpv/libmpv-2.dll, README.md "dist/$name/"
+          New-Item -ItemType File -Path "dist/$name/streamtube.portable" | Out-Null
+          New-Item -ItemType Directory -Force "dist/$name/vulkan" | Out-Null
+          Copy-Item third_party/vulkan/vulkan-1.dll, third_party/vulkan/LICENSE.txt "dist/$name/vulkan/"
+          Copy-Item LICENSE "dist/$name/LICENSE.txt"
+          Compress-Archive -Path "dist/$name/*" -DestinationPath "dist/$name.zip"
+          Remove-Item -Recurse "dist/$name"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: |
+            dist/*-setup.exe
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build_windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+          path: dist
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          UPSTREAM_TAG: ${{ needs.prepare.outputs.upstream_tag }}
+        run: |
+          notes="Premium Tube ${VERSION} (synced with upstream Stream Tube ${UPSTREAM_TAG}).
+
+          - Custom Option A Premium badge + dynamic region wordmark
+          - Ambient mode sliders (spread, blur, brightness, saturation, opacity, smoothing)
+          - Auto-updates directly from lenhu27/Stream-Tube-Desktop"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "Premium ${VERSION}" --notes "$notes"
+          fi

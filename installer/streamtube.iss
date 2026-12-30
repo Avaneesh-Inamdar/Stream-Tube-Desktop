@@ -5,19 +5,19 @@
 #ifndef AppVersion
   #define AppVersion "1.2.5"
 #endif
-#define AppName "Stream Tube"
+#define AppName "Premium Tube"
 #define AppExe "streamtube.exe"
 #define Root ".."
 
 [Setup]
-AppId={{6F1D7C1E-5B7A-4C1D-9A55-2E7A0C3B9F41}
+AppId={{9A3E4C1B-7F2D-4E8A-B610-3C9E27A4F501}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Avaneesh Inamdar
-AppPublisherURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop
-AppSupportURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/issues
-AppUpdatesURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases
+AppPublisher=lenhu27
+AppPublisherURL=https://github.com/lenhu27/Stream-Tube-Desktop
+AppSupportURL=https://github.com/lenhu27/Stream-Tube-Desktop/issues
+AppUpdatesURL=https://github.com/lenhu27/Stream-Tube-Desktop/releases
 ; per-user install: no admin prompt, and the in-app updater can replace files
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#AppName}
@@ -25,7 +25,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir={#Root}\dist
-OutputBaseFilename=StreamTube-{#AppVersion}-setup
+OutputBaseFilename=PremiumTube-{#AppVersion}-setup
 SetupIconFile={#Root}\assets\streamtube.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -64,11 +64,11 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"; Check: not IsP
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon; Check: NeedsShortcut('{userdesktop}\{#AppName}.lnk')
 
 [Registry]
-; streamtube:// links (used by the browser userscript) open the app
-Root: HKCU; Subkey: "Software\Classes\streamtube"; ValueType: string; ValueName: ""; ValueData: "URL:Stream Tube"; Flags: uninsdeletekey; Check: not IsPortableUpdate
-Root: HKCU; Subkey: "Software\Classes\streamtube"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: not IsPortableUpdate
-Root: HKCU; Subkey: "Software\Classes\streamtube\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Check: not IsPortableUpdate
-Root: HKCU; Subkey: "Software\Classes\streamtube\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Check: not IsPortableUpdate
+; premiumtube:// links open the app
+Root: HKCU; Subkey: "Software\Classes\premiumtube"; ValueType: string; ValueName: ""; ValueData: "URL:Premium Tube"; Flags: uninsdeletekey; Check: not IsPortableUpdate
+Root: HKCU; Subkey: "Software\Classes\premiumtube"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: not IsPortableUpdate
+Root: HKCU; Subkey: "Software\Classes\premiumtube\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Check: not IsPortableUpdate
+Root: HKCU; Subkey: "Software\Classes\premiumtube\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Check: not IsPortableUpdate
 
 [Run]
 ; also runs after a silent in-app update, so the app comes back by itself

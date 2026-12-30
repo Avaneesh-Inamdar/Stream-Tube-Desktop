@@ -72,6 +72,9 @@ fn shift(c: u32, dh: f64, sk: f64, lk: f64) -> u32 {
 
 /// The logo's three gradient stops for an accent (same math as the icon generator).
 pub fn accent_stops(accent: u32) -> [u32; 3] {
+    if accent == 0xFF0033 {
+        return [0xFF103A, 0xEB002A, 0xC30022];
+    }
     if accent == BRAND {
         return [0xFF5A5F, 0xF0307E, 0x7A3CF5];
     }

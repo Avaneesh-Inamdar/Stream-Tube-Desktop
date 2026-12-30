@@ -179,6 +179,12 @@ pub struct Settings {
     pub miniplayer_on_leave: bool,
     // Tweaks (from YouTube patch sets like Morphe/ReVanced)
     pub ambient_mode: bool,
+    pub ambient_spread: u32,
+    pub ambient_blur: u32,
+    pub ambient_brightness: u32,
+    pub ambient_saturation: u32,
+    pub ambient_opacity: u32,
+    pub ambient_smoothing: u32,
     pub shorts_in_player: bool,
     pub shorts_autoadvance: bool,
     pub shorts_preload: u8,
@@ -284,7 +290,7 @@ impl Default for Settings {
             start_with_windows: false,
             grid_columns: 0,
             up_next_thumbnail_width: DEFAULT_UP_NEXT_THUMBNAIL_WIDTH,
-            region: "US".into(),
+            region: "VN".into(),
             language: "en".into(),
             original_video_titles: false,
             stream_backend: "auto".into(),
@@ -364,7 +370,7 @@ impl Default for Settings {
             only_youtube_playlists_in_save: false,
             delete_installer_after_update: true,
             download_dir: dirs::download_dir()
-                .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
+                .map(|d| d.join("Premium Tube").to_string_lossy().into_owned())
                 .unwrap_or_default(),
             download_dir_chosen: false,
             download_format: "1080".into(),
@@ -393,9 +399,15 @@ impl Default for Settings {
             independent_tab_playback: false,
             miniplayer_on_leave: true,
             ambient_mode: true,
+            ambient_spread: 12,
+            ambient_blur: 90,
+            ambient_brightness: 100,
+            ambient_saturation: 115,
+            ambient_opacity: 55,
+            ambient_smoothing: 55,
             shorts_in_player: false,
             shorts_autoadvance: false,
-            shorts_preload: 1,
+            shorts_preload: 0,
             shorts_yt_layout: false,
             shorts_edge_nav: true,
             shorts_show_subscribe: true,
@@ -406,7 +418,7 @@ impl Default for Settings {
             double_click_fullscreen: true,
             video_wheel_volume: false,
             original_audio: true,
-            hover_preview: true,
+            hover_preview: false,
         }
     }
 }
@@ -615,12 +627,7 @@ fn system_data_dir() -> PathBuf {
         return d;
     }
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-    let d = base.join("StreamTube");
-    // carry over data from the app's previous name
-    let old = base.join("Ferrotube");
-    if !d.exists() && old.exists() {
-        let _ = std::fs::rename(&old, &d);
-    }
+    let d = base.join("PremiumTube");
     let _ = std::fs::create_dir_all(&d);
     make_private(&d);
     // A -wal/-shm left without its database belongs to some other copy of it;
