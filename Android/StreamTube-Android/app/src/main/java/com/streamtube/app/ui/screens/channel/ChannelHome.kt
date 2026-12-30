@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.channel
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,7 +78,7 @@ internal fun HomeTab(vm: ChannelViewModel, d: ChannelDetails) {
     when {
         home == null && state.error != null -> ErrorState(state.error!!, onRetry = { vm.loadHome(d.id, force = true) })
         home == null -> Column { repeat(3) { VideoCardSkeleton() }; ShelfSkeleton() }
-        home.featured == null && home.shelves.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, "No Home page", "This channel hasn't arranged a Home page. Its videos are in the Videos tab.")
+        home.featured == null && home.shelves.isEmpty() -> StateMessage(Icons.Outlined.VideoLibrary, appText(AppR.string.ui_no_home_page), appText(AppR.string.ui_this_channel_hasn_t_arranged_a_home_page))
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             home.featured?.let { f ->
                 item(key = "featured") {
@@ -85,9 +88,9 @@ internal fun HomeTab(vm: ChannelViewModel, d: ChannelDetails) {
             }
             item(key = "layout") {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${home.shelves.size} sections", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(appText(AppR.string.ui_1_sections, home.shelves.size), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                     IconButton(onClick = { asList = !asList }) {
-                        Icon(if (asList) Icons.Outlined.ViewCarousel else Icons.AutoMirrored.Outlined.ViewList, if (asList) "Show as carousels" else "Show as a list")
+                        Icon(if (asList) Icons.Outlined.ViewCarousel else Icons.AutoMirrored.Outlined.ViewList, if (asList) appText(AppR.string.ui_show_as_carousels) else appText(AppR.string.ui_show_as_a_list))
                     }
                 }
             }
@@ -96,7 +99,7 @@ internal fun HomeTab(vm: ChannelViewModel, d: ChannelDetails) {
                 if (items.isEmpty()) return@forEachIndexed
                 item(key = "s$i-title") {
                     Text(
-                        shelf.title.ifBlank { if (shelf.shorts) "Shorts" else "Videos" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                        shelf.title.ifBlank { if (shelf.shorts) "Shorts" else appText(AppR.string.ui_videos) }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
                     )
                 }

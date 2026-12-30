@@ -1,5 +1,8 @@
 package com.streamtube.app.data.innertube
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.util.Base64
 import com.streamtube.app.data.innertube.J.get
 import com.streamtube.app.data.model.ContentItem
@@ -11,7 +14,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.io.ByteArrayOutputStream
 
-/** YouTube's search filters, as the official app's "Search filters" sheet offers them. */
+/** YouTube's search filters, as the official app's appText(AppR.string.ui_search_filters) sheet offers them. */
 data class SearchFilters(
     /** 0 relevance, 1 rating, 2 upload date, 3 view count */
     val sort: Int = 0,
@@ -139,7 +142,7 @@ object YouTubeWeb {
                 put("inputType", "REEL_WATCH_INPUT_TYPE_SEEDLESS")
             }
             if (!J.isAd(r["replacementEndpoint"])) J.s(r, "/replacementEndpoint/reelWatchEndpoint/videoId")?.takeIf { it.isNotEmpty() }?.let { first += short(it) }
-            J.str(r["sequenceContinuation"]) ?: throw java.io.IOException("YouTube sent no Shorts")
+            J.str(r["sequenceContinuation"]) ?: throw java.io.IOException(appText(AppR.string.ui_youtube_sent_no_shorts))
         }
         val s = InnerTube.call("reel/reel_watch_sequence", auth = auth) { put("sequenceParams", seq) }
         // Sponsored Shorts come in the same sequence, marked as ads: leave them out.
@@ -198,7 +201,7 @@ object YouTubeWeb {
             put("createCommentParams", params)
             put("commentText", text.trim())
         }
-        checkAccepted(r, "YouTube didn't accept the comment")
+        checkAccepted(r, appText(AppR.string.ui_youtube_didn_t_accept_the_comment))
         return parseComments(r).comments.firstOrNull()
     }
 
@@ -213,7 +216,7 @@ object YouTubeWeb {
         } catch (e: InnerTube.ApiException) {
             if (e.status == 400) return postComment(auth, params, text) else throw e
         }
-        checkAccepted(r, "YouTube didn't accept the reply")
+        checkAccepted(r, appText(AppR.string.ui_youtube_didn_t_accept_the_reply))
         return parseComments(r).comments.firstOrNull()
     }
 
@@ -226,7 +229,7 @@ object YouTubeWeb {
     }
 
     suspend fun reactToComment(auth: InnerTubeAuth, actions: List<String>) {
-        require(actions.isNotEmpty()) { "This comment can't be liked" }
+        require(actions.isNotEmpty()) { appText(AppR.string.ui_this_comment_can_t_be_liked) }
         InnerTube.call("comment/perform_comment_action", auth = auth) { putJsonArray("actions") { actions.forEach { add(it) } } }
     }
 
@@ -331,13 +334,13 @@ object YouTubeWeb {
             put(edit.paramsKey, edit.params)
             put(if (edit.isReply) "replyText" else "commentText", text.trim())
         }
-        checkAccepted(r, "YouTube didn't accept the edit")
+        checkAccepted(r, appText(AppR.string.ui_youtube_didn_t_accept_the_edit))
     }
 
     suspend fun deleteComment(auth: InnerTubeAuth, actions: List<String>) {
-        require(actions.isNotEmpty()) { "This comment can't be deleted" }
+        require(actions.isNotEmpty()) { appText(AppR.string.ui_this_comment_can_t_be_deleted) }
         val r = InnerTube.call("comment/perform_comment_action", auth = auth) { putJsonArray("actions") { actions.forEach { add(it) } } }
-        checkAccepted(r, "YouTube didn't delete the comment")
+        checkAccepted(r, appText(AppR.string.ui_youtube_didn_t_delete_the_comment))
     }
 
     /**

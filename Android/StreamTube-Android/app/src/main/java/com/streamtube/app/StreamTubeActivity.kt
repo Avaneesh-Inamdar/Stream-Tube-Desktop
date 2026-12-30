@@ -1,5 +1,8 @@
 package com.streamtube.app
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -205,9 +208,9 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
             .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
             .setActions(
                 listOf(
-                    remoteAction(android.R.drawable.ic_media_rew, "Back 10 seconds", 1),
-                    if (playing) remoteAction(android.R.drawable.ic_media_pause, "Pause", 2) else remoteAction(android.R.drawable.ic_media_play, "Play", 2),
-                    remoteAction(android.R.drawable.ic_media_ff, "Forward 10 seconds", 3),
+                    remoteAction(android.R.drawable.ic_media_rew, appText(AppR.string.ui_back_10_seconds), 1),
+                    if (playing) remoteAction(android.R.drawable.ic_media_pause, appText(AppR.string.ui_pause), 2) else remoteAction(android.R.drawable.ic_media_play, appText(AppR.string.ui_play), 2),
+                    remoteAction(android.R.drawable.ic_media_ff, appText(AppR.string.ui_forward_10_seconds), 3),
                 )
             )
         pipSourceRect?.takeIf { !it.isEmpty }?.let { b.setSourceRectHint(it) }

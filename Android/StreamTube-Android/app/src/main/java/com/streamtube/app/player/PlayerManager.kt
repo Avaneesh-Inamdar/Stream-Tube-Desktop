@@ -1,5 +1,8 @@
 package com.streamtube.app.player
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -447,20 +450,20 @@ class PlayerManager(
             }
             return
         }
-        _state.update { it.copy(error = error.localizedMessage ?: "Playback failed (${error.errorCodeName})", loading = false) }
+        _state.update { it.copy(error = error.localizedMessage ?: appText(AppR.string.ui_playback_failed_1, error.errorCodeName), loading = false) }
     }
 
     private fun friendlyError(e: Throwable): String {
         val name = e::class.java.simpleName
         val msg = e.message.orEmpty()
         return when {
-            name.contains("AgeRestricted") -> "This video is age-restricted. The Android app can't play age-restricted videos yet, even when you're signed in."
-            name.contains("Private") -> "This video is private."
-            name.contains("Geographic") -> "This video isn't available in your country."
-            name.contains("ReCaptcha") || msg.contains("bot", true) -> "YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks."
-            name.contains("ContentNotAvailable") -> youTubeReason(msg).ifBlank { "This video is unavailable." }
-            e is java.io.IOException -> "Couldn't reach YouTube. Check your connection."
-            else -> msg.ifBlank { "Something went wrong loading this video." }
+            name.contains("AgeRestricted") -> appText(AppR.string.ui_this_video_is_age_restricted_the_android_app)
+            name.contains("Private") -> appText(AppR.string.ui_this_video_is_private)
+            name.contains("Geographic") -> appText(AppR.string.ui_this_video_isn_t_available_in_your_country)
+            name.contains("ReCaptcha") || msg.contains("bot", true) -> appText(AppR.string.ui_youtube_asked_to_confirm_you_re_not_a)
+            name.contains("ContentNotAvailable") -> youTubeReason(msg).ifBlank { appText(AppR.string.ui_this_video_is_unavailable) }
+            e is java.io.IOException -> appText(AppR.string.ui_couldn_t_reach_youtube_check_your_connection)
+            else -> msg.ifBlank { appText(AppR.string.ui_something_went_wrong_loading_this_video) }
         }
     }
 
@@ -648,7 +651,7 @@ class PlayerManager(
                     }
                     C.TRACK_TYPE_TEXT -> {
                         val id = g.mediaTrackGroup.id
-                        text += TrackOption(id, f.label ?: f.language ?: "Captions", f.language)
+                        text += TrackOption(id, f.label ?: f.language ?: appText(AppR.string.ui_captions), f.language)
                         if (g.isTrackSelected(i)) selectedText = id
                     }
                 }
@@ -670,10 +673,10 @@ class PlayerManager(
     }
 
     private fun audioLabel(f: Format): String {
-        val name = f.label ?: f.language?.let { java.util.Locale.forLanguageTag(it).displayName } ?: "Default"
+        val name = f.label ?: f.language?.let { java.util.Locale.forLanguageTag(it).displayName } ?: appText(AppR.string.ui_default)
         return when {
             f.roleFlags and C.ROLE_FLAG_MAIN != 0 -> "$name (original)"
-            f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO != 0 -> "$name (descriptive)"
+            f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO != 0 -> appText(AppR.string.ui_1_descriptive, name)
             else -> name
         }
     }
@@ -787,7 +790,7 @@ class PlayerManager(
                 if (st.sleepAt in 1..System.currentTimeMillis()) {
                     player.pause()
                     _state.update { it.copy(sleepAt = 0) }
-                    _events.tryEmit(PlayerEvent.Message("Sleep timer: playback paused"))
+                    _events.tryEmit(PlayerEvent.Message(appText(AppR.string.ui_sleep_timer_playback_paused)))
                 }
                 if (!player.isPlaying && st.sleepAt == 0L) break
                 delay(200)

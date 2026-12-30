@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,7 +77,7 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(Color(0xFFFF0033), RoundedCornerShape(4.dp)))
                 Spacer(Modifier.width(8.dp))
-                Text("Live chat", style = MaterialTheme.typography.titleSmall)
+                Text(appText(AppR.string.ui_live_chat), style = MaterialTheme.typography.titleSmall)
             }
             Spacer(Modifier.height(8.dp))
             val last = st.messages.lastOrNull()
@@ -84,9 +87,9 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
                     Spacer(Modifier.width(8.dp))
                     Text(line(last), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, inlineContent = emojiContent(last))
                 }
-                st.unavailable -> Text("Chat is turned off for this stream.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                st.unavailable -> Text(appText(AppR.string.ui_chat_is_turned_off_for_this_stream), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 st.error != null -> Text(st.error!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> Text("Waiting for messages…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> Text(appText(AppR.string.ui_waiting_for_messages), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -96,7 +99,7 @@ fun LiveChatTeaser(ctrl: LiveChatController, onClick: () -> Unit) {
 fun LiveChatPanel(vm: WatchViewModel, onClose: () -> Unit) {
     val ctrl by vm.liveChat.collectAsState()
     val chat = ctrl ?: return
-    PanelScaffold("Live chat", onClose = onClose) { LiveChatContent(chat) }
+    PanelScaffold(appText(AppR.string.ui_live_chat), onClose = onClose) { LiveChatContent(chat) }
 }
 
 @Composable
@@ -114,12 +117,12 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
     LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0) }
 
     Column(modifier.fillMaxSize()) {
-        ChipRow(listOf("Top chat", "Live chat"), if (st.top) 0 else 1, { chat.setTop(it == 0) }, Modifier.padding(vertical = 6.dp))
+        ChipRow(listOf(appText(AppR.string.ui_top_chat), appText(AppR.string.ui_live_chat)), if (st.top) 0 else 1, { chat.setTop(it == 0) }, Modifier.padding(vertical = 6.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 st.messages.isEmpty() && st.loading -> Spinner(Modifier.align(Alignment.Center))
                 st.messages.isEmpty() -> Text(
-                    when { st.unavailable -> "Chat is turned off for this stream."; st.error != null -> st.error!!; else -> "No messages yet" },
+                    when { st.unavailable -> appText(AppR.string.ui_chat_is_turned_off_for_this_stream); st.error != null -> st.error!!; else -> appText(AppR.string.ui_no_messages_yet) },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                 )
@@ -136,7 +139,7 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (signedIn == null) {
-                OutlinedButton(onClick = { actions.openAccount() }, modifier = Modifier.fillMaxWidth()) { Text("Sign in to chat") }
+                OutlinedButton(onClick = { actions.openAccount() }, modifier = Modifier.fillMaxWidth()) { Text(appText(AppR.string.ui_sign_in_to_chat)) }
             } else {
                 val send = {
                     val text = draft.trim()
@@ -144,21 +147,21 @@ fun LiveChatContent(chat: LiveChatController, modifier: Modifier = Modifier) {
                         val err = chat.send(text)
                         when {
                             err == null -> draft = ""
-                            err.contains("Sign in with Google") -> actions.toast(err, "Sign in") { actions.openAccount() }
+                            err == appText(AppR.string.ui_youtube_only_takes_chat_messages_from_a_google) || err.contains("Sign in with Google") -> actions.toast(err, appText(AppR.string.ui_sign_in)) { actions.openAccount() }
                             else -> actions.toast(err)
                         }
                     }
                 }
                 TextField(
                     value = draft, onValueChange = { if (it.length <= 200) draft = it },
-                    placeholder = { Text("Chat…") }, singleLine = true, shape = RoundedCornerShape(24.dp),
+                    placeholder = { Text(appText(AppR.string.ui_chat)) }, singleLine = true, shape = RoundedCornerShape(24.dp),
                     colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { send() }, enabled = draft.isNotBlank() && !st.sending) {
                     if (st.sending) Spinner(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.AutoMirrored.Filled.Send, "Send")
+                    else Icon(Icons.AutoMirrored.Filled.Send, appText(AppR.string.ui_send))
                 }
             }
         }

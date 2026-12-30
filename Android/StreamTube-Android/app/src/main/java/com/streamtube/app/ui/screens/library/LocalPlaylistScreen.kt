@@ -1,5 +1,7 @@
 package com.streamtube.app.ui.screens.library
 
+import com.streamtube.app.appText
+
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import com.streamtube.app.R
@@ -140,15 +142,15 @@ fun LocalPlaylistScreen(id: Long) {
     Column(Modifier.fillMaxSize()) {
         BackTopBar("") {
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, appText(R.string.ui_more)) }
                 DropdownMenu(menu, { menu = false }) {
-                    if (!system) DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
-                    DropdownMenuItem({ Text("Share as YouTube link") }, {
+                    if (!system) DropdownMenuItem({ Text(appText(R.string.ui_rename)) }, { menu = false; renaming = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
+                    DropdownMenuItem({ Text(appText(R.string.ui_share_as_youtube_link)) }, {
                         menu = false
                         if (items.isNotEmpty()) actions.share(name, "https://www.youtube.com/watch_videos?video_ids=" + items.take(50).joinToString(",") { it.id })
                     }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
-                    if (system) DropdownMenuItem({ Text("Remove all videos") }, { menu = false; deleting = true }, leadingIcon = { Icon(Icons.Outlined.PlaylistRemove, null) })
-                    else DropdownMenuItem({ Text("Delete playlist") }, { menu = false; deleting = true }, leadingIcon = { Icon(Icons.Outlined.Delete, null) })
+                    if (system) DropdownMenuItem({ Text(appText(R.string.ui_remove_all_videos_2)) }, { menu = false; deleting = true }, leadingIcon = { Icon(Icons.Outlined.PlaylistRemove, null) })
+                    else DropdownMenuItem({ Text(appText(R.string.ui_delete_playlist)) }, { menu = false; deleting = true }, leadingIcon = { Icon(Icons.Outlined.Delete, null) })
                 }
             }
         }
@@ -167,16 +169,16 @@ fun LocalPlaylistScreen(id: Long) {
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = { items.firstOrNull()?.let { actions.playVideo(it, items, name) } }, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
-                            Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play all")
+                            Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(appText(R.string.ui_play_all))
                         }
                         FilledTonalButton(onClick = { val s = items.shuffled(); s.firstOrNull()?.let { actions.playVideo(it, s, name) } }, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
-                            Icon(Icons.Outlined.Shuffle, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Shuffle")
+                            Icon(Icons.Outlined.Shuffle, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(appText(R.string.ui_shuffle))
                         }
                     }
                 }
             }
             if (videos != null && order.isEmpty()) item(key = "empty") {
-                StateMessage(Icons.Outlined.VideoLibrary, "No videos yet", "Save videos here from the menu of any video.")
+                StateMessage(Icons.Outlined.VideoLibrary, appText(R.string.ui_no_videos_yet), appText(R.string.ui_save_videos_here_from_the_menu_of_any))
             }
             itemsIndexed(order, key = { _, v -> v.videoId }, contentType = { _, _ -> "video" }) { _, v ->
                 val dragging = reorder.draggingKey == v.videoId
@@ -205,7 +207,7 @@ fun LocalPlaylistScreen(id: Long) {
                                     )
                                 },
                                 contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Outlined.DragHandle, "Hold and drag to reorder", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            ) { Icon(Icons.Outlined.DragHandle, appText(R.string.ui_hold_and_drag_to_reorder), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         },
                         onClick = { actions.playVideo(video, items, name) },
                     )
@@ -213,14 +215,14 @@ fun LocalPlaylistScreen(id: Long) {
             }
         }
     }
-    if (renaming) NameDialog("Rename playlist", name, "Save", onDismiss = { renaming = false }) { n ->
+    if (renaming) NameDialog(appText(R.string.ui_rename_playlist), name, appText(R.string.ui_save), onDismiss = { renaming = false }) { n ->
         renaming = false
         scope.launch { c.library.renamePlaylist(id, n) }
     }
     if (deleting) AlertDialog(
         onDismissRequest = { deleting = false },
-        title = { Text(if (system) "Remove all videos?" else "Delete \"$name\"?") },
-        text = { Text(if (system) "Every video will be removed from $name." else "The playlist and its list of videos will be deleted. This can't be undone.") },
+        title = { Text(if (system) appText(R.string.ui_remove_all_videos) else appText(R.string.ui_delete_1, name)) },
+        text = { Text(if (system) appText(R.string.ui_every_video_will_be_removed_from_1, name) else appText(R.string.ui_the_playlist_and_its_list_of_videos_will)) },
         confirmButton = {
             TextButton(onClick = {
                 deleting = false
@@ -228,8 +230,8 @@ fun LocalPlaylistScreen(id: Long) {
                     if (system) c.db.playlists().clearVideos(id)
                     else { c.library.deletePlaylist(id); actions.back() }
                 }
-            }) { Text(if (system) "Remove" else "Delete") }
+            }) { Text(if (system) appText(R.string.ui_remove) else appText(R.string.ui_delete)) }
         },
-        dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text(appText(R.string.ui_cancel)) } },
     )
 }

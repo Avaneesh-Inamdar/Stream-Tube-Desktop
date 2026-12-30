@@ -1,5 +1,8 @@
 package com.streamtube.app.data.innertube
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import com.streamtube.app.data.net.Http
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,9 +94,9 @@ object InnerTube {
             val text = r.body.string()
             if (!r.isSuccessful) {
                 val msg = runCatching { J.s(json.parseToJsonElement(text), "/error/message") }.getOrNull()
-                throw ApiException(r.code, msg ?: "YouTube answered HTTP ${r.code}")
+                throw ApiException(r.code, msg ?: appText(AppR.string.ui_youtube_answered_http_1, r.code))
             }
-            json.parseToJsonElement(text) as? JsonObject ?: throw IOException("Unexpected YouTube response")
+            json.parseToJsonElement(text) as? JsonObject ?: throw IOException(appText(AppR.string.ui_unexpected_youtube_response))
         }
     }
 

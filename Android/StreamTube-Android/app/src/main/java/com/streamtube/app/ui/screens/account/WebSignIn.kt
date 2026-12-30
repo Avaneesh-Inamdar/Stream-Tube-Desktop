@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.account
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -134,16 +137,16 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
             scope.launch {
                 val result = runCatching { c.account.connectWeb(cookies, pageId) }
                 wipeWebViewData(view)
-                onDone(result.fold({ "Connected as ${it.name}" }, { it.message ?: "Couldn't connect" }))
+                onDone(result.fold({ appText(AppR.string.ui_connected_as_1, it.name) }, { it.message ?: appText(AppR.string.ui_couldn_t_connect) }))
             }
         }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onDone(null) }) { Icon(Icons.Filled.Close, "Cancel") }
+            IconButton(onClick = { onDone(null) }) { Icon(Icons.Filled.Close, appText(AppR.string.ui_cancel)) }
             Column(Modifier.weight(1f)) {
-                Text("Sign in to YouTube", style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(appText(AppR.string.ui_sign_in_to_youtube), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Filled.Lock, null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -208,7 +211,7 @@ fun WebSignInScreen(onDone: (String?) -> Unit) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Spinner()
                         Spacer(Modifier.height(16.dp))
-                        Text("Connecting your account…", style = MaterialTheme.typography.bodyLarge)
+                        Text(appText(AppR.string.ui_connecting_your_account), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

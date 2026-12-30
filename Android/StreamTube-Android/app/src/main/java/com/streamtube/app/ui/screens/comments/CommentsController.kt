@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.comments
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.runtime.Immutable
 import com.streamtube.app.AppContainer
 import com.streamtube.app.data.innertube.InnerTube
@@ -17,7 +20,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class CommentSort(val label: String) { Top("Top"), Timed("Timed"), Newest("Newest") }
+enum class CommentSort(private val labelId: Int) {
+    Top(AppR.string.ui_top), Timed(AppR.string.ui_timed), Newest(AppR.string.ui_newest);
+
+    val label: String get() = appText(labelId)
+}
 
 @Immutable
 data class CommentsUi(
@@ -227,17 +234,17 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
 
     // ─────────────── writing ───────────────
 
-    private suspend fun writer(): InnerTubeAuth = listAuth ?: c.account.commentAuth() ?: throw java.io.IOException("Sign in to comment")
+    private suspend fun writer(): InnerTubeAuth = listAuth ?: c.account.commentAuth() ?: throw java.io.IOException(appText(AppR.string.ui_sign_in_to_comment))
 
     /** Posts a top-level comment and shows it first. */
     suspend fun post(text: String) {
-        val params = createParams ?: throw java.io.IOException("YouTube doesn't allow comments here with this sign-in")
+        val params = createParams ?: throw java.io.IOException(appText(AppR.string.ui_youtube_doesn_t_allow_comments_here_with_this))
         val made = YouTubeWeb.postComment(writer(), params, text) ?: placeholder(text)
         _state.update { it.copy(items = listOf(made) + it.items, mine = it.mine + made.id) }
     }
 
     suspend fun reply(parent: WebComment, text: String) {
-        val params = parent.replyParams ?: throw java.io.IOException("You can't reply to this comment")
+        val params = parent.replyParams ?: throw java.io.IOException(appText(AppR.string.ui_you_can_t_reply_to_this_comment))
         val made = YouTubeWeb.postReply(writer(), params, text) ?: placeholder(text)
         _replies.update { m ->
             val cur = m[parent.id] ?: RepliesUi()
@@ -247,9 +254,9 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
     }
 
     suspend fun edit(comment: WebComment, text: String) {
-        val edit = comment.edit ?: throw java.io.IOException("This comment can't be edited")
+        val edit = comment.edit ?: throw java.io.IOException(appText(AppR.string.ui_this_comment_can_t_be_edited))
         YouTubeWeb.editComment(writer(), edit, text)
-        replace(comment.id) { it.copy(text = text.trim(), published = it.published.removeSuffix(" (edited)") + " (edited)") }
+        replace(comment.id) { it.copy(text = text.trim(), published = it.published.removeSuffix(appText(AppR.string.ui_edited)) + appText(AppR.string.ui_edited)) }
     }
 
     suspend fun delete(comment: WebComment) {
@@ -262,7 +269,7 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
     fun toggleLike(comment: WebComment, onError: (String) -> Unit) {
         val liking = !comment.liked
         val actions = if (liking) comment.likeActions else comment.unlikeActions
-        if (actions.isEmpty()) { onError("Sign in to like comments"); return }
+        if (actions.isEmpty()) { onError(appText(AppR.string.ui_sign_in_to_like_comments)); return }
         replace(comment.id) { it.copy(liked = liking, likes = bump(it.likes, if (liking) 1 else -1)) }
         scope.launch {
             try {
@@ -284,8 +291,8 @@ class CommentsController(private val scope: CoroutineScope, private val c: AppCo
     private suspend fun placeholder(text: String): WebComment {
         val me = c.account.web.value ?: c.account.tv.value
         return WebComment(
-            id = "local-" + System.nanoTime(), author = me?.handle ?: me?.name ?: "You", authorChannelId = null, authorAvatar = me?.avatar,
-            text = text.trim(), published = "Just now", likes = "", replyCount = "", repliesToken = null, isCreator = false,
+            id = "local-" + System.nanoTime(), author = me?.handle ?: me?.name ?: appText(AppR.string.ui_you), authorChannelId = null, authorAvatar = me?.avatar,
+            text = text.trim(), published = appText(AppR.string.ui_just_now), likes = "", replyCount = "", repliesToken = null, isCreator = false,
             verified = false, pinned = false, hearted = false, image = null, liked = false, likeActions = emptyList(),
             unlikeActions = emptyList(), replyParams = null,
         )

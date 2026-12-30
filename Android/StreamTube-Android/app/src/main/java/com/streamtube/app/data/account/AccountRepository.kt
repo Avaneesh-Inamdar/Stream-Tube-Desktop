@@ -1,5 +1,8 @@
 package com.streamtube.app.data.account
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import com.streamtube.app.data.innertube.InnerTube
 import com.streamtube.app.data.innertube.InnerTubeAuth
 import com.streamtube.app.data.innertube.ItemPage
@@ -102,8 +105,8 @@ class AccountRepository(private val store: SecureStore) {
             },
         )
         return DeviceCode(
-            deviceCode = J.str(v["device_code"]) ?: throw IOException("YouTube sent no sign-in code"),
-            userCode = J.str(v["user_code"]) ?: throw IOException("YouTube sent no sign-in code"),
+            deviceCode = J.str(v["device_code"]) ?: throw IOException(appText(AppR.string.ui_youtube_sent_no_sign_in_code)),
+            userCode = J.str(v["user_code"]) ?: throw IOException(appText(AppR.string.ui_youtube_sent_no_sign_in_code)),
             intervalSec = (J.long(v["interval"]) ?: 5).toInt().coerceIn(1, 60),
             expiresInSec = (J.long(v["expires_in"]) ?: 1800).toInt(),
         )
@@ -122,15 +125,15 @@ class AccountRepository(private val store: SecureStore) {
             return when (err) {
                 "authorization_pending" -> PollResult.Pending
                 "slow_down" -> PollResult.SlowDown
-                "expired_token" -> throw IOException("The code expired. Try again.")
-                "access_denied" -> throw IOException("Sign-in was cancelled.")
-                else -> throw IOException("Sign-in failed ($err)")
+                "expired_token" -> throw TvSignInException(appText(AppR.string.ui_the_code_expired_try_again))
+                "access_denied" -> throw TvSignInException(appText(AppR.string.ui_sign_in_was_cancelled))
+                else -> throw TvSignInException(appText(AppR.string.ui_sign_in_failed_1, err))
             }
         }
-        val access = J.str(v["access_token"]) ?: throw IOException("Sign-in failed: no access token")
-        val refresh = J.str(v["refresh_token"])?.takeIf { it.isNotEmpty() } ?: throw IOException("Sign-in failed: no refresh token")
+        val access = J.str(v["access_token"]) ?: throw TvSignInException(appText(AppR.string.ui_sign_in_failed_no_access_token))
+        val refresh = J.str(v["refresh_token"])?.takeIf { it.isNotEmpty() } ?: throw TvSignInException(appText(AppR.string.ui_sign_in_failed_no_refresh_token))
         val expiresAt = now() + ((J.long(v["expires_in"]) ?: 3600) - 60) * 1000
-        val account = runCatching { fetchTvAccount(access) }.getOrDefault(AccountInfo("YouTube account"))
+        val account = runCatching { fetchTvAccount(access) }.getOrDefault(AccountInfo(appText(AppR.string.ui_youtube_account)))
         lock.withLock { save(stored.copy(tv = TvSession(access, refresh, expiresAt, account))) }
         return PollResult.Approved(account)
     }
@@ -170,7 +173,7 @@ class AccountRepository(private val store: SecureStore) {
         }
         val item = J.find(r, "accountItem") ?: J.find(r, "accountItemRenderer") ?: r
         return AccountInfo(
-            name = J.optText(item["accountName"]) ?: "YouTube account",
+            name = J.optText(item["accountName"]) ?: appText(AppR.string.ui_youtube_account),
             handle = J.optText(item["channelHandle"]),
             avatar = J.bestThumb(item["accountPhoto"]),
         )
@@ -182,12 +185,12 @@ class AccountRepository(private val store: SecureStore) {
 
     /** Checks a set of youtube.com cookies belongs to a signed-in account, then keeps them. */
     suspend fun connectWeb(cookies: Map<String, String>, pageId: String?): AccountInfo {
-        require(hasLogin(cookies)) { "These cookies aren't from a signed-in YouTube session." }
+        require(hasLogin(cookies)) { appText(AppR.string.ui_these_cookies_aren_t_from_a_signed_in) }
         val auth = InnerTubeAuth.Cookies(cookies, pageId)
         val r = InnerTube.call("account/account_menu", InnerTube.Client.WEB, auth) {}
-        val header = J.find(r, "activeAccountHeaderRenderer") ?: throw IOException("YouTube didn't accept the session")
+        val header = J.find(r, "activeAccountHeaderRenderer") ?: throw IOException(appText(AppR.string.ui_youtube_didn_t_accept_the_session))
         val account = AccountInfo(
-            name = J.optText(header["accountName"]) ?: J.optText(header["channelHandle"]) ?: throw IOException("Not signed in"),
+            name = J.optText(header["accountName"]) ?: J.optText(header["channelHandle"]) ?: throw IOException(appText(AppR.string.ui_not_signed_in)),
             handle = J.optText(header["channelHandle"]),
             avatar = J.bestThumb(header["accountPhoto"]),
         )
@@ -205,12 +208,12 @@ class AccountRepository(private val store: SecureStore) {
 
     /** kind: "like", "dislike" or "removelike". */
     suspend fun rate(videoId: String, kind: String) {
-        val (client, auth) = reader() ?: throw IOException("Not signed in")
+        val (client, auth) = reader() ?: throw IOException(appText(AppR.string.ui_not_signed_in))
         InnerTube.call("like/$kind", client, auth) { putJsonObject("target") { put("videoId", videoId) } }
     }
 
     suspend fun setSubscribed(channelId: String, on: Boolean) {
-        val (client, auth) = reader() ?: throw IOException("Not signed in")
+        val (client, auth) = reader() ?: throw IOException(appText(AppR.string.ui_not_signed_in))
         InnerTube.call(if (on) "subscription/subscribe" else "subscription/unsubscribe", client, auth) {
             putJsonArray("channelIds") { add(channelId) }
         }
@@ -233,7 +236,7 @@ class AccountRepository(private val store: SecureStore) {
             }
             tvAuth()?.let { t -> add(Triple(InnerTube.Client.TV, t, built)) }
         }.distinct()
-        if (attempts.isEmpty()) throw IOException("Sign in to chat")
+        if (attempts.isEmpty()) throw IOException(appText(AppR.string.ui_sign_in_to_chat))
         var last: Exception? = null
         for ((client, auth, p) in attempts) {
             val r = try {
@@ -247,18 +250,18 @@ class AccountRepository(private val store: SecureStore) {
                 throw e
             }
             val err = J.find(r, "liveChatRestrictedParticipationRenderer") ?: J.find(r, "errorMessage")
-            if (err != null) throw IOException(J.optText(err["message"] ?: err) ?: "YouTube didn't accept the message")
+            if (err != null) throw IOException(J.optText(err["message"] ?: err) ?: appText(AppR.string.ui_youtube_didn_t_accept_the_message))
             return
         }
         val msg = last?.message.orEmpty()
         throw IOException(
             when {
                 webAuth() == null && (msg.contains("precondition", ignoreCase = true) || (last as? InnerTube.ApiException)?.status == 400) ->
-                    "YouTube only takes chat messages from a Google sign-in on this stream. Sign in with Google to chat."
+                    appText(AppR.string.ui_youtube_only_takes_chat_messages_from_a_google)
                 msg.contains("precondition", ignoreCase = true) || (last as? InnerTube.ApiException)?.status == 400 ->
-                    "YouTube didn't let this account chat here. The chat may be for members or subscribers only, or in slow mode."
-                (last as? InnerTube.ApiException)?.status in 401..403 -> "Your Google sign-in expired. Sign in again to chat."
-                else -> msg.ifEmpty { "YouTube didn't accept the message" }
+                    appText(AppR.string.ui_youtube_didn_t_let_this_account_chat_here)
+                (last as? InnerTube.ApiException)?.status in 401..403 -> appText(AppR.string.ui_your_google_sign_in_expired_sign_in_again)
+                else -> msg.ifEmpty { appText(AppR.string.ui_youtube_didn_t_accept_the_message) }
             }
         )
     }
@@ -307,7 +310,7 @@ class AccountRepository(private val store: SecureStore) {
                 if (token != null) put("continuation", token) else put("browseId", "FEhistory")
             }
             if (pageIdx == 0 && client == InnerTube.Client.WEB && J.bool(J.at(r, "/responseContext/mainAppWebResponseContext/loggedOut")) == true) {
-                throw IOException("YouTube refused the Google session. Sign in again.")
+                throw IOException(appText(AppR.string.ui_youtube_refused_the_google_session_sign_in_again))
             }
             val page = Items.collect(r)
             for (item in page.items) if (item is VideoItem && item.id.isNotBlank()) out.putIfAbsent(item.id, item)
@@ -338,7 +341,7 @@ class AccountRepository(private val store: SecureStore) {
             }
             .build()
         val text = Http.client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("YouTube answered HTTP ${r.code}")
+            if (!r.isSuccessful) throw IOException(appText(AppR.string.ui_youtube_answered_http_1, r.code))
             r.body.string()
         }
         parseSuggestions(text)
@@ -354,7 +357,7 @@ class AccountRepository(private val store: SecureStore) {
             .header("User-Agent", InnerTube.TV_UA)
             .build()
         Http.client.newCall(req).execute().use { r ->
-            r.code to (InnerTube.parse(r.body.string()) as? JsonObject ?: throw IOException("Unexpected answer from Google"))
+            r.code to (InnerTube.parse(r.body.string()) as? JsonObject ?: throw IOException(appText(AppR.string.ui_unexpected_answer_from_google)))
         }
     }
 
@@ -409,3 +412,6 @@ class AccountRepository(private val store: SecureStore) {
         }
     }
 }
+
+/** Permanent polling failures must not be retried like network errors. */
+internal class TvSignInException(message: String) : IOException(message)

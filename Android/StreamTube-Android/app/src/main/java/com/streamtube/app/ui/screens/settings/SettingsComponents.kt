@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.settings
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -254,8 +257,8 @@ private fun InputRow(p: PrefItem.Input) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
-            confirmButton = { TextButton(onClick = { p.onSave(text.trim()); open = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { p.onSave(text.trim()); open = false }) { Text(appText(AppR.string.ui_save)) } },
+            dismissButton = { TextButton(onClick = { open = false }) { Text(appText(AppR.string.ui_cancel)) } },
         )
     }
 }
@@ -273,8 +276,8 @@ private fun ActionRow(p: PrefItem.Action) {
         onDismissRequest = { confirming = false },
         title = { Text(p.title) },
         text = { Text(p.confirm.orEmpty()) },
-        confirmButton = { TextButton(onClick = { confirming = false; p.onClick() }) { Text(if (p.destructive) "Delete" else "OK") } },
-        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { confirming = false; p.onClick() }) { Text(if (p.destructive) appText(AppR.string.ui_delete) else "OK") } },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text(appText(AppR.string.ui_cancel)) } },
     )
 }
 

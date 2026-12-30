@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.components
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -128,7 +131,7 @@ fun Chip(label: String, selected: Boolean, leading: ImageVector? = null, onClick
 
 @Composable
 fun ErrorState(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
-    StateMessage(Icons.Outlined.CloudOff, "Something went wrong", message, modifier, if (onRetry != null) "Retry" else null, onRetry)
+    StateMessage(Icons.Outlined.CloudOff, appText(AppR.string.ui_something_went_wrong_2), message, modifier, if (onRetry != null) appText(AppR.string.ui_retry) else null, onRetry)
 }
 
 @Composable
@@ -158,7 +161,7 @@ fun StateMessage(
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(20.dp))
             FilledTonalButton(onClick = onAction, shape = RoundedCornerShape(20.dp), colors = ButtonDefaults.filledTonalButtonColors()) {
-                if (actionLabel == "Retry") { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
+                if (actionLabel == appText(AppR.string.ui_retry)) { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
                 Text(actionLabel)
             }
         }

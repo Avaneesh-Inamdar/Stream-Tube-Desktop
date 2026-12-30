@@ -265,6 +265,24 @@ class ScreensTest {
     }
 
     @Test
+    @Config(qualifiers = "pt-rBR-w411dp-h891dp-port")
+    fun brazilianPortugueseNavigation() {
+        compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
+        compose.onAllNodes(hasContentDescription("Inscrições")).onFirst().assertExists()
+        compose.onNode(hasText("Tudo")).assertExists()
+        compose.onNode(hasContentDescription("Configurações")).performClick()
+        compose.onNode(hasText("Geral")).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "pt-rBR-w411dp-h891dp-port")
+    fun brazilianPortugueseSettingsSearch() {
+        host { SettingsScreen(null) }
+        compose.onNode(hasSetTextAction()).performTextInput("Ocultar vídeos assistidos")
+        compose.onAllNodes(hasText("Ocultar vídeos assistidos")).onFirst().assertExists()
+    }
+
+    @Test
     @Config(qualifiers = "ru-rRU-w411dp-h891dp-port")
     fun russianNavigation() {
         compose.setContent { StreamTubeRoot(c, hooks, emptyFlow(), emptyFlow(), emptyFlow()) }
