@@ -1386,6 +1386,78 @@ mod watch_page_live {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod watch_layout_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    /// A non-maximized window with client decorations has a narrower `page_area`
+    /// than `window.viewport_size()`. The watch page's player slot must fit inside
+    /// `page_area` (never extending under its right `overflow_hidden` clip) in both
+    /// theater and normal layouts.
+    #[::core::prelude::v1::test]
+    #[ignore = "starts a native window on Linux to check watch layout geometry"]
+    fn watch_player_slot_fits_page_area_in_windowed_layout() {
+        let dir = std::env::temp_dir().join(format!("streamtube-layout-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        unsafe { std::env::set_var("STREAMTUBE_DATA_DIR", &dir); }
+        crate::store::init();
+
+        let result = Rc::new(RefCell::new(Err(anyhow::anyhow!("layout check did not finish"))));
+        let finished = result.clone();
+        gpui_kit::application().with_assets(crate::assets::Assets).run(move |cx| {
+            gpui_kit::init(cx);
+            crate::ui::apply_theme(None, cx);
+            crate::player::preview::init(cx);
+            crate::player::controller::init(cx);
+            let (window, app) = gpui_kit::open_window(WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(40.), px(40.)), size(px(1400.), px(900.))))),
+                show: true,
+                focus: false,
+                ..Default::default()
+            }, cx, |window, cx| cx.new(|cx| AppView::new(window, cx))).unwrap();
+            cx.spawn(async move |cx| {
+                let r: anyhow::Result<()> = async {
+                    window.update(cx, |_, w, cx| app.update(cx, |app, cx| app.go(Route::Watch { id: "dQw4w9WgXcQ".into(), playlist: None, start: None }, w, cx)))?;
+                    for theater in [true, false] {
+                        crate::store::update_settings(|s| s.theater_mode = theater);
+                        let mut ok = false;
+                        for _ in 0..40 {
+                            window.update(cx, |_, w, _| w.refresh())?;
+                            cx.background_executor().timer(Duration::from_millis(100)).await;
+                            let (slot_b, clip_b) = cx.update(|cx| {
+                                (
+                                    cx.global::<crate::ui::slot::PlayerSlot>().0.get(),
+                                    cx.global::<crate::ui::slot::PageClip>().0.get(),
+                                )
+                            });
+                            if let (Some(slot), Some(clip)) = (slot_b, clip_b) {
+                                if slot.size.width < px(200.) { continue; }
+                                let slot_right = slot.origin.x + slot.size.width;
+                                let clip_right = clip.origin.x + clip.size.width;
+                                anyhow::ensure!(
+                                    slot.origin.x >= clip.origin.x - px(1.) && slot_right <= clip_right + px(1.),
+                                    "player slot {:?} escapes page_area {:?} (theater={theater})",
+                                    (f32::from(slot.origin.x), f32::from(slot.size.width)),
+                                    (f32::from(clip.origin.x), f32::from(clip.size.width)),
+                                );
+                                ok = true;
+                                break;
+                            }
+                        }
+                        anyhow::ensure!(ok, "watch layout never settled (theater={theater})");
+                    }
+                    Ok(())
+                }.await;
+                let _ = cx.update(|cx| { *finished.borrow_mut() = r; cx.quit(); });
+            }).detach();
+        });
+        result.borrow_mut().as_mut().unwrap();
+    }
+}
+
 #[derive(Clone)]
 struct SidebarData {
     key: u64,
