@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_minimize">Minimizar</string>
+    <string name="player_autoplay">Reprodução automática</string>
+    <string name="player_autoplay_on">Reprodução automática ativada</string>
+    <string name="player_autoplay_off">Reprodução automática desativada</string>
+    <string name="player_captions_unavailable">Este vídeo não tem legendas disponíveis</string>
+    <string name="player_captions">Legendas</string>
+    <string name="player_previous">Anterior</string>
+    <string name="player_next">Próximo</string>
+    <string name="player_pause">Pausar</string>
+    <string name="player_play">Reproduzir</string>
+    <string name="player_fullscreen">Tela cheia</string>
+    <string name="player_retry">Tentar novamente</string>
+    <string name="player_up_next_in">Próximo vídeo em %1$d</string>
+    <string name="player_cancel">Cancelar</string>
+    <string name="player_pull_up">Deslize para cima para escolher o trecho exato</string>
+    <string name="player_play_now">Reproduzir agora</string>
+    <string name="player_skip_highlight">Ir para o destaque</string>
+    <string name="player_skip_segment">Pular %1$s</string>
+    <string name="player_seconds">%1$d segundos</string>
+</resources>

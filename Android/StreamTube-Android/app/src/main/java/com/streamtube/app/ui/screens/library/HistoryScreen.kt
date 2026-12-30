@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.library
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandVertically
@@ -76,8 +79,8 @@ internal fun dayLabel(epochMs: Long, today: LocalDate = LocalDate.now()): String
     val day = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate()
     val diff = ChronoUnit.DAYS.between(day, today)
     return when {
-        diff <= 0L -> "Today"
-        diff == 1L -> "Yesterday"
+        diff <= 0L -> appText(AppR.string.ui_today)
+        diff == 1L -> appText(AppR.string.ui_yesterday)
         diff < 7L -> day.format(DateTimeFormatter.ofPattern("EEEE"))
         day.year == today.year -> day.format(DateTimeFormatter.ofPattern("MMM d"))
         else -> day.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
@@ -99,18 +102,18 @@ fun HistoryScreen() {
     val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
-        BackTopBar("History") {
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, "Search history") }
+        BackTopBar(appText(AppR.string.ui_history)) {
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, appText(AppR.string.ui_search_history)) }
             Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.DeleteSweep, "History options") }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.DeleteSweep, appText(AppR.string.ui_history_options)) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Clear all watch history") },
+                        text = { Text(appText(AppR.string.ui_clear_all_watch_history)) },
                         leadingIcon = { Icon(Icons.Outlined.Delete, null) },
                         onClick = { menu = false; confirmClear = true },
                     )
                     DropdownMenuItem(
-                        text = { Text(if (settings.saveWatchHistory) "Pause watch history" else "Turn on watch history") },
+                        text = { Text(if (settings.saveWatchHistory) appText(AppR.string.ui_pause_watch_history) else appText(AppR.string.ui_turn_on_watch_history)) },
                         leadingIcon = { Icon(if (settings.saveWatchHistory) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null) },
                         onClick = {
                             menu = false
@@ -128,7 +131,7 @@ fun HistoryScreen() {
                 Icon(Icons.Outlined.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Search watch history", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (query.isEmpty()) Text(appText(AppR.string.ui_search_watch_history), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     BasicTextField(
                         query, { query = it }, singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -139,7 +142,7 @@ fun HistoryScreen() {
         }
         if (!settings.saveWatchHistory) {
             Text(
-                "Watch history is paused. Videos you watch won't be added.",
+                appText(AppR.string.ui_watch_history_is_paused_videos_you_watch_won),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
@@ -154,8 +157,8 @@ fun HistoryScreen() {
             filtered.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 StateMessage(
                     Icons.Outlined.History,
-                    if (query.isNotBlank()) "No matches" else "No watch history",
-                    if (query.isNotBlank()) "Nothing in your history matches \"$query\"." else "Videos you watch will show up here.",
+                    if (query.isNotBlank()) appText(AppR.string.ui_no_matches) else appText(AppR.string.ui_no_watch_history),
+                    if (query.isNotBlank()) appText(AppR.string.ui_nothing_in_your_history_matches_1, query) else appText(AppR.string.ui_videos_you_watch_will_show_up_here),
                 )
             }
             else -> {
@@ -168,7 +171,7 @@ fun HistoryScreen() {
                         items(entries, key = { it.videoId }) { e ->
                             HistoryItem(e, progress[e.videoId] ?: 0f, Modifier.animateItem()) {
                                 scope.launch { c.library.removeFromHistory(e.videoId) }
-                                actions.toast("Removed from watch history", "Undo") {
+                                actions.toast(appText(AppR.string.ui_removed_from_watch_history), appText(AppR.string.ui_undo)) {
                                     scope.launch { c.db.history().upsert(e) }
                                 }
                             }
@@ -180,16 +183,16 @@ fun HistoryScreen() {
     }
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
-        title = { Text("Clear watch history?") },
-        text = { Text("All videos you've watched and their resume positions will be removed. This can't be undone.") },
+        title = { Text(appText(AppR.string.ui_clear_watch_history)) },
+        text = { Text(appText(AppR.string.ui_all_videos_you_ve_watched_and_their_resume)) },
         confirmButton = {
             TextButton(onClick = {
                 confirmClear = false
                 scope.launch { c.library.clearHistory() }
-                actions.toast("Watch history cleared")
-            }) { Text("Clear") }
+                actions.toast(appText(AppR.string.ui_watch_history_cleared))
+            }) { Text(appText(AppR.string.ui_clear)) }
         },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(appText(AppR.string.ui_cancel)) } },
     )
 }
 
@@ -208,7 +211,7 @@ private fun HistoryItem(e: HistoryEntry, progress: Float, modifier: Modifier, on
                 label = "swipeBg",
             )
             Box(Modifier.fillMaxSize().background(bg).padding(horizontal = 24.dp), contentAlignment = Alignment.CenterEnd) {
-                Icon(Icons.Outlined.Delete, "Remove", tint = MaterialTheme.colorScheme.onError)
+                Icon(Icons.Outlined.Delete, appText(AppR.string.ui_remove), tint = MaterialTheme.colorScheme.onError)
             }
         },
     ) {

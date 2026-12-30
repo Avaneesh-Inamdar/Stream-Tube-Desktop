@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.account
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -66,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.streamtube.app.data.account.AccountInfo
 import com.streamtube.app.data.account.DeviceCode
 import com.streamtube.app.data.account.PollResult
+import com.streamtube.app.data.account.TvSignInException
 import com.streamtube.app.ui.LocalActions
 import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.components.AppLogo
@@ -98,7 +102,7 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        BackTopBar("Account")
+        BackTopBar(appText(AppR.string.ui_account))
         AnimatedContent(
             targetState = when { code != null -> 2; web != null || tv != null -> 1; else -> 0 },
             transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "account",
@@ -108,15 +112,15 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
                     2 -> code?.let { dc ->
                         CodeSignIn(dc, onCancel = { code = null }, onApproved = { a ->
                             code = null
-                            actions.toast("Signed in as ${a.name}")
+                            actions.toast(appText(AppR.string.ui_signed_in_as_1, a.name))
                         }, onRestart = { code = null; startCode() })
                     }
                     1 -> SignedIn(
                         web, tv,
                         onWebSignIn = onWebSignIn, onCode = ::startCode, busy = busy,
-                        onImport = { scope.launch { if (c.accountSync.sync() == null) actions.toast("Not signed in") } },
-                        onDisconnectWeb = { scope.launch { c.account.disconnectWeb(); actions.toast("Google session removed") } },
-                        onSignOutTv = { scope.launch { c.account.signOutTv(); actions.toast("Signed out") } },
+                        onImport = { scope.launch { if (c.accountSync.sync() == null) actions.toast(appText(AppR.string.ui_not_signed_in)) } },
+                        onDisconnectWeb = { scope.launch { c.account.disconnectWeb(); actions.toast(appText(AppR.string.ui_google_session_removed)) } },
+                        onSignOutTv = { scope.launch { c.account.signOutTv(); actions.toast(appText(AppR.string.ui_signed_out)) } },
                         onSignOutAll = { confirmSignOut = true },
                     )
                     else -> SignedOut(onWebSignIn, ::startCode, busy)
@@ -127,15 +131,15 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
     if (confirmSignOut) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
-            title = { Text("Sign out?") },
-            text = { Text("Stream Tube forgets your account on this device and asks Google to revoke its access. Your local subscriptions, playlists and history stay.") },
+            title = { Text(appText(AppR.string.ui_sign_out_2)) },
+            text = { Text(appText(AppR.string.ui_stream_tube_forgets_your_account_on_this_device)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSignOut = false
-                    scope.launch { c.account.disconnectWeb(); c.account.signOutTv(); actions.toast("Signed out") }
-                }) { Text("Sign out") }
+                    scope.launch { c.account.disconnectWeb(); c.account.signOutTv(); actions.toast(appText(AppR.string.ui_signed_out)) }
+                }) { Text(appText(AppR.string.ui_sign_out)) }
             },
-            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(appText(AppR.string.ui_cancel)) } },
         )
     }
 }
@@ -151,17 +155,17 @@ private fun SignedOut(onWebSignIn: () -> Unit, onCode: () -> Unit, busy: Boolean
         AppLogo()
         Spacer(Modifier.height(8.dp))
         Text(
-            "Sign in to like and dislike, subscribe, comment and reply, and get your own recommendations.",
+            appText(AppR.string.ui_sign_in_to_like_and_dislike_subscribe_comment),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(28.dp))
         Button(onClick = onWebSignIn, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Sign in with Google")
+            Icon(Icons.Outlined.Language, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(appText(AppR.string.ui_sign_in_with_google))
         }
         Spacer(Modifier.height(10.dp))
         OutlinedButton(onClick = onCode, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
             if (busy) Spinner(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Tv, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp)); Text("Sign in with a code")
+            Spacer(Modifier.width(10.dp)); Text(appText(AppR.string.ui_sign_in_with_a_code))
         }
         Spacer(Modifier.height(28.dp))
         PrivacyNote()
@@ -177,8 +181,8 @@ private fun PrivacyNote() {
         Icon(Icons.Outlined.Lock, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(12.dp))
         Text(
-            "You type your password only on Google's own page; Stream Tube never sees it. What it keeps is encrypted with this device's hardware key store, " +
-                "is never backed up or shared, and is only sent to YouTube and Google over HTTPS. Signing out revokes it.",
+            appText(AppR.string.ui_you_type_your_password_only_on_google_s) +
+                appText(AppR.string.ui_is_never_backed_up_or_shared_and_is),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -200,7 +204,7 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
             delay(interval)
             val elapsed = System.currentTimeMillis() - started
             left = (1f - elapsed / (dc.expiresInSec * 1000f)).coerceAtLeast(0f)
-            if (left <= 0f) { error = "The code expired."; break }
+            if (left <= 0f) { error = appText(AppR.string.ui_the_code_expired); break }
             try {
                 when (val r = c.account.pollTvSignIn(dc)) {
                     PollResult.Pending -> Unit
@@ -209,22 +213,22 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
                 }
             } catch (e: java.io.IOException) {
                 // A dropped connection is retried; Google's own refusals end the attempt.
-                if (e.message?.startsWith("Sign-in") == true || e.message?.startsWith("The code") == true) { error = e.message; break }
+                if (e is TvSignInException) { error = e.message; break }
             }
         }
     }
 
     Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Sign in with a code", style = MaterialTheme.typography.headlineSmall)
+        Text(appText(AppR.string.ui_sign_in_with_a_code), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "On your phone or computer, go to youtube.com/activate, sign in, and enter this code:",
+            appText(AppR.string.ui_on_your_phone_or_computer_go_to_youtube),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
         Box(
             Modifier.clip(RoundedCornerShape(16.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                .clickable { copy(context, dc.userCode); actions.toast("Code copied") }.padding(horizontal = 28.dp, vertical = 18.dp),
+                .clickable { copy(context, dc.userCode); actions.toast(appText(AppR.string.ui_code_copied)) }.padding(horizontal = 28.dp, vertical = 18.dp),
         ) {
             Text(dc.userCode, fontFamily = FontFamily.Monospace, fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = 3.sp)
         }
@@ -232,30 +236,30 @@ private fun CodeSignIn(dc: DeviceCode, onCancel: () -> Unit, onApproved: (Accoun
         LinearProgressIndicator(progress = { left }, modifier = Modifier.width(180.dp).clip(CircleShape))
         Spacer(Modifier.height(24.dp))
         Button(onClick = { copy(context, dc.userCode); actions.openUrl(dc.activateUrl) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Open youtube.com/activate")
+            Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(appText(AppR.string.ui_open_youtube_com_activate))
         }
         Spacer(Modifier.height(10.dp))
-        OutlinedButton(onClick = { copy(context, dc.userCode); actions.toast("Code copied") }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
-            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text("Copy code")
+        OutlinedButton(onClick = { copy(context, dc.userCode); actions.toast(appText(AppR.string.ui_code_copied)) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp)) {
+            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp)); Spacer(Modifier.width(10.dp)); Text(appText(AppR.string.ui_copy_code))
         }
         Spacer(Modifier.height(24.dp))
         if (error == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Spinner(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Waiting for you to approve…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(appText(AppR.string.ui_waiting_for_you_to_approve), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onRestart) { Text("Get a new code") }
+            TextButton(onClick = onRestart) { Text(appText(AppR.string.ui_get_a_new_code)) }
         }
-        TextButton(onClick = onCancel) { Text("Cancel") }
+        TextButton(onClick = onCancel) { Text(appText(AppR.string.ui_cancel)) }
     }
 }
 
 private fun copy(context: Context, text: String) {
     // The code alone is useless without the user's approval, so the clipboard is fine for it.
-    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Code", text))
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(appText(AppR.string.ui_code), text))
 }
 
 @Composable
@@ -275,22 +279,22 @@ private fun SignedIn(
         }
         Spacer(Modifier.height(20.dp))
         SessionRow(
-            Icons.Outlined.Language, "Google session",
-            if (web != null) "Connected · comments, replies and comment likes" else "Needed to comment and reply",
-            action = if (web != null) "Remove" else "Sign in", onAction = if (web != null) onDisconnectWeb else onWebSignIn,
+            Icons.Outlined.Language, appText(AppR.string.ui_google_session),
+            if (web != null) appText(AppR.string.ui_connected_comments_replies_and_comment_likes) else appText(AppR.string.ui_needed_to_comment_and_reply),
+            action = if (web != null) appText(AppR.string.ui_remove) else appText(AppR.string.ui_sign_in), onAction = if (web != null) onDisconnectWeb else onWebSignIn,
         )
         SessionRow(
-            Icons.Outlined.Tv, "TV sign-in",
-            if (tv != null) "Connected · likes, subscriptions and your home feed" else "Optional · used for your home feed and likes",
-            action = if (tv != null) "Sign out" else if (busy) "…" else "Add", onAction = if (tv != null) onSignOutTv else onCode,
+            Icons.Outlined.Tv, appText(AppR.string.ui_tv_sign_in),
+            if (tv != null) appText(AppR.string.ui_connected_likes_subscriptions_and_your_home_feed) else appText(AppR.string.ui_optional_used_for_your_home_feed_and_likes),
+            action = if (tv != null) appText(AppR.string.ui_sign_out) else if (busy) "…" else appText(AppR.string.ui_add), onAction = if (tv != null) onSignOutTv else onCode,
         )
-        SessionRow(Icons.Outlined.CloudSync, "Sync account", "Bring in subscriptions, watch history and searches", action = "Sync", onAction = onImport)
+        SessionRow(Icons.Outlined.CloudSync, appText(AppR.string.ui_sync_account), appText(AppR.string.ui_bring_in_subscriptions_watch_history_and_searches), action = appText(AppR.string.ui_sync), onAction = onImport)
         Spacer(Modifier.height(12.dp))
         Box(Modifier.padding(horizontal = 20.dp)) { PrivacyNote() }
         Spacer(Modifier.height(12.dp))
         TextButton(onClick = onSignOutAll, modifier = Modifier.padding(horizontal = 12.dp)) {
             Icon(Icons.AutoMirrored.Outlined.Logout, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
-            Spacer(Modifier.width(10.dp)); Text("Sign out", color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.width(10.dp)); Text(appText(AppR.string.ui_sign_out), color = MaterialTheme.colorScheme.error)
         }
     }
 }

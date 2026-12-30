@@ -1,5 +1,8 @@
 package com.streamtube.app.download
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -28,7 +31,7 @@ class DownloadRepository(
     val downloads: Flow<List<DownloadEntity>> = db.downloads().all()
 
     suspend fun enqueue(video: VideoItem, audioOnly: Boolean, quality: Int): Long {
-        val label = if (audioOnly) "Audio" else "${quality}p"
+        val label = if (audioOnly) appText(AppR.string.ui_audio) else "${quality}p"
         val id = db.downloads().insert(
             DownloadEntity(
                 videoId = video.id, title = video.title, channelName = video.channelName,

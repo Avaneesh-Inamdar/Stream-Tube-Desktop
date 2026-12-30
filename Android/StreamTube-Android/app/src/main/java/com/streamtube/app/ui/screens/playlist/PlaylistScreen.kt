@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.playlist
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
@@ -116,10 +119,10 @@ fun PlaylistScreen(url: String) {
 
     Column(Modifier.fillMaxSize()) {
         BackTopBar(if (listState.firstVisibleItemIndex > 0) title else "") {
-            IconButton(onClick = { vm.toggleSave(); actions.toast(if (saved) "Removed from library" else "Saved to library") }, enabled = d != null) {
-                Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) "Remove from library" else "Save to library")
+            IconButton(onClick = { vm.toggleSave(); actions.toast(if (saved) appText(AppR.string.ui_removed_from_library) else appText(AppR.string.ui_saved_to_library)) }, enabled = d != null) {
+                Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, if (saved) appText(AppR.string.ui_remove_from_library) else appText(AppR.string.ui_save_to_library))
             }
-            IconButton(onClick = { actions.share(title, url) }) { Icon(Icons.Outlined.Share, "Share") }
+            IconButton(onClick = { actions.share(title, url) }) { Icon(Icons.Outlined.Share, appText(AppR.string.ui_share)) }
         }
         when {
             state.loading -> Column {
@@ -179,7 +182,7 @@ private fun PlaylistHeader(d: PlaylistDetails, items: List<VideoItem>, shuffling
         ) {
             Avatar(d.uploaderAvatar, 24.dp)
             Spacer(Modifier.width(8.dp))
-            Text("by " + d.uploader, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(appText(AppR.string.ui_by) + d.uploader, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -197,12 +200,12 @@ private fun PlaylistHeader(d: PlaylistDetails, items: List<VideoItem>, shuffling
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = onPlay, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text("Play all")
+                Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(appText(AppR.string.ui_play_all))
             }
             FilledTonalButton(onClick = onShuffle, enabled = items.isNotEmpty() && !shuffling, modifier = Modifier.weight(1f), shape = RoundedCornerShape(20.dp)) {
                 if (shuffling) Spinner(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Outlined.Shuffle, null, Modifier.size(20.dp))
-                Spacer(Modifier.width(6.dp)); Text("Shuffle")
+                Spacer(Modifier.width(6.dp)); Text(appText(AppR.string.ui_shuffle))
             }
         }
     }

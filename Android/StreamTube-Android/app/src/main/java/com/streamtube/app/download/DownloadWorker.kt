@@ -1,5 +1,7 @@
 package com.streamtube.app.download
 
+import com.streamtube.app.appText
+
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -59,7 +61,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val muxed = if (!entity.audioOnly && (video == null || audio == null)) details.muxedStreams.maxByOrNull { it.height } else null
 
             val parts = listOfNotNull(if (muxed == null) video else muxed, if (muxed == null) audio else null)
-            if (parts.isEmpty()) throw IOException("No downloadable streams for this video")
+            if (parts.isEmpty()) throw IOException(appText(R.string.ui_no_downloadable_streams_for_this_video))
             val total = parts.sumOf { it.contentLength.coerceAtLeast(1) }
             var doneBytes = 0L
             val files = parts.mapIndexed { i, s ->
@@ -81,7 +83,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val name = DownloadRepository.sanitize(details.title) + " [" + details.id + "].$ext"
             val (path, uri) = publish(merged, name, mime)
             val label = when {
-                audioFile -> "Audio • ${audio?.bitrate?.div(1000) ?: 128} kbps"
+                audioFile -> appText(R.string.ui_audio_1_kbps, audio?.bitrate?.div(1000) ?: 128)
                 muxed != null -> "${muxed.height}p"
                 else -> "${minOf(video!!.width, video.height)}p"
             }
@@ -96,7 +98,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             notifyDone(entity, true, null)
             Result.success()
         } catch (e: CancellationException) {
-            dao.get(id)?.let { dao.update(it.copy(status = DownloadEntity.FAILED, error = "Cancelled")) }
+            dao.get(id)?.let { dao.update(it.copy(status = DownloadEntity.FAILED, error = appText(R.string.ui_cancelled))) }
             throw e
         } catch (e: Exception) {
             dao.get(id)?.let { dao.update(it.copy(status = DownloadEntity.FAILED, error = e.message ?: e.javaClass.simpleName)) }
@@ -142,7 +144,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 var got = 0L
                 Http.mediaClient.newCall(req).execute().use { r ->
                     if (r.code == 416 && length <= 0 && pos > 0) return@withContext
-                    if (!r.isSuccessful) throw IOException("Server answered HTTP ${r.code}")
+                    if (!r.isSuccessful) throw IOException(appText(R.string.ui_server_answered_http_1, r.code))
                     r.body.byteStream().use { input ->
                         while (true) {
                             val n = input.read(buf)
@@ -154,7 +156,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         }
                     }
                 }
-                if (got == 0L && (length > 0 || pos == 0L)) throw IOException("The download stopped before it was complete")
+                if (got == 0L && (length > 0 || pos == 0L)) throw IOException(appText(R.string.ui_the_download_stopped_before_it_was_complete))
                 if (length <= 0 && got < chunk) break
             }
         }
@@ -203,7 +205,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val uri = DownloadRepository.publicOutput(ctx, name, mime)
             if (uri != null) {
                 try {
-                    val os = ctx.contentResolver.openOutputStream(uri) ?: throw IOException("Couldn't write to the Downloads folder")
+                    val os = ctx.contentResolver.openOutputStream(uri) ?: throw IOException(appText(R.string.ui_couldn_t_write_to_the_downloads_folder))
                     os.use { file.inputStream().use { input -> input.copyTo(it) } }
                 } catch (e: Exception) {
                     ctx.contentResolver.delete(uri, null, null)
@@ -235,7 +237,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(e.title)
-            .setContentText(if (p >= 0.97f) "Finishing…" else "Downloading • ${(p * 100).toInt()}%")
+            .setContentText(if (p >= 0.97f) appText(R.string.ui_finishing) else appText(R.string.ui_downloading_1, (p * 100).toInt()))
             .setProgress(100, (p * 100).toInt(), p <= 0f)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -252,7 +254,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(e.title)
-            .setContentText(if (ok) "Download complete" else "Download failed${error?.let { ": $it" } ?: ""}")
+            .setContentText(if (ok) appText(R.string.ui_download_complete) else appText(R.string.ui_download_failed_1, error?.let { ": $it" } ?: ""))
             .setAutoCancel(true)
             .setContentIntent(openApp())
             .build()

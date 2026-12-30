@@ -1,5 +1,8 @@
 package com.streamtube.app.player
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -34,7 +37,7 @@ object MediaSources {
         val base = MediaItem.Builder().setMediaId(d.id).setMediaMetadata(metadata(d))
 
         if (d.isLive) {
-            val hls = d.hlsUrl ?: d.dashUrl ?: throw IllegalStateException("This live stream has no playable source")
+            val hls = d.hlsUrl ?: d.dashUrl ?: throw IllegalStateException(appText(AppR.string.ui_no_live_source))
             val item = base.setUri(hls)
                 .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(8_000).build())
                 .build()
@@ -58,7 +61,7 @@ object MediaSources {
         }
         d.hlsUrl?.let { return HlsMediaSource.Factory(dataSourceFactory).createMediaSource(base.setUri(it).build()) }
         d.dashUrl?.let { return DashMediaSource.Factory(dataSourceFactory).createMediaSource(base.setUri(it).build()) }
-        throw IllegalStateException("No playable streams were found for this video")
+        throw IllegalStateException(appText(AppR.string.ui_no_video_source))
     }
 
     const val UNSET = C.TIME_UNSET

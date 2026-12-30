@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.flow.first
@@ -595,7 +598,7 @@ fun PlayerSheet(
                 ) {
                     Icon(
                         if (right) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        "Show the mini player", tint = MaterialTheme.colorScheme.onSurface,
+                        appText(AppR.string.ui_show_the_mini_player), tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -618,9 +621,9 @@ fun PlayerSheet(
                                 state.isPlaying,
                                 transitionSpec = { (androidx.compose.animation.scaleIn(initialScale = 0.6f) + androidx.compose.animation.fadeIn()) togetherWith (androidx.compose.animation.scaleOut(targetScale = 0.6f) + androidx.compose.animation.fadeOut()) },
                                 label = "miniPlay",
-                            ) { playing -> Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play") }
+                            ) { playing -> Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) appText(AppR.string.ui_pause) else appText(AppR.string.ui_play)) }
                         }
-                        IconButton(onClick = { manager.stop(); onClosed() }) { Icon(Icons.Filled.Close, "Close") }
+                        IconButton(onClick = { manager.stop(); onClosed() }) { Icon(Icons.Filled.Close, appText(AppR.string.ui_close)) }
                     }
                     val frac = if (progress.durationMs > 0) progress.positionMs.toFloat() / progress.durationMs else 0f
                     Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(frac.coerceIn(0f, 1f)).height(2.dp).background(MaterialTheme.colorScheme.primary))
@@ -667,13 +670,13 @@ private fun StatsOverlay(manager: PlayerManager, modifier: Modifier) {
             val dropped = p.videoDecoderCounters?.droppedBufferCount ?: 0
             val shown = p.videoDecoderCounters?.renderedOutputBufferCount ?: 0
             value = buildString {
-                appendLine("Video: ${v?.let { "${it.width}x${it.height}@${it.frameRate.takeIf { f -> f > 0 }?.toInt() ?: "?"} ${it.codecs ?: it.sampleMimeType}" } ?: "none"}")
-                appendLine("Audio: ${a?.let { "${it.codecs ?: it.sampleMimeType} ${it.sampleRate} Hz ${it.channelCount}ch" } ?: "none"}")
-                appendLine("Bitrate: ${((v?.bitrate ?: 0) + (a?.bitrate ?: 0)).takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "?"}")
-                appendLine("Buffer health: ${"%.1f".format(p.totalBufferedDuration / 1000f)} s")
-                appendLine("Frames: $dropped dropped of $shown")
-                append("Speed: ${p.playbackParameters.speed}x  Volume: ${(p.volume * 100).toInt()}%")
-                if (p.duration != C.TIME_UNSET) append("\nDuration: ${p.duration / 1000}s")
+                appendLine(appText(AppR.string.ui_video_1, v?.let { "${it.width}x${it.height}@${it.frameRate.takeIf { f -> f > 0 }?.toInt() ?: "?"} ${it.codecs ?: it.sampleMimeType}" } ?: appText(AppR.string.ui_none)))
+                appendLine(appText(AppR.string.ui_audio_1, a?.let { "${it.codecs ?: it.sampleMimeType} ${it.sampleRate} Hz ${it.channelCount}ch" } ?: appText(AppR.string.ui_none)))
+                appendLine(appText(AppR.string.ui_bitrate_1, ((v?.bitrate ?: 0) + (a?.bitrate ?: 0)).takeIf { it > 0 }?.let { "${it / 1000} kbps" } ?: "?"))
+                appendLine(appText(AppR.string.ui_buffer_health_1_s, "%.1f".format(p.totalBufferedDuration / 1000f)))
+                appendLine(appText(AppR.string.ui_frames_1_dropped_of_2, dropped, shown))
+                append(appText(AppR.string.ui_speed_1x_volume_2, p.playbackParameters.speed, (p.volume * 100).toInt()))
+                if (p.duration != C.TIME_UNSET) append(appText(AppR.string.ui_nduration_1s, p.duration / 1000))
             }
             delay(500)
         }
@@ -692,13 +695,13 @@ private fun FloatingOverlay(manager: PlayerManager, playing: Boolean, controls: 
         androidx.compose.animation.AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f))) {
                 IconButton(onClick = onExpand, modifier = Modifier.align(Alignment.TopStart).size(36.dp)) {
-                    Icon(Icons.Filled.OpenInFull, "Expand", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.OpenInFull, appText(AppR.string.ui_expand), tint = Color.White, modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onClose, modifier = Modifier.align(Alignment.TopEnd).size(36.dp)) {
-                    Icon(Icons.Filled.Close, "Close", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.Close, appText(AppR.string.ui_close), tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = { manager.togglePlay() }, modifier = Modifier.align(Alignment.Center).size(44.dp)) {
-                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(32.dp))
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) appText(AppR.string.ui_pause) else appText(AppR.string.ui_play), tint = Color.White, modifier = Modifier.size(32.dp))
                 }
             }
         }

@@ -1,5 +1,8 @@
 package com.streamtube.app.data.account
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import com.streamtube.app.data.LibraryRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,11 +19,11 @@ class SyncResult(
 ) {
     fun summary(): String {
         val parts = buildList {
-            add("$subscriptions subscription${if (subscriptions == 1) "" else "s"}")
-            add("$history new watched video${if (history == 1) "" else "s"}")
-            add("$searches new search${if (searches == 1) "" else "es"}")
+            add(if (subscriptions == 1) appText(AppR.string.ui_1_subscription) else appText(AppR.string.ui_1_subscriptions, subscriptions))
+            add(if (history == 1) appText(AppR.string.ui_1_new_watched_video) else appText(AppR.string.ui_1_new_watched_videos, history))
+            add(if (searches == 1) appText(AppR.string.ui_1_new_search) else appText(AppR.string.ui_1_new_searches, searches))
         }
-        val head = "Synced " + parts.joinToString(", ")
+        val head = appText(AppR.string.ui_synced) + parts.joinToString(", ")
         return if (errors.isEmpty()) head else "$head. ${errors.first()}"
     }
 }
@@ -53,11 +56,11 @@ class AccountSync(private val account: AccountRepository, private val library: L
             try {
                 val errors = ArrayList<String>()
                 val subs = runCatching { account.subscribedChannels().onEach { library.subscribe(it) }.size }
-                    .onFailure { errors += "Subscriptions: ${it.message ?: "failed"}" }.getOrDefault(0)
+                    .onFailure { errors += appText(AppR.string.ui_subscriptions_1, it.message ?: appText(AppR.string.ui_failed)) }.getOrDefault(0)
                 val history = runCatching { library.importHistory(account.watchHistory()) }
-                    .onFailure { errors += "Watch history: ${it.message ?: "failed"}" }.getOrDefault(0)
+                    .onFailure { errors += appText(AppR.string.ui_watch_history_1, it.message ?: appText(AppR.string.ui_failed)) }.getOrDefault(0)
                 val searches = runCatching { library.importSearches(account.searchHistory()) }
-                    .onFailure { errors += "Search history: ${it.message ?: "failed"}" }.getOrDefault(0)
+                    .onFailure { errors += appText(AppR.string.ui_search_history_1, it.message ?: appText(AppR.string.ui_failed)) }.getOrDefault(0)
                 lastSync = System.currentTimeMillis()
                 SyncResult(subs, history, searches, errors).also { if (report) _results.tryEmit(it) }
             } finally {

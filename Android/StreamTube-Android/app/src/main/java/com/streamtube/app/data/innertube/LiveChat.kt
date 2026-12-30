@@ -1,5 +1,8 @@
 package com.streamtube.app.data.innertube
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import com.streamtube.app.data.innertube.J.get
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -23,7 +26,7 @@ class ChatMessage(
 class ChatBatch(val messages: List<ChatMessage>, val next: String?, val timeoutMs: Long, val sendParams: String? = null)
 
 /**
- * The two views of a stream's chat: YouTube's "Top chat" and every message ("Live chat"),
+ * The two views of a stream's chat: YouTube's appText(AppR.string.ui_top_chat) and every message (appText(AppR.string.ui_live_chat)),
  * the send params youtube.com got for the account, and the stream's channel ("UC…").
  */
 class ChatTokens(val top: String, val all: String, val sendParams: String? = null, val channelId: String? = null)
@@ -39,7 +42,7 @@ object LiveChat {
     internal fun tokensFrom(r: JsonElement): ChatTokens? {
         val lc = J.find(r, "liveChatRenderer") ?: return null
         if (J.bool(lc["isReplay"]) == true) return null
-        // Only the main token works on its own; "Top chat" and "Live chat" differ by one flag inside it.
+        // Only the main token works on its own; appText(AppR.string.ui_top_chat) and appText(AppR.string.ui_live_chat) differ by one flag inside it.
         val first = J.s(lc, "/continuations/0/reloadContinuationData/continuation") ?: return null
         val send = J.find(lc, "sendLiveChatMessageEndpoint")?.let { J.str(it["params"]) }
         return ChatTokens(first, first.replaceFirst("ggEMCAQY", "ggEMCAEY"), send, channelIdFrom(r))
@@ -55,7 +58,7 @@ object LiveChat {
         parse(InnerTube.call("live_chat/get_live_chat", client, auth) { put("continuation", token) })
 
     internal fun parse(r: JsonElement): ChatBatch {
-        val c = J.at(r, "/continuationContents/liveChatContinuation") ?: throw java.io.IOException("The chat has ended")
+        val c = J.at(r, "/continuationContents/liveChatContinuation") ?: throw java.io.IOException(appText(AppR.string.ui_the_chat_has_ended))
         val messages = J.arr(c["actions"]).mapNotNull { a -> J.at(a, "/addChatItemAction/item")?.let(::message) }
         val next = (J.at(c, "/continuations/0") as? JsonObject)?.values?.firstOrNull()
         val send = J.find(c, "sendLiveChatMessageEndpoint")?.let { J.str(it["params"]) }

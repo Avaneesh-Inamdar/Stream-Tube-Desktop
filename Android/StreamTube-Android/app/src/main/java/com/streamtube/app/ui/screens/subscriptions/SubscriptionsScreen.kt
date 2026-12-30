@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.subscriptions
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -116,7 +119,7 @@ fun SubscriptionsScreen() {
     val progress by vm.progress.collectAsState()
     val filter by vm.filter.collectAsState()
     var chip by rememberSaveable { mutableIntStateOf(0) }
-    val chips = listOf("All", "Today", "Videos", "Shorts", "Live")
+    val chips = listOf(appText(AppR.string.ui_all), appText(AppR.string.ui_today), appText(AppR.string.ui_videos), "Shorts", appText(AppR.string.ui_live))
 
     LaunchedEffect(subs) { subs?.let { vm.refreshIfStale(it) } }
     com.streamtube.app.ui.OnTabReselect(com.streamtube.app.ui.SubscriptionsRoute) {
@@ -127,7 +130,7 @@ fun SubscriptionsScreen() {
     // A new chip starts from the top.
     LaunchedEffect(chip) { if (vm.grid.firstVisibleItemIndex > 0) vm.grid.scrollToItem(0) }
     LaunchedEffect(refresh.failed, refresh.running) {
-        if (!refresh.running && refresh.failed > 0) actions.toast("${refresh.failed} channel${if (refresh.failed == 1) "" else "s"} couldn't be refreshed")
+        if (!refresh.running && refresh.failed > 0) actions.toast(if (refresh.failed == 1) appText(AppR.string.ui_1_channel_couldn_t_be_refreshed) else appText(AppR.string.ui_1_channels_couldn_t_be_refreshed, refresh.failed))
     }
 
     HideOnScrollScaffold(header = {
@@ -139,7 +142,7 @@ fun SubscriptionsScreen() {
                     LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(start = 8.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(list, key = { it.channelUrl }) { s -> ChannelBubble(s) { actions.openChannel(s.channelUrl, s.name) } }
                     }
-                    TextButton(onClick = { actions.openSubscriptionsManager() }) { Text("All") }
+                    TextButton(onClick = { actions.openSubscriptionsManager() }) { Text(appText(AppR.string.ui_all)) }
                 }
                 ChipRow(chips, chip, { chip = it }, Modifier.padding(bottom = 8.dp))
             }
@@ -154,9 +157,9 @@ fun SubscriptionsScreen() {
             list == null -> Unit
             list.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 StateMessage(
-                    Icons.Outlined.Subscriptions, "No subscriptions yet",
-                    "Subscribe to channels to see their latest videos here, or import your subscriptions from YouTube, NewPipe or FreeTube.",
-                    actionLabel = "Import subscriptions", onAction = { actions.openSettings("backup") },
+                    Icons.Outlined.Subscriptions, appText(AppR.string.ui_no_subscriptions_yet),
+                    appText(AppR.string.ui_subscribe_to_channels_to_see_their_latest_videos),
+                    actionLabel = appText(AppR.string.ui_import_subscriptions), onAction = { actions.openSettings("backup") },
                 )
             }
             else -> {
@@ -180,7 +183,7 @@ fun SubscriptionsScreen() {
                             items(4) { VideoCardSkeleton() }
                         }
                         visible.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                            StateMessage(Icons.Outlined.Subscriptions, "Nothing new", "Pull down to check for new videos.")
+                            StateMessage(Icons.Outlined.Subscriptions, appText(AppR.string.ui_nothing_new), appText(AppR.string.ui_pull_down_to_check_for_new_videos))
                         }
                         else -> {
                             val shorts = if (chip == 0 && !settings.hideShorts) visible.filter { it.isShort }.take(12) else emptyList()

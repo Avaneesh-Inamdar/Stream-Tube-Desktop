@@ -1,5 +1,8 @@
 package com.streamtube.app.data.update
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -85,7 +88,7 @@ class AppUpdater(
         // A debug build ("1.2.2-debug", com.streamtube.app.debug) can't update itself: "-debug" reads
         // as older than the release of the same version, and the release APK installs as a second app.
         if (BuildConfig.DEBUG) {
-            _state.value = if (manual) UpdateState.Error("Debug builds don't update themselves") else UpdateState.Idle
+            _state.value = if (manual) UpdateState.Error(appText(AppR.string.ui_debug_builds_don_t_update_themselves)) else UpdateState.Idle
             return
         }
         _state.value = UpdateState.Checking
@@ -101,7 +104,7 @@ class AppUpdater(
                     }
                 },
                 onFailure = { e ->
-                    _state.value = if (manual) UpdateState.Error(e.message ?: "Could not check for updates") else UpdateState.Idle
+                    _state.value = if (manual) UpdateState.Error(e.message ?: appText(AppR.string.ui_could_not_check_for_updates)) else UpdateState.Idle
                 },
             )
         }
@@ -118,7 +121,7 @@ class AppUpdater(
                     launchInstaller(file)
                 },
                 onFailure = { e ->
-                    _state.value = UpdateState.Error(e.message ?: "Update download failed", release)
+                    _state.value = UpdateState.Error(e.message ?: appText(AppR.string.ui_update_download_failed), release)
                 },
             )
         }
@@ -150,7 +153,7 @@ class AppUpdater(
             .header("User-Agent", Http.BROWSER_UA)
             .build()
         val body = Http.client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("GitHub returned HTTP ${resp.code}")
+            if (!resp.isSuccessful) error(appText(AppR.string.ui_github_returned_http_1, resp.code))
             resp.body.string()
         }
         val releases = json.parseToJsonElement(body).jsonArray
@@ -234,7 +237,7 @@ class AppUpdater(
             .header("User-Agent", Http.BROWSER_UA)
             .build()
         Http.mediaClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Download failed (HTTP ${resp.code})")
+            if (!resp.isSuccessful) error(appText(AppR.string.ui_download_failed_http_1, resp.code))
             val body = resp.body
             val total = body.contentLength().takeIf { it > 0 } ?: release.apkSize
             val digest = MessageDigest.getInstance("SHA-256")
@@ -256,16 +259,16 @@ class AppUpdater(
             }
             if (release.apkSize > 0 && dest.length() != release.apkSize) {
                 dest.delete()
-                error("Downloaded APK is incomplete")
+                error(appText(AppR.string.ui_downloaded_apk_is_incomplete))
             }
             val expected = release.sha256 ?: run {
                 dest.delete()
-                error("Missing SHA-256 checksum for APK")
+                error(appText(AppR.string.ui_missing_sha_256_checksum_for_apk))
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
             if (actual != expected) {
                 dest.delete()
-                error("APK checksum verification failed")
+                error(appText(AppR.string.ui_apk_checksum_verification_failed))
             }
         }
         dest

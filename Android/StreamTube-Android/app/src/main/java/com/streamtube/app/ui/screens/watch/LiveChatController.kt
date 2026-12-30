@@ -1,5 +1,8 @@
 package com.streamtube.app.ui.screens.watch
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import com.streamtube.app.AppContainer
 import com.streamtube.app.data.innertube.ChatMessage
 import com.streamtube.app.data.innertube.ChatTokens
@@ -82,7 +85,7 @@ class LiveChatController(
                     token = batch.next
                     delay(batch.timeoutMs)
                 }
-                _state.update { it.copy(loading = false, error = "The chat has ended") }
+                _state.update { it.copy(loading = false, error = appText(AppR.string.ui_the_chat_has_ended)) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -113,7 +116,7 @@ class LiveChatController(
                 sendParams = fresh?.sendParams
                     ?: fresh?.let { f -> runCatching { LiveChat.poll(f.top, web).sendParams }.getOrNull() }
             }
-            val channelId = channelId() ?: return "Couldn't find the stream's channel"
+            val channelId = channelId() ?: return appText(AppR.string.ui_couldn_t_find_the_stream_s_channel)
             c.account.sendLiveChat(channelId, videoId, text.trim(), sendParams); null
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             e.message?.takeIf { it.length < 200 } ?: describe(e)

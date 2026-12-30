@@ -1,5 +1,8 @@
 package com.streamtube.app.data
 
+import com.streamtube.app.R as AppR
+import com.streamtube.app.appText
+
 import com.streamtube.app.AppContainer
 import com.streamtube.app.data.model.VideoItem
 import com.streamtube.app.data.prefs.K
@@ -28,13 +31,13 @@ class Engagement(private val c: AppContainer) {
         if (next != disliked) c.settings.set(K.dislikedVideos, next)
         if (!c.account.signedIn) return null
         val kind = when (to) { Rating.Liked -> "like"; Rating.Disliked -> "dislike"; Rating.None -> "removelike" }
-        return try { c.account.rate(video.id, kind); null } catch (e: Exception) { "Saved here, but YouTube didn't update: ${describe(e)}" }
+        return try { c.account.rate(video.id, kind); null } catch (e: Exception) { appText(AppR.string.ui_saved_here_but_youtube_didn_t_update_1, describe(e)) }
     }
 
     suspend fun subscribe(channelUrl: String, name: String, avatar: String?, on: Boolean): String? {
         if (on) c.library.subscribe(channelUrl, name, avatar) else c.library.unsubscribe(channelUrl)
         val id = channelUrl.substringAfter("/channel/", "").substringBefore('/').substringBefore('?')
         if (!c.account.signedIn || !id.startsWith("UC")) return null
-        return try { c.account.setSubscribed(id, on); null } catch (e: Exception) { "Saved here, but YouTube didn't update: ${describe(e)}" }
+        return try { c.account.setSubscribed(id, on); null } catch (e: Exception) { appText(AppR.string.ui_saved_here_but_youtube_didn_t_update_1, describe(e)) }
     }
 }

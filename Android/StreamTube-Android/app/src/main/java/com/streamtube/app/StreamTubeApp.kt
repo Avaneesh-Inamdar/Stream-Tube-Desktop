@@ -19,6 +19,7 @@ class StreamTubeApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        appResources = resources
         Http.init(cacheDir)
         NewPipe.init(NewPipeDownloader())
         container = AppContainer(this)
@@ -35,3 +36,9 @@ class StreamTubeApp : Application(), SingletonImageLoader.Factory {
         .crossfade(180)
         .build()
 }
+
+// Application resources follow Android’s app locale, including for callbacks outside Compose.
+private lateinit var appResources: android.content.res.Resources
+
+internal fun appText(@androidx.annotation.StringRes id: Int, vararg args: Any?): String =
+    if (args.isEmpty()) appResources.getString(id) else appResources.getString(id, *args)

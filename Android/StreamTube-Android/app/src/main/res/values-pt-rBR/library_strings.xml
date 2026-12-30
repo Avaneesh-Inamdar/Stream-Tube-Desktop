@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_history">Histórico</string>
+    <string name="library_view_all">Ver tudo</string>
+    <string name="library_history_empty">Os vídeos que você assistir aparecerão aqui.</string>
+    <string name="library_history_paused">O histórico de exibição está pausado.</string>
+    <string name="library_more_actions">Mais ações</string>
+    <string name="library_playlists">Playlists</string>
+    <string name="library_new">Nova</string>
+    <string name="library_downloads">Downloads</string>
+    <string name="library_subscriptions">Inscrições</string>
+    <string name="library_new_playlist">Nova playlist</string>
+    <string name="library_create">Criar</string>
+    <string name="library_playlist_created">Playlist “%1$s” criada</string>
+    <string name="library_open">Abrir</string>
+    <string name="library_not_signed_in">Você não fez login</string>
+    <string name="library_manage_account">Gerenciar conta</string>
+    <string name="library_sign_in_prompt">Faça login para curtir, se inscrever e comentar ›</string>
+    <string name="playlist_watch_later">Assistir mais tarde</string>
+    <string name="playlist_liked_videos">Vídeos marcados com Gostei</string>
+    <string name="playlist_private">Privada</string>
+    <string name="playlist_private_auto">Privada • Automática</string>
+    <plurals name="library_files">
+        <item quantity="one">%1$d arquivo</item>
+        <item quantity="other">%1$d arquivos</item>
+    </plurals>
+    <plurals name="library_channels">
+        <item quantity="one">%1$d canal</item>
+        <item quantity="other">%1$d canais</item>
+    </plurals>
+</resources>
