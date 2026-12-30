@@ -149,8 +149,11 @@ pub struct Comment {
 pub(crate) struct CommentActions {
     pub like: Vec<String>,
     pub unlike: Vec<String>,
+    pub dislike: Vec<String>,
+    pub undislike: Vec<String>,
     pub reply: Option<String>,
     pub liked: bool,
+    pub disliked: bool,
     pub unliked_count: String,
     pub liked_count: String,
 }
