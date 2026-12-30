@@ -149,6 +149,10 @@ pub fn wheel_notch(ev: &ScrollEvent) -> Option<f64> {
 }
 
 pub fn scroll_volume_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App) -> bool {
+    // a finger over the control is scrolling the page
+    if ev.source == ScrollSource::Touch {
+        return false;
+    }
     let delta = WHEEL_ACC.with(|cell| {
         let mut acc = cell.get();
         let step = wheel_step(ev.delta, &mut acc);
@@ -469,6 +473,7 @@ impl Render for MusicBar {
                 }
             }))
             .child(canvas(move |b, _, _| track.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
+            .child(crate::ui::touch::drag_as_mouse())
             .child(div().absolute().left_0().right_0().top(px(7. - base_h / 2.)).child(bar))
             .on_mouse_down(
                 MouseButton::Left,
@@ -624,6 +629,7 @@ impl Render for MusicBar {
             .mx_1()
             .cursor_pointer()
             .child(canvas(move |b, _, _| vol_track.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
+            .child(crate::ui::touch::drag_as_mouse())
             .child(
                 div()
                     .relative()

@@ -377,11 +377,28 @@ pub fn go_back(window: &mut Window, cx: &mut App) {
     }
 }
 
+pub fn go_forward(window: &mut Window, cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.forward(window, cx));
+    }
+}
+
 /// Leaves the watch page while keeping playback (mini player).
 pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
     exit_fullscreen(window, cx);
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| a.leave_to_mini_player(window, cx));
+    }
+}
+
+/// The Miniplayer action: the mini player, or the always-on-top window when the
+/// settings ask for it.
+pub fn open_miniplayer(window: &mut Window, cx: &mut App) {
+    if store::settings_snapshot().pip_always_on_top {
+        exit_fullscreen(window, cx);
+        crate::ui::pip::open(cx);
+    } else {
+        go_back_keep_playing(window, cx);
     }
 }
 
@@ -1499,6 +1516,8 @@ impl Render for Shell {
             .image_cache(a.images.clone())
             .size_full()
             .relative()
+            .child(touch::hold_for_menu())
+            .child(touch::drag_forwarder())
             .child(AnyView::from(self.app.clone()).cached(StyleRefinement::default().size_full()))
             .children(control_overlays())
             .children(main)
@@ -1521,6 +1540,9 @@ pub struct AppView {
     /// space is down: released quickly it toggles pause, held it plays at 2x
     space_down: bool,
     page: AnyView,
+    /// the side the page slides in from: 1 is the right (onwards), -1 the left (back),
+    /// 0 neither
+    page_from: f32,
     pub history: Vec<(Route, AnyView)>,
     forward: Vec<(Route, AnyView)>,
     search: Entity<InputState>,
@@ -1791,6 +1813,7 @@ impl AppView {
         // a hold-for-2x can't outlive the window losing focus (the key/button release goes elsewhere)
         subs.push(cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if window.is_window_active() {
+                sync_reduce_motion(cx);
                 super::history::refresh_current(cx, false);
             } else {
                 this.space_down = false;
@@ -1942,6 +1965,7 @@ impl AppView {
             had_mini_video: false,
             route: start,
             page,
+            page_from: 0.,
             history: Vec::new(),
             forward: Vec::new(),
             search,
@@ -2500,6 +2524,7 @@ impl AppView {
             // re-navigating to the same place refreshes it (like clicking Home again)
             if !matches!(route, Route::Watch { .. }) {
                 crate::ui::slot::clear_slot(cx);
+                self.page_from = 0.;
                 self.page = build_page(&route, window, cx);
                 cx.notify();
             }
@@ -2516,6 +2541,7 @@ impl AppView {
         let page = build_page(&route, window, cx);
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
+        self.page_from = 1.;
         pause_short_on_leave(&old_route, &self.route, cx);
         self.note_video_page();
         if !keep_playing {
@@ -2609,6 +2635,7 @@ impl AppView {
         // a tab that left its watch page keeps the video it owned, so closing
         // it can still stop that video
         // and show the other one
+        self.page_from = if index > self.active_tab { 1. } else { -1. };
         self.active_tab = index;
         if self.independent_tab_playback {
             self.activate_tab_player(index, cx);
@@ -2964,6 +2991,7 @@ impl AppView {
     fn back_inner(&mut self, keep_playing: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.history.pop() {
             crate::ui::slot::clear_slot(cx);
+            self.page_from = -1.;
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
@@ -2999,6 +3027,7 @@ impl AppView {
     pub fn forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((r, p)) = self.forward.pop() {
             crate::ui::slot::clear_slot(cx);
+            self.page_from = 1.;
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
@@ -3115,6 +3144,7 @@ impl AppView {
             let t = player(cx).read(cx).time;
             self.route = Route::Watch { id, playlist, start: Some(t) };
         }
+        self.page_from = 0.;
         self.page = build_page(&self.route, window, cx);
         cx.notify();
     }
@@ -4390,8 +4420,6 @@ impl AppView {
         if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) && !crate::ui::slot::scroll_mini(cx) {
             return None;
         }
-        let id = video.id.clone();
-        let is_short = video.is_short;
         let (right, bottom, w) = self.mini_geom;
         let h = w * 9.0 / 16.0;
         let start = |resize: bool| {
@@ -4417,6 +4445,7 @@ impl AppView {
                 // the cards under the mini player must not get its clicks and hovers
                 // (a click on the video opened the video beneath it instead)
                 .occlude()
+                .child(touch::drag_as_mouse())
                 // the video itself is drawn over this slot by `Shell`
                 .child(div().w_full().h(px(h)).child(crate::ui::slot::slot_canvas(cx.global::<crate::ui::slot::MiniSlot>().0.clone())))
                 .child(
@@ -4430,15 +4459,9 @@ impl AppView {
                         .cursor_grab()
                         .on_mouse_down(MouseButton::Left, start(false))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if std::mem::take(&mut this.mini_dragged) || this.scroll_to_player(cx) {
-                                return;
+                            if !std::mem::take(&mut this.mini_dragged) {
+                                this.open_mini_video(window, cx);
                             }
-                            let route = if is_short && !store::settings_snapshot().shorts_in_player {
-                                Route::Shorts(Some(id.clone()))
-                            } else {
-                                Route::Watch { id: id.clone(), playlist: None, start: None }
-                            };
-                            this.go(route, window, cx)
                         }))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(video.title.clone()))
                         .child(div().text_xs().text_color(p.text2).truncate().child(video.channel_name.clone())),
@@ -4448,6 +4471,12 @@ impl AppView {
                 .child(deferred(div().id("mini-resize-top").absolute().top_0().left_0().right_0().h(px(6.)).cursor(CursorStyle::ResizeUpDown).on_mouse_down(MouseButton::Left, start(true))))
                 .child(deferred(div().id("mini-resize-left").absolute().top_0().left_0().bottom_0().w(px(6.)).cursor(CursorStyle::ResizeLeftRight).on_mouse_down(MouseButton::Left, start(true))))
                 .child(deferred(div().id("mini-resize-corner").absolute().top_0().left_0().size(px(12.)).cursor(CursorStyle::ResizeUpLeftDownRight).on_mouse_down(MouseButton::Left, start(true))))
+                // it rises into its corner; the video follows its slot
+                .with_animation(
+                    "mini-in",
+                    Animation::new(std::time::Duration::from_millis(200)).with_easing(ease_out_quint()),
+                    move |d, t| d.opacity(t).bottom(px(bottom - (1. - t) * 32.)),
+                )
                 .into_any_element(),
         )
     }
@@ -4488,11 +4517,35 @@ impl AppView {
                     this.mini_geom = clamp_mini((right, bottom, w), vw, vh);
                     cx.notify();
                 }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_mini_drag(cx)))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.release_mini_drag(window, cx)))
                 .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_mini_drag(cx)))
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Opens the page of the mini player's video.
+    fn open_mini_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scroll_to_player(cx) {
+            return;
+        }
+        let Some((id, is_short)) = Self::mini_video(player(cx).read(cx)).map(|v| (v.id.clone(), v.is_short)) else { return };
+        let route = if is_short && !store::settings_snapshot().shorts_in_player {
+            Route::Shorts(Some(id))
+        } else {
+            Route::Watch { id, playlist: None, start: None }
+        };
+        self.go(route, window, cx)
+    }
+
+    /// The button was let go over the drag layer. It covers the title strip as soon as
+    /// that is pressed, so a click held for longer than a frame, as every tap is, ends here.
+    fn release_mini_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let clicked = self.mini_drag.as_ref().is_some_and(|d| !d.moved && !d.resize && !d.from_video);
+        self.end_mini_drag(cx);
+        if clicked {
+            self.open_mini_video(window, cx);
+        }
     }
 
     fn end_mini_drag(&mut self, cx: &mut Context<Self>) {
@@ -5075,11 +5128,13 @@ impl Render for AppView {
         }
         if std::mem::take(&mut self.rebuild_page) {
             crate::ui::slot::clear_slot(cx);
+            self.page_from = 0.;
             self.page = build_page(&self.route, window, cx);
             window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         } else if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
             if matches!(self.route, Route::Home | Route::Subscriptions | Route::Channels) {
+                self.page_from = 0.;
                 self.page = build_page(&self.route, window, cx);
             }
         }
@@ -5092,6 +5147,8 @@ impl Render for AppView {
                     let page = build_page(&r, window, cx);
                     let old = std::mem::replace(&mut self.route, r);
                     let old_page = std::mem::replace(&mut self.page, page);
+                    // the player stays where it is
+                    self.page_from = 0.;
                     self.history.push((old, old_page));
                 }
             }
@@ -5143,10 +5200,12 @@ impl Render for AppView {
             crate::player::shorts_preload::clear();
         }
         let page_id = self.page.entity_id();
+        let page_from = if fullscreen { 0. } else { self.page_from };
         let clip = cx.global::<crate::ui::slot::PageClip>().0.clone();
         let page_area = div()
             .relative()
             .overflow_hidden()
+            .on_scroll(touch::swipe_page)
             // the players drawn over this area (by `Shell`) are clipped to it
             .child(canvas(move |b, _, _| clip.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
             // Measure inside the page's px_6 gutters before the cached page lays out its cards.
@@ -5168,14 +5227,15 @@ impl Render for AppView {
                 .h_0(),
             )
             .child(
-                // each newly shown page fades in; the animation stops after 160 ms
+                // each newly shown page fades in while sliding in from the side it's on
                 div()
+                    .relative()
                     .size_full()
                     .child(self.page.clone().cached(StyleRefinement::default().size_full()))
                     .with_animation(
                         SharedString::from(format!("page-in-{}", self.page.entity_id())),
-                        Animation::new(std::time::Duration::from_millis(160)).with_easing(ease_out_quint()),
-                        |d, t| d.opacity(0.35 + 0.65 * t),
+                        Animation::new(std::time::Duration::from_millis(280)).with_easing(ease_out_cubic),
+                        move |d, t| d.opacity(t).left(px(page_from * (1. - t) * 96.)),
                     ),
             )
             // youtube.com's thin bar across the top while a page opens: it runs to the
@@ -5204,7 +5264,13 @@ impl Render for AppView {
                 // on watch pages and very narrow windows the menu is only the drawer (like YouTube)
                 None
             } else {
-                Some(self.render_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
+                let full = ui.sidebar_open && vp.width >= px(RAIL_BELOW);
+                // the menu and the compact rail slide in when one takes the other's place
+                Some(div().relative().flex_none().h_full().child(self.render_sidebar(full, cx)).with_animation(
+                    if full { "sidebar-in" } else { "rail-in" },
+                    Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_out_quint()),
+                    |d, t| d.opacity(t).left(px((t - 1.) * 16.)),
+                ))
             };
             let incognito_banner = crate::incognito::active().then(|| {
                 div()
@@ -5627,11 +5693,21 @@ pub(crate) fn menu_element(window: &Window, cx: &App) -> Option<AnyElement> {
                         cx.set_global(OpenMenu(None));
                         cx.refresh_windows();
                     })
-                    .child(body),
+                    .child(body)
+                    .map(menu_in),
             ),
         )
         .with_priority(3)
         .into_any_element(),
+    )
+}
+
+/// A menu fades in while dropping into place.
+fn menu_in(menu: Stateful<Div>) -> impl IntoElement {
+    menu.relative().with_animation(
+        "menu-in",
+        Animation::new(std::time::Duration::from_millis(120)).with_easing(ease_out_quint()),
+        |d, t| d.opacity(t).top(px((t - 1.) * 6.)),
     )
 }
 
@@ -5779,7 +5855,8 @@ fn player_menu(pos: Point<Pixels>, items: Vec<MenuItem>, more: bool, max_h: Pixe
                     cx.set_global(OpenMenu(None));
                     cx.refresh_windows();
                 })
-                .child(body),
+                .child(body)
+                .map(menu_in),
         ),
     )
     .with_priority(3)

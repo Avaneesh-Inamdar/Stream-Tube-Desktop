@@ -602,7 +602,7 @@ impl Render for PlaylistPage {
                 if self.loading_more {
                     col = col.child(spinner(cx));
                 }
-                col.into_any_element()
+                content_in("pl-items-in", col.relative())
             }
         };
         page_scroll("pl-scroll", &self.scroll).child(div().flex().items_start().gap_6().px_6().pt_6().pb_24().child(header).child(list))

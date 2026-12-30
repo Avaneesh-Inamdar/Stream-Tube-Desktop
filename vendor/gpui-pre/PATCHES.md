@@ -1,7 +1,8 @@
 # Patches to `gpui-pre`
 
 Copy of [gpui-pre 0.3.12](https://crates.io/crates/gpui-pre) (Zed's `gpui`
-crate, Apache-2.0) with fixes in `src/gestures.rs` and `src/elements/img.rs`.
+crate, Apache-2.0) with changes in `src/gestures.rs`, `src/elements/div.rs` and
+`src/elements/img.rs`.
 
 Animated images asked for a new window frame on every vsync while visible, even
 when their next frame was 100 ms away. Each of those frames re-rendered the view
@@ -28,6 +29,10 @@ least 1.9 times (and at least 24px) further along the other axis, the same
 ratio `OngoingScroll` uses to unlock trackpad scrolls. The content then catches
 up with the finger's whole travel along the new axis. Test:
 `pan_switches_axis_when_finger_turns`.
+
+Hover backgrounds (`src/elements/div.rs`): an element with an id and a plain-color
+`hover` background fades to it and back in 120 ms instead of switching at once. With
+reduced motion it switches at once, as upstream.
 
 Right-to-left lines that wrap (`src/text_system/line_layout.rs`): the Windows and
 WGPU text backends hand over right-to-left runs in visual order, so wrapping by glyph

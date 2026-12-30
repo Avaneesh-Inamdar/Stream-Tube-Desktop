@@ -336,7 +336,7 @@ impl Render for SearchPage {
                 let page = cx.entity().downgrade();
                 let loading_more = self.loading_more;
                 let more_failed = self.more_failed;
-                list(self.scroll.clone(), move |index, _, cx| {
+                let results = list(self.scroll.clone(), move |index, _, cx| {
                     let element = match &rows[index] {
                         SearchRow::Result(item) => match &items[*item] {
                             Item::Video(video) => video_row(video, thumb_w, cx),
@@ -373,12 +373,8 @@ impl Render for SearchPage {
                     };
                     // full width, so the results column sits in the middle on wide windows
                     div().w_full().flex().justify_center().child(div().w(width).pb_4().child(element)).into_any_element()
-                })
-                .absolute()
-                .inset_0()
-                .px_6()
-                .pb_24()
-                .into_any_element()
+                });
+                content_in("search-items-in", results.absolute().inset_0().px_6().pb_24())
             }
         };
         div().size_full().flex().flex_col().child(controls).child(
