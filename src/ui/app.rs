@@ -3464,6 +3464,13 @@ impl AppView {
                 }
             }
             match k {
+                // Ctrl+F: find in comments, like find-in-page in a browser
+                "f" if !m.shift && !dialog_focused && matches!(self.route, Route::Watch { .. }) => {
+                    if let Ok(page) = self.page.clone().downcast::<super::pages::watch::WatchPage>() {
+                        page.update(cx, |p, cx| p.open_comment_search(window, cx));
+                        return;
+                    }
+                }
                 "t" if !m.shift => {
                     self.new_tab(Route::Home, true, window, cx);
                     return;
@@ -3505,6 +3512,16 @@ impl AppView {
                 cx.set_global(OpenMenu(None));
                 cx.notify();
                 return;
+            }
+            // Esc closes the Ctrl+F comment search before going back a page
+            if matches!(self.route, Route::Watch { .. }) {
+                if let Ok(page) = self.page.clone().downcast::<super::pages::watch::WatchPage>() {
+                    if page.update(cx, |p, cx| p.close_comment_search(cx)) {
+                        window.focus(&self.focus, cx);
+                        cx.notify();
+                        return;
+                    }
+                }
             }
             // the player's gear menu, like youtube.com: Esc closes it and stays on the video
             if self.main_view.update(cx, |v, cx| v.close_menu(cx)) || self.mini_view.update(cx, |v, cx| v.close_menu(cx)) {

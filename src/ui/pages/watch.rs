@@ -41,6 +41,12 @@ pub(crate) struct CommentDraft {
     pub(crate) sending: bool,
 }
 
+/// The Ctrl+F comment search bar and its change subscription.
+struct CommentSearch {
+    input: Entity<InputState>,
+    _sub: Subscription,
+}
+
 pub struct WatchPage {
     id: String,
     player: Entity<Player>,
@@ -57,6 +63,8 @@ pub struct WatchPage {
     comments_generation: u64,
     comment_layout: std::rc::Rc<std::cell::RefCell<CommentLayoutCache>>,
     comment_draft: Option<CommentDraft>,
+    /// Ctrl+F find-in-comments bar; `None` while closed
+    comment_search: Option<CommentSearch>,
     sending_reactions: HashSet<String>,
     comment_sort_new: bool,
     /// "Timed" view: comments that mention a timestamp, shown once playback reaches it
@@ -134,6 +142,11 @@ fn comment_window(count: usize, heights: &[f32], list_top: Option<f32>, vp_top: 
     }
     (start, end, top_h, bottom_h)
 }
+/// Ctrl+F match: the (already lowercased) query in the text or author name.
+fn comment_matches(c: &Comment, query: &str) -> bool {
+    c.text.to_lowercase().contains(query) || c.author.to_lowercase().contains(query)
+}
+
 static CHAPTERS_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn toggle_chapters(cx: &mut App) {
@@ -252,6 +265,7 @@ impl WatchPage {
             comments_generation: 0,
             comment_layout: Default::default(),
             comment_draft: None,
+            comment_search: None,
             sending_reactions: HashSet::new(),
             comment_sort_new: false,
             comment_timed: false,
@@ -1138,6 +1152,52 @@ impl WatchPage {
             .filter(|account| crate::api::web::is_current_session(account)).cloned()
     }
 
+    /// Ctrl+F: open the comment search bar (or refocus it) and unfold the
+    /// comments on a narrow window so the bar and its results are visible.
+    pub(crate) fn open_comment_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if store::settings_snapshot().hide_comments || cx.global::<UiState>().fullscreen {
+            return;
+        }
+        self.comments_open = true;
+        if self.comment_search.is_none() {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(translate("Search comments")));
+            let sub = cx.subscribe_in(&input, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    // the filtered list is a different list: forget measured heights
+                    let mut cache = this.comment_layout.borrow_mut();
+                    cache.list_top = None;
+                    cache.heights.clear();
+                    drop(cache);
+                    cx.notify();
+                }
+            });
+            self.comment_search = Some(CommentSearch { input, _sub: sub });
+        }
+        if let Some(search) = &self.comment_search {
+            window.focus(&search.input.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    /// Esc / the bar's close button: close the search and unfilter the list.
+    /// Returns whether a search bar was open.
+    pub(crate) fn close_comment_search(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.comment_search.take().is_none() {
+            return false;
+        }
+        let mut cache = self.comment_layout.borrow_mut();
+        cache.list_top = None;
+        cache.heights.clear();
+        drop(cache);
+        cx.notify();
+        true
+    }
+
+    /// The active search query, lowercased; empty while the bar is closed or blank.
+    fn comment_query(&self, cx: &App) -> String {
+        self.comment_search.as_ref().map(|s| s.input.read(cx).value().trim().to_lowercase()).unwrap_or_default()
+    }
+
     fn compose_comment(&mut self, parent: Option<String>, params: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(account) = self.comment_account() else { return };
         if self.comment_draft.as_ref().is_some_and(|draft| draft.sending) { return; }
@@ -1523,6 +1583,40 @@ impl WatchPage {
                     })))
                 }),
         );
+        let query = self.comment_query(cx);
+        if let Some(search) = &self.comment_search {
+            let matched = if query.is_empty() {
+                data.comments.len()
+            } else {
+                data.comments.iter().filter(|c| comment_matches(c, &query)).count()
+            };
+            let input = search.input.clone();
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon("search").size_4().text_color(p.text2))
+                    .child(div().flex_1().min_w_0().child(Input::new(&search.input)))
+                    .child(div().flex_none().text_sm().text_color(p.text2).child(format!("{matched} / {}", data.comments.len())))
+                    .when(!query.is_empty(), |d| {
+                        d.child(pill("comment-search-clear", None, "Clear", cx).on_click(cx.listener(move |this, _, window, cx| {
+                            input.update(cx, |s, cx| s.set_value("", window, cx));
+                            let mut cache = this.comment_layout.borrow_mut();
+                            cache.list_top = None;
+                            cache.heights.clear();
+                            drop(cache);
+                            cx.notify();
+                        })))
+                    })
+                    .child(icon_button("comment-search-close", "x", cx).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_comment_search(cx);
+                    }))),
+            );
+            if !query.is_empty() && matched == 0 {
+                col = col.child(div().text_sm().text_color(p.text2).child(translate("No matching comments").to_string()));
+            }
+        }
         if let Some(editor) = self.comment_editor(None, cx) {
             col = col.child(editor);
         } else if let Some(params) = data.create_params.clone().filter(|_| self.comment_account().is_some()) {
@@ -1550,6 +1644,9 @@ impl WatchPage {
             let mut reached: Vec<(f64, Comment)> = stamped.into_iter().filter(|(t, _)| *t <= now + 0.5).collect();
             reached.reverse();
             let later = total - reached.len();
+            if !query.is_empty() {
+                reached.retain(|(_, c)| comment_matches(c, &query));
+            }
             col = col.child(div().text_sm().text_color(p.text2).child(if total == 0 {
                 if data.continuation.is_some() && data.comments.len() < 400 {
                     tf!("Looking for comments with timestamps… ({0} checked)", data.comments.len())
@@ -1599,7 +1696,13 @@ impl WatchPage {
                 );
             }
         } else {
-            let count = data.comments.len();
+            // Ctrl+F: the virtual list runs over the matching comments only
+            let shown: Vec<usize> = if query.is_empty() {
+                (0..data.comments.len()).collect()
+            } else {
+                data.comments.iter().enumerate().filter(|(_, c)| comment_matches(c, &query)).map(|(i, _)| i).collect()
+            };
+            let count = shown.len();
             let vp = self.scroll.bounds();
             let vp_top: f32 = vp.origin.y.into();
             let vp_bottom = vp_top + f32::from(vp.size.height);
@@ -1639,7 +1742,7 @@ impl WatchPage {
                     div()
                         .relative()
                         .pb_6()
-                        .child(self.render_comment(&data.comments[i], false, cx))
+                        .child(self.render_comment(&data.comments[shown[i]], false, cx))
                         .child(
                             canvas(
                                 move |b, _, _| {
@@ -2581,7 +2684,7 @@ pub(crate) fn reply_parents(list: &[Comment]) -> Vec<Option<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Comment, reply_parents};
+    use super::{Comment, comment_matches, reply_parents};
     fn c(author: &str, text: &str) -> Comment {
         Comment { author: author.into(), text: text.into(), ..Default::default() }
     }
@@ -2599,6 +2702,13 @@ mod tests {
         let p = reply_parents(&list);
         // index 3 is already three levels deep, so answers to it sit beside it
         assert_eq!(p, vec![None, Some(0), None, Some(1), None, Some(1), Some(1)]);
+    }
+    #[test]
+    fn comment_search_matches_text_and_author_case_insensitively() {
+        let comment = c("@Ann", "Great SOLO at 1:23");
+        assert!(comment_matches(&comment, "solo"));
+        assert!(comment_matches(&comment, "@ann"));
+        assert!(!comment_matches(&comment, "drums"));
     }
 }
 
