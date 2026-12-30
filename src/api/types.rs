@@ -145,11 +145,18 @@ pub struct Comment {
     pub(crate) actions: CommentActions,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EditCommentTarget {
+    Comment(String),
+    Reply(String),
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CommentActions {
     pub like: Vec<String>,
     pub unlike: Vec<String>,
     pub reply: Option<String>,
+    pub edit: Option<EditCommentTarget>,
     pub liked: bool,
     pub unliked_count: String,
     pub liked_count: String,

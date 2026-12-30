@@ -32,9 +32,10 @@ struct LiveChat {
 const CHAT_KEEP: usize = 250;
 const MAX_RELATED_PAGES: u8 = 12;
 
-/// A comment or reply being written (the Shorts panel uses it too).
+/// A comment, reply, or edit being written (the Shorts panel uses it too).
 pub(crate) struct CommentDraft {
     pub(crate) parent: Option<String>,
+    pub(crate) edit_target: Option<EditCommentTarget>,
     pub(crate) params: String,
     pub(crate) account: Arc<()>,
     pub(crate) input: Entity<InputState>,
@@ -1144,7 +1145,27 @@ impl WatchPage {
         let hint = translate(if parent.is_some() { "Write a reply" } else { "Write a comment" });
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.comment_draft = Some(CommentDraft { parent, params, account, input, sending: false });
+        self.comment_draft = Some(CommentDraft { parent, edit_target: None, params, account, input, sending: false });
+        cx.notify();
+    }
+
+    fn edit_comment(&mut self, comment_id: String, target: EditCommentTarget, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(account) = self.comment_account() else { return };
+        if self.comment_draft.as_ref().is_some_and(|draft| draft.sending) { return; }
+        let input = cx.new(|cx| {
+            let mut i = InputState::new(window, cx).placeholder(translate("Edit comment"));
+            i.set_value(text, window, cx);
+            i
+        });
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        self.comment_draft = Some(CommentDraft {
+            parent: Some(comment_id),
+            edit_target: Some(target),
+            params: String::new(),
+            account,
+            input,
+            sending: false,
+        });
         cx.notify();
     }
 
@@ -1153,9 +1174,49 @@ impl WatchPage {
         if !crate::api::web::is_current_session(&draft.account) { return; }
         let text = draft.input.read(cx).value().to_string();
         if text.trim().is_empty() { return; }
-        let (account, parent, params) = (draft.account.clone(), draft.parent.clone(), draft.params.clone());
+        let (account, parent, params, edit_target) = (draft.account.clone(), draft.parent.clone(), draft.params.clone(), draft.edit_target.clone());
         draft.sending = true;
         cx.notify();
+        if let (Some(comment_id), Some(target)) = (parent.clone(), edit_target) {
+            let new_text = text.trim().to_string();
+            cx.spawn(async move |this, cx| {
+                let conn = account.clone();
+                let send_text = new_text.clone();
+                let result = blocking(move || innertube::update_comment(&conn, &target, &send_text)).await;
+                let _ = this.update(cx, |this, cx| {
+                    match result {
+                        Ok(published) => {
+                            this.comment_draft = None;
+                            if crate::api::web::is_current_session(&account) {
+                                let update = |c: &mut Comment| {
+                                    c.text = new_text.clone();
+                                    if let Some(ref pub_time) = published {
+                                        c.published = pub_time.clone();
+                                    } else if !c.published.is_empty() && !c.published.contains("(edited)") {
+                                        c.published = format!("{} (edited)", c.published);
+                                    }
+                                };
+                                if let Some(Load::Ready(page)) = this.comments.as_mut() {
+                                    Arc::make_mut(page).comments.iter_mut().filter(|c| c.id == comment_id).for_each(update);
+                                }
+                                for replies in this.replies.values_mut() {
+                                    if let Load::Ready((list, _)) = replies {
+                                        list.iter_mut().filter(|c| c.id == comment_id).for_each(update);
+                                    }
+                                }
+                            }
+                            toast(cx, translate("Comment updated"));
+                        }
+                        Err(_) => {
+                            if let Some(draft) = this.comment_draft.as_mut() { draft.sending = false; }
+                            toast(cx, translate("Couldn't update the comment"));
+                        }
+                    }
+                    cx.notify();
+                });
+            }).detach();
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let reply = parent.is_some();
             let result = blocking(move || {
@@ -1187,18 +1248,31 @@ impl WatchPage {
         }).detach();
     }
 
-    fn comment_editor(&self, parent: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let draft = self.comment_draft.as_ref().filter(|draft| draft.parent.as_deref() == parent)?;
-        if !crate::api::web::is_current_session(&draft.account) { return None; }
-        Some(div().flex().flex_col().gap_2()
+    fn render_draft_box(&self, draft: &CommentDraft, cx: &mut Context<Self>) -> AnyElement {
+        let is_edit = draft.edit_target.is_some();
+        let label = if draft.sending { "Sending…" } else if is_edit { "Save" } else if draft.parent.is_some() { "Reply" } else { "Post comment" };
+        let ic = if is_edit { Some("check") } else { Some("send") };
+        div().flex().flex_col().gap_2()
             .child(Input::new(&draft.input).disabled(draft.sending))
             .child(div().flex().justify_end().gap_2()
                 .child(pill("comment-cancel", None, "Cancel", cx).when(!draft.sending, |button| {
                     button.on_click(cx.listener(|this, _, _, cx| { this.comment_draft = None; cx.notify(); }))
                 }))
-                .child(pill("comment-submit", Some("send"), if draft.sending { "Sending…" } else if parent.is_some() { "Reply" } else { "Post comment" }, cx)
+                .child(pill("comment-submit", ic, label, cx)
                     .when(!draft.sending, |button| button.on_click(cx.listener(|this, _, _, cx| this.submit_comment(cx)))))
-            ).into_any_element())
+            ).into_any_element()
+    }
+
+    fn comment_editor(&self, parent: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let draft = self.comment_draft.as_ref().filter(|draft| draft.edit_target.is_none() && draft.parent.as_deref() == parent)?;
+        if !crate::api::web::is_current_session(&draft.account) { return None; }
+        Some(self.render_draft_box(draft, cx))
+    }
+
+    fn edit_editor(&self, comment_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let draft = self.comment_draft.as_ref().filter(|draft| draft.edit_target.is_some() && draft.parent.as_deref() == Some(comment_id))?;
+        if !crate::api::web::is_current_session(&draft.account) { return None; }
+        Some(self.render_draft_box(draft, cx))
     }
 
     fn toggle_comment_like(&mut self, comment: Comment, cx: &mut Context<Self>) {
@@ -1306,7 +1380,11 @@ impl WatchPage {
                             .when(c.is_verified, |d| d.child(icon("badge-check").size_3().text_color(p.text2)))
                             .child(div().text_xs().text_color(p.text2).child(c.published.clone())),
                     )
-                    .child(div().text_sm().text_color(p.text).child(comment_body(format!("ct-{}", c.id), c, cx)))
+                    .child(if let Some(editor) = self.edit_editor(&c.id, cx) {
+                        editor
+                    } else {
+                        div().text_sm().text_color(p.text).child(comment_body(format!("ct-{}", c.id), c, cx)).into_any_element()
+                    })
                     .child(
                         div()
                             .flex()
@@ -1331,6 +1409,12 @@ impl WatchPage {
                                 let id = c.id.clone();
                                 d.child(pill(SharedString::from(format!("comment-reply-{}", id)), None, "Reply", cx)
                                     .on_click(cx.listener(move |this, _, window, cx| this.compose_comment(Some(id.clone()), params.clone(), window, cx))))
+                            })
+                            .when_some(c.actions.edit.clone().filter(|_| self.comment_account().is_some()), |d, target| {
+                                let id = c.id.clone();
+                                let existing = c.text.clone();
+                                d.child(pill(SharedString::from(format!("comment-edit-{}", id)), Some("pencil"), "Edit", cx)
+                                    .on_click(cx.listener(move |this, _, window, cx| this.edit_comment(id.clone(), target.clone(), existing.clone(), window, cx))))
                             })
                             .when(c.hearted, |d| {
                                 let creator = match &self.info {
