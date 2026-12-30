@@ -49,16 +49,16 @@ pub enum KeyboardFeedback {
     Mute(bool),
 }
 
-const SEEK_DISK_CACHE_LIMIT: u64 = 128 * 1024 * 1024;
-const BACK_CACHE_SIZE: &str = "12MiB";
+const SEEK_DISK_CACHE_LIMIT: u64 = 64 * 1024 * 1024;
+const BACK_CACHE_SIZE: &str = "4MiB";
 
-/// Forward cache: "Read further ahead" keeps about 20 minutes of a 1080p video.
+/// Forward cache tuned for low RAM usage while keeping smooth playback.
 fn cache_bytes(s: &store::Settings) -> &'static str {
-    if s.read_ahead { "400MiB" } else { "48MiB" }
+    if s.read_ahead { "120MiB" } else { "20MiB" }
 }
 
 fn cache_secs(s: &store::Settings) -> &'static str {
-    if s.read_ahead { "1200" } else { "40" }
+    if s.read_ahead { "300" } else { "20" }
 }
 
 /// Picture presets: (key, label, [brightness, tint hue in degrees, tint strength, unused]).
@@ -1780,10 +1780,10 @@ impl Player {
         // Bound network readahead so previously buffered ranges survive a seek,
         // while keeping a steady live buffer and reconnect resilience (#442).
         if info.is_live {
-            opts.push("cache-secs=30".into());
+            opts.push("cache-secs=15".into());
             opts.push("demuxer-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5".into());
         } else {
-            opts.push("cache-secs=40".into());
+            opts.push("cache-secs=20".into());
         }
         if let Some(t) = start.filter(|t| *t > 0.0) {
             opts.push(format!("start={t}"));
@@ -2705,7 +2705,11 @@ impl Player {
         if let Some(old) = self.frame.take() {
             cx.drop_image(old, None);
         }
+        for old in self.old_frames.drain(..) {
+            cx.drop_image(old, None);
+        }
         self.sync_idle(cx);
+        crate::ui::image_cache::trim_working_set();
         cx.notify();
     }
 

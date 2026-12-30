@@ -35,7 +35,7 @@ pub(crate) fn remember_media_playlist(url: &str, text: Arc<str>) {
 }
 
 pub(crate) fn remember_vod_playlist(url: &str, text: Arc<str>) {
-    const MAX_BYTES: usize = 8 << 20;
+    const MAX_BYTES: usize = 2 << 20;
     if text.len() > MAX_BYTES / 2 || !text.starts_with("#EXTM3U") {
         return;
     }
@@ -44,7 +44,7 @@ pub(crate) fn remember_vod_playlist(url: &str, text: Arc<str>) {
         return;
     }
     let mut bytes = text.len() + cache.iter().map(|(_, p)| p.len()).sum::<usize>();
-    while cache.len() >= 16 || bytes > MAX_BYTES {
+    while cache.len() >= 8 || bytes > MAX_BYTES {
         let Some((_, old)) = cache.pop_front() else { break };
         bytes -= old.len();
     }
