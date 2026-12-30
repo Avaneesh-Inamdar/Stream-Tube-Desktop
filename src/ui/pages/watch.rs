@@ -35,10 +35,20 @@ const MAX_RELATED_PAGES: u8 = 12;
 /// A comment or reply being written (the Shorts panel uses it too).
 pub(crate) struct CommentDraft {
     pub(crate) parent: Option<String>,
+    pub(crate) thread_id: Option<String>,
     pub(crate) params: String,
     pub(crate) account: Arc<()>,
     pub(crate) input: Entity<InputState>,
     pub(crate) sending: bool,
+}
+
+pub(crate) fn bump_reply_count(count: &mut String) {
+    let trimmed = count.trim();
+    if trimmed.is_empty() {
+        *count = "1".to_string();
+    } else if let Ok(n) = trimmed.replace(',', "").parse::<u64>() {
+        *count = (n + 1).to_string();
+    }
 }
 
 pub struct WatchPage {
@@ -795,7 +805,11 @@ impl WatchPage {
                 match res {
                     Ok(p) => {
                         if let Some(Load::Ready((list, cont))) = this.replies.get_mut(&comment_id) {
-                            list.extend(p.comments);
+                            for c in p.comments {
+                                if !list.iter().any(|existing| existing.id == c.id) {
+                                    list.push(c);
+                                }
+                            }
                             *cont = p.continuation;
                         } else {
                             this.replies.insert(comment_id, Load::Ready((p.comments, p.continuation)));
@@ -1138,13 +1152,27 @@ impl WatchPage {
             .filter(|account| crate::api::web::is_current_session(account)).cloned()
     }
 
-    fn compose_comment(&mut self, parent: Option<String>, params: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn compose_comment(
+        &mut self,
+        parent: Option<String>,
+        thread_id: Option<String>,
+        params: String,
+        prefill: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(account) = self.comment_account() else { return };
         if self.comment_draft.as_ref().is_some_and(|draft| draft.sending) { return; }
         let hint = translate(if parent.is_some() { "Write a reply" } else { "Write a comment" });
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let input = cx.new(|cx| {
+            let mut i = InputState::new(window, cx).placeholder(hint);
+            if let Some(val) = prefill {
+                i.set_value(val, window, cx);
+            }
+            i
+        });
         window.focus(&input.read(cx).focus_handle(cx), cx);
-        self.comment_draft = Some(CommentDraft { parent, params, account, input, sending: false });
+        self.comment_draft = Some(CommentDraft { parent, thread_id, params, account, input, sending: false });
         cx.notify();
     }
 
@@ -1153,29 +1181,56 @@ impl WatchPage {
         if !crate::api::web::is_current_session(&draft.account) { return; }
         let text = draft.input.read(cx).value().to_string();
         if text.trim().is_empty() { return; }
-        let (account, parent, params) = (draft.account.clone(), draft.parent.clone(), draft.params.clone());
+        let (account, parent, thread_id, params) = (draft.account.clone(), draft.parent.clone(), draft.thread_id.clone(), draft.params.clone());
         draft.sending = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let conn = account.clone();
             let reply = parent.is_some();
             let result = blocking(move || {
-                if reply { innertube::post_reply(&account, &params, &text) } else { innertube::post_comment(&account, &params, &text) }
+                if reply { innertube::post_reply(&conn, &params, &text) } else { innertube::post_comment(&conn, &params, &text) }
             })
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => {
+                    Ok(created) => {
                         this.comment_draft = None;
-                        let page = this.comments.as_ref().and_then(Load::ready);
-                        let sorted = page.and_then(|page| page.sort_new_token.clone());
-                        let initial = this.info.ready().and_then(|info| info.comments_token.clone());
-                        if parent.is_none() {
-                            this.comment_sort_new = sorted.is_some();
+                        if crate::api::web::is_current_session(&account) {
+                            if let Some(thread_id) = thread_id.or(parent.clone()) {
+                                let mut parent_token = None;
+                                if let Some(Load::Ready(page)) = this.comments.as_mut() {
+                                    if let Some(p) = Arc::make_mut(page).comments.iter_mut().find(|c| c.id == thread_id) {
+                                        bump_reply_count(&mut p.reply_count);
+                                        parent_token = p.replies_token.clone();
+                                    }
+                                }
+                                if let Some(reply) = created {
+                                    if let Some(Load::Ready((list, _))) = this.replies.get_mut(&thread_id) {
+                                        if !list.iter().any(|existing| existing.id == reply.id) {
+                                            list.push(reply);
+                                        }
+                                    } else {
+                                        this.replies.insert(thread_id.clone(), Load::Ready((vec![reply], parent_token)));
+                                    }
+                                } else if let Some(tok) = parent_token {
+                                    this.replies.remove(&thread_id);
+                                    this.load_replies(thread_id, tok, cx);
+                                }
+                            } else if let (Some(comment), Some(Load::Ready(page))) = (created, this.comments.as_mut()) {
+                                let comments = &mut Arc::make_mut(page).comments;
+                                let pos = comments.iter().position(|c| !c.is_pinned).unwrap_or(comments.len());
+                                comments.insert(pos, comment);
+                            } else {
+                                let page = this.comments.as_ref().and_then(Load::ready);
+                                let sorted = page.and_then(|page| page.sort_new_token.clone());
+                                let initial = this.info.ready().and_then(|info| info.comments_token.clone());
+                                this.comment_sort_new = sorted.is_some();
+                                let token = if this.comment_sort_new { sorted.or(initial) } else { initial };
+                                this.replies.clear();
+                                if let Some(token) = token { this.load_comments(token, false, cx); }
+                            }
                         }
-                        let token = if this.comment_sort_new { sorted.or(initial) } else { initial };
-                        this.replies.clear();
-                        if let Some(token) = token { this.load_comments(token, false, cx); }
-                        toast(cx, translate(if parent.is_some() { "Reply posted" } else { "Comment posted" }));
+                        toast(cx, translate(if reply { "Reply posted" } else { "Comment posted" }));
                     }
                     Err(_) => {
                         if let Some(draft) = this.comment_draft.as_mut() { draft.sending = false; }
@@ -1235,28 +1290,29 @@ impl WatchPage {
     }
 
     fn render_comment(&mut self, c: &Comment, is_reply: bool, cx: &mut Context<Self>) -> AnyElement {
-        self.render_comment_t(c, is_reply, false, cx)
+        self.render_comment_t(c, is_reply, false, &c.id, cx)
     }
 
     /// A reply and, hanging under it, the replies that answer it.
-    fn reply_subtree(&mut self, list: &[Comment], parents: &[Option<usize>], i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn reply_subtree(&mut self, list: &[Comment], parents: &[Option<usize>], i: usize, thread_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let kids: Vec<usize> = (i + 1..list.len()).filter(|&j| parents[j] == Some(i)).collect();
-        let me = self.render_comment_t(&list[i], true, !kids.is_empty(), cx);
+        let me = self.render_comment_t(&list[i], true, !kids.is_empty(), thread_id, cx);
         if kids.is_empty() {
             return me;
         }
         let mut col = div().flex().flex_col().child(me);
         for (k, &j) in kids.iter().enumerate() {
-            col = col.child(thread_branch(self.reply_subtree(list, parents, j, cx), k + 1 == kids.len(), 24., p.border));
+            col = col.child(thread_branch(self.reply_subtree(list, parents, j, thread_id, cx), k + 1 == kids.len(), 24., p.border));
         }
         col.into_any_element()
     }
 
     /// `thread`: draw the thread line down from the avatar (replies hang below).
-    fn render_comment_t(&mut self, c: &Comment, is_reply: bool, thread: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_comment_t(&mut self, c: &Comment, is_reply: bool, thread: bool, thread_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let cid = c.id.clone();
+        let tid = thread_id.to_string();
         let token = c.replies_token.clone();
         let replies = self.replies.get(&c.id);
         let author_id = c.author_id.clone();
@@ -1329,8 +1385,17 @@ impl WatchPage {
                             .child(icon("thumbs-down").size_4().text_color(p.text2))
                             .when_some(c.actions.reply.clone().filter(|_| self.comment_account().is_some()), |d, params| {
                                 let id = c.id.clone();
+                                let thread = tid.clone();
+                                let prefill = if is_reply && !c.author.is_empty() {
+                                    let handle = c.author.trim();
+                                    Some(if handle.starts_with('@') { format!("{handle} ") } else { format!("@{handle} ") })
+                                } else {
+                                    None
+                                };
                                 d.child(pill(SharedString::from(format!("comment-reply-{}", id)), None, "Reply", cx)
-                                    .on_click(cx.listener(move |this, _, window, cx| this.compose_comment(Some(id.clone()), params.clone(), window, cx))))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.compose_comment(Some(id.clone()), Some(thread.clone()), params.clone(), prefill.clone(), window, cx);
+                                    })))
                             })
                             .when(c.hearted, |d| {
                                 let creator = match &self.info {
@@ -1392,7 +1457,7 @@ impl WatchPage {
                     let roots: Vec<usize> = (0..list.len()).filter(|&i| parents[i].is_none()).collect();
                     for (k, &i) in roots.iter().enumerate() {
                         let last = k + 1 == roots.len() && cont.is_none();
-                        col = col.child(thread_branch(self.reply_subtree(&list, &parents, i, cx), last, 40., p.border));
+                        col = col.child(thread_branch(self.reply_subtree(&list, &parents, i, &cid, cx), last, 40., p.border));
                     }
                     if let Some(tok) = cont {
                         let cid3 = cid.clone();
@@ -1527,7 +1592,7 @@ impl WatchPage {
             col = col.child(editor);
         } else if let Some(params) = data.create_params.clone().filter(|_| self.comment_account().is_some()) {
             col = col.child(pill("comment-compose", Some("message-square"), "Write a comment", cx).on_click(
-                cx.listener(move |this, _, window, cx| this.compose_comment(None, params.clone(), window, cx)),
+                cx.listener(move |this, _, window, cx| this.compose_comment(None, None, params.clone(), None, window, cx)),
             ));
         } else if self.comment_account().is_none() && crate::api::web::connected() {
             if let Some(token) = w.comments_token.clone() {

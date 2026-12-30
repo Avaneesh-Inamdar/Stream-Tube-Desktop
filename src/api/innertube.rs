@@ -1571,27 +1571,27 @@ pub(crate) fn account_comments(token: &str) -> Result<CommentPage> {
     comments(token)
 }
 
-pub(crate) fn post_comment(account: &std::sync::Arc<()>, params: &str, text: &str) -> Result<()> {
+pub(crate) fn post_comment(account: &std::sync::Arc<()>, params: &str, text: &str) -> Result<Option<Comment>> {
     let text = text.trim();
     anyhow::ensure!(!text.is_empty(), "Enter a comment first");
     let response = super::web::web_call_for_session(
         account, "comment/create_comment", json!({ "createCommentParams": params, "commentText": text }),
     )?;
     anyhow::ensure!(response.get("error").is_none(), "YouTube refused the comment");
-    Ok(())
+    Ok(parse_created_comment(&response))
 }
 
 /// Posts a reply. youtube.com's reply box sends its `createReplyParams` to
 /// `create_comment_reply`; params from an older reply box, which carried
 /// `createCommentParams`, still go to `create_comment`.
-pub(crate) fn post_reply(account: &std::sync::Arc<()>, params: &str, text: &str) -> Result<()> {
+pub(crate) fn post_reply(account: &std::sync::Arc<()>, params: &str, text: &str) -> Result<Option<Comment>> {
     let text = text.trim();
     anyhow::ensure!(!text.is_empty(), "Enter a comment first");
     let response = super::web::web_call_for_session(
         account, "comment/create_comment_reply", json!({ "createReplyParams": params, "commentText": text }),
     );
     match response {
-        Ok(r) if r.get("error").is_none() => Ok(()),
+        Ok(r) if r.get("error").is_none() => Ok(parse_created_comment(&r)),
         _ => post_comment(account, params, text),
     }
 }
@@ -1626,27 +1626,178 @@ fn reaction_actions(node: Option<&Value>) -> Vec<String> {
     endpoint.get("action").and_then(Value::as_str).map(str::to_owned).into_iter().collect()
 }
 
-fn parse_comments(r: &Value) -> CommentPage {
-    let mut page = CommentPage::default();
-    // entity payloads
-    let mut payloads = std::collections::HashMap::new();
-    let mut toolbar_states = std::collections::HashMap::new();
-    let mut toolbar_surfaces = std::collections::HashMap::new();
-    let mut surfaces = std::collections::HashMap::new();
-    if let Some(muts) = r.pointer("/frameworkUpdates/entityBatchUpdate/mutations").and_then(Value::as_array) {
-        for m in muts {
-            let key = m.get("entityKey").and_then(Value::as_str).unwrap_or_default().to_string();
-            if let Some(p) = m.pointer("/payload/commentEntityPayload") {
-                payloads.insert(key, p.clone());
-            } else if let Some(p) = m.pointer("/payload/engagementToolbarStateEntityPayload") {
-                toolbar_states.insert(key, p.clone());
-            } else if let Some(p) = m.pointer("/payload/engagementToolbarSurfaceEntityPayload") {
-                toolbar_surfaces.insert(key, p.clone());
-            } else if let Some(p) = m.pointer("/payload/commentSurfaceEntityPayload") {
-                surfaces.insert(key, p.clone());
+struct CommentEntityMaps {
+    payloads: std::collections::HashMap<String, Value>,
+    toolbar_states: std::collections::HashMap<String, Value>,
+    toolbar_surfaces: std::collections::HashMap<String, Value>,
+    surfaces: std::collections::HashMap<String, Value>,
+}
+
+impl CommentEntityMaps {
+    fn from_response(r: &Value) -> Self {
+        let mut maps = Self {
+            payloads: std::collections::HashMap::new(),
+            toolbar_states: std::collections::HashMap::new(),
+            toolbar_surfaces: std::collections::HashMap::new(),
+            surfaces: std::collections::HashMap::new(),
+        };
+        if let Some(muts) = r.pointer("/frameworkUpdates/entityBatchUpdate/mutations").and_then(Value::as_array) {
+            for m in muts {
+                let key = m.get("entityKey").and_then(Value::as_str).unwrap_or_default().to_string();
+                if let Some(p) = m.pointer("/payload/commentEntityPayload") {
+                    maps.payloads.insert(key, p.clone());
+                } else if let Some(p) = m.pointer("/payload/engagementToolbarStateEntityPayload") {
+                    maps.toolbar_states.insert(key, p.clone());
+                } else if let Some(p) = m.pointer("/payload/engagementToolbarSurfaceEntityPayload") {
+                    maps.toolbar_surfaces.insert(key, p.clone());
+                } else if let Some(p) = m.pointer("/payload/commentSurfaceEntityPayload") {
+                    maps.surfaces.insert(key, p.clone());
+                }
+            }
+        }
+        maps
+    }
+}
+
+fn build_comment_from_vm(vm: &Value, thread: Option<&Value>, maps: &CommentEntityMaps) -> Option<Comment> {
+    let key = vm.get("commentKey").and_then(Value::as_str).unwrap_or_default();
+    let p = maps.payloads.get(key)?;
+    let props = p.get("properties").cloned().unwrap_or(Value::Null);
+    let author = p.get("author").cloned().unwrap_or(Value::Null);
+    let toolbar = p.get("toolbar").cloned().unwrap_or(Value::Null);
+    let state_key = vm.get("toolbarStateKey").and_then(Value::as_str).unwrap_or_default();
+    let state = maps.toolbar_states.get(state_key);
+    let hearted = state
+        .and_then(|s| s.get("heartState"))
+        .and_then(Value::as_str)
+        .map(|s| s.contains("HEARTED") && !s.contains("UNHEARTED"))
+        .unwrap_or(false);
+    let liked = state.and_then(|s| s.get("likeState")).and_then(Value::as_str) == Some("TOOLBAR_LIKE_STATE_LIKED");
+    let surface = vm.get("toolbarSurfaceKey").and_then(Value::as_str).and_then(|k| maps.toolbar_surfaces.get(k));
+    let actions = CommentActions {
+        like: reaction_actions(surface.and_then(|s| s.get("likeCommand"))),
+        unlike: reaction_actions(surface.and_then(|s| s.get("unlikeCommand"))),
+        reply: surface.and_then(|s| s.get("replyCommand")).and_then(reply_params),
+        liked,
+        unliked_count: s(&toolbar, "/likeCountNotliked").unwrap_or_default().trim().to_string(),
+        liked_count: s(&toolbar, "/likeCountLiked").unwrap_or_default().trim().to_string(),
+    };
+    let replies_token = thread
+        .and_then(|t| t.pointer("/replies/commentRepliesRenderer/contents"))
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find_map(|c| c.get("continuationItemRenderer")))
+        .and_then(continuation_token);
+    Some(Comment {
+        id: s(&props, "/commentId").unwrap_or_default(),
+        author: s(&author, "/displayName").unwrap_or_default(),
+        author_id: s(&author, "/channelId"),
+        author_avatar: s(&author, "/avatarThumbnailUrl"),
+        text: s(&props, "/content/content").unwrap_or_default(),
+        published: s(&props, "/publishedTime").unwrap_or_default(),
+        likes: if liked { actions.liked_count.clone() } else { actions.unliked_count.clone() },
+        reply_count: s(&toolbar, "/replyCount").unwrap_or_default(),
+        replies_token,
+        is_creator: author.get("isCreator").and_then(Value::as_bool).unwrap_or(false),
+        is_verified: author.get("isVerified").and_then(Value::as_bool).unwrap_or(false),
+        is_pinned: vm.get("pinnedText").is_some(),
+        hearted,
+        actions,
+        emojis: comment_emojis(&props),
+        image: vm
+            .get("commentSurfaceKey")
+            .and_then(Value::as_str)
+            .and_then(|k| maps.surfaces.get(k))
+            .and_then(|s| s.pointer("/imageAttachmentViewModel/commentImageAttachmentViewModel"))
+            .and_then(|a| {
+                let url = a.pointer("/image/sources/0/url")?.as_str()?.to_string();
+                let ratio = a.get("aspectRatio").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+                Some((url, ratio.clamp(0.2, 5.0)))
+            }),
+    })
+}
+
+fn build_comment_from_renderer(cr: &Value) -> Option<Comment> {
+    let id = s(cr, "/commentId")?;
+    let action_bar = cr.pointer("/actionButtons/commentActionButtonsRenderer");
+    let like_btn = action_bar.and_then(|b| b.pointer("/likeButton/toggleButtonRenderer"));
+    let liked = like_btn.and_then(|b| b.get("isToggled")).and_then(Value::as_bool).unwrap_or(false);
+    let likes = opt_text(cr.get("voteCount")).unwrap_or_default();
+    let actions = CommentActions {
+        like: reaction_actions(like_btn.and_then(|b| b.get("defaultServiceEndpoint"))),
+        unlike: reaction_actions(like_btn.and_then(|b| b.get("toggledServiceEndpoint"))),
+        reply: action_bar.and_then(|b| b.get("replyButton")).and_then(reply_params),
+        liked,
+        unliked_count: likes.clone(),
+        liked_count: likes.clone(),
+    };
+    Some(Comment {
+        id,
+        author: opt_text(cr.get("authorText")).unwrap_or_default(),
+        author_id: s(cr, "/authorEndpoint/browseEndpoint/browseId"),
+        author_avatar: cr.pointer("/authorThumbnail/thumbnails").and_then(Value::as_array)
+            .and_then(|a| a.last()).and_then(|t| t.get("url")).and_then(Value::as_str).map(str::to_owned),
+        text: opt_text(cr.get("contentText")).unwrap_or_default(),
+        published: opt_text(cr.get("publishedTimeText")).unwrap_or_default(),
+        likes,
+        reply_count: String::new(),
+        replies_token: None,
+        is_creator: cr.get("authorIsChannelOwner").and_then(Value::as_bool).unwrap_or(false),
+        is_verified: false,
+        is_pinned: cr.get("pinnedCommentBadge").is_some(),
+        hearted: false,
+        actions,
+        emojis: Vec::new(),
+        image: None,
+    })
+}
+
+/// Extracts the newly created comment from `create_comment` or `create_comment_reply` responses.
+fn parse_created_comment(r: &Value) -> Option<Comment> {
+    let maps = CommentEntityMaps::from_response(r);
+    if let Some(t) = find(r, "commentThreadRenderer") {
+        if let Some(vm) = t.get("commentViewModel").map(|c| c.get("commentViewModel").unwrap_or(c)) {
+            if let Some(c) = build_comment_from_vm(vm, Some(t), &maps) {
+                return Some(c);
+            }
+        }
+        if let Some(cr) = t.pointer("/comment/commentRenderer") {
+            if let Some(c) = build_comment_from_renderer(cr) {
+                return Some(c);
             }
         }
     }
+    if let Some(vm) = find(r, "commentViewModel") {
+        let inner = vm.get("commentViewModel").unwrap_or(vm);
+        if let Some(c) = build_comment_from_vm(inner, None, &maps) {
+            return Some(c);
+        }
+    }
+    if let Some(cr) = find(r, "commentRenderer") {
+        if let Some(c) = build_comment_from_renderer(cr) {
+            return Some(c);
+        }
+    }
+    if let Some((key, _)) = maps.payloads.iter().next() {
+        let mut synthetic_vm = json!({ "commentKey": key });
+        if let Some((k, _)) = maps.toolbar_states.iter().next() {
+            synthetic_vm["toolbarStateKey"] = json!(k);
+        }
+        if let Some((k, _)) = maps.toolbar_surfaces.iter().next() {
+            synthetic_vm["toolbarSurfaceKey"] = json!(k);
+        }
+        if let Some((k, _)) = maps.surfaces.iter().next() {
+            synthetic_vm["commentSurfaceKey"] = json!(k);
+        }
+        if let Some(c) = build_comment_from_vm(&synthetic_vm, None, &maps) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn parse_comments(r: &Value) -> CommentPage {
+    let mut page = CommentPage::default();
+    let maps = CommentEntityMaps::from_response(r);
     let mut lists = Vec::new();
     for key in ["onResponseReceivedEndpoints", "onResponseReceivedActions"] {
         if let Some(arr) = r.get(key).and_then(Value::as_array) {
@@ -1687,60 +1838,8 @@ fn parse_comments(r: &Value) -> CommentPage {
             (None, None)
         };
         if let Some(vm) = vm {
-            let key = vm.get("commentKey").and_then(Value::as_str).unwrap_or_default();
-            if let Some(p) = payloads.get(key) {
-                let props = p.get("properties").cloned().unwrap_or(Value::Null);
-                let author = p.get("author").cloned().unwrap_or(Value::Null);
-                let toolbar = p.get("toolbar").cloned().unwrap_or(Value::Null);
-                let state_key = vm.get("toolbarStateKey").and_then(Value::as_str).unwrap_or_default();
-                let state = toolbar_states.get(state_key);
-                let hearted = state
-                    .and_then(|s| s.get("heartState"))
-                    .and_then(Value::as_str)
-                    .map(|s| s.contains("HEARTED") && !s.contains("UNHEARTED"))
-                    .unwrap_or(false);
-                let liked = state.and_then(|s| s.get("likeState")).and_then(Value::as_str) == Some("TOOLBAR_LIKE_STATE_LIKED");
-                let surface = vm.get("toolbarSurfaceKey").and_then(Value::as_str).and_then(|key| toolbar_surfaces.get(key));
-                let actions = CommentActions {
-                    like: reaction_actions(surface.and_then(|s| s.get("likeCommand"))),
-                    unlike: reaction_actions(surface.and_then(|s| s.get("unlikeCommand"))),
-                    reply: surface.and_then(|s| s.get("replyCommand")).and_then(reply_params),
-                    liked,
-                    unliked_count: s(&toolbar, "/likeCountNotliked").unwrap_or_default().trim().to_string(),
-                    liked_count: s(&toolbar, "/likeCountLiked").unwrap_or_default().trim().to_string(),
-                };
-                let replies_token = thread
-                    .and_then(|t| t.pointer("/replies/commentRepliesRenderer/contents"))
-                    .and_then(Value::as_array)
-                    .and_then(|a| a.iter().find_map(|c| c.get("continuationItemRenderer")))
-                    .and_then(continuation_token);
-                page.comments.push(Comment {
-                    id: s(&props, "/commentId").unwrap_or_default(),
-                    author: s(&author, "/displayName").unwrap_or_default(),
-                    author_id: s(&author, "/channelId"),
-                    author_avatar: s(&author, "/avatarThumbnailUrl"),
-                    text: s(&props, "/content/content").unwrap_or_default(),
-                    published: s(&props, "/publishedTime").unwrap_or_default(),
-                    likes: if liked { actions.liked_count.clone() } else { actions.unliked_count.clone() },
-                    reply_count: s(&toolbar, "/replyCount").unwrap_or_default(),
-                    replies_token,
-                    is_creator: author.get("isCreator").and_then(Value::as_bool).unwrap_or(false),
-                    is_verified: author.get("isVerified").and_then(Value::as_bool).unwrap_or(false),
-                    is_pinned: vm.get("pinnedText").is_some(),
-                    hearted,
-                    actions,
-                    emojis: comment_emojis(&props),
-                    image: vm
-                        .get("commentSurfaceKey")
-                        .and_then(Value::as_str)
-                        .and_then(|k| surfaces.get(k))
-                        .and_then(|s| s.pointer("/imageAttachmentViewModel/commentImageAttachmentViewModel"))
-                        .and_then(|a| {
-                            let url = a.pointer("/image/sources/0/url")?.as_str()?.to_string();
-                            let ratio = a.get("aspectRatio").and_then(Value::as_f64).unwrap_or(1.0) as f32;
-                            Some((url, ratio.clamp(0.2, 5.0)))
-                        }),
-                });
+            if let Some(c) = build_comment_from_vm(vm, thread, &maps) {
+                page.comments.push(c);
             }
         }
         if let Some(c) = it.get("continuationItemRenderer") {
@@ -1817,6 +1916,22 @@ mod tests {
             "replyButton": { "buttonRenderer": { "serviceEndpoint": { "createCommentReplyEndpoint": { "createReplyParams": "reply-params" } } } }
         } } } } });
         assert_eq!(reply_params(&dialog).as_deref(), Some("reply-params"));
+
+        let reply_resp = json!({
+            "actions": [{ "createCommentReplyAction": { "contents": {
+                "commentViewModel": { "commentKey": "c1", "toolbarStateKey": "s1", "toolbarSurfaceKey": "t1" }
+            } } }],
+            "frameworkUpdates": { "entityBatchUpdate": { "mutations": [
+                { "entityKey": "c1", "payload": { "commentEntityPayload": {
+                    "properties": { "commentId": "new-reply-id", "content": { "content": "nice!" }, "publishedTime": "0 seconds ago" },
+                    "author": { "displayName": "@me" },
+                    "toolbar": { "likeCountNotliked": "", "likeCountLiked": "1" }
+                } } }
+            ] } }
+        });
+        let created = parse_created_comment(&reply_resp).expect("parsed created reply");
+        assert_eq!(created.id, "new-reply-id");
+        assert_eq!(created.text, "nice!");
     }
 
     fn lockup(id: &str, title: &str) -> Value {
