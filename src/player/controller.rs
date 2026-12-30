@@ -798,14 +798,29 @@ impl Player {
                         self.hold_picture = None;
                         self.ambient_tick += 1;
                         // Each change re-renders the whole watch page around the glow: follow
-                        // the picture's colours about once a second, and only clear changes
-                        let ambient_due = self.ambient.is_none() || self.ambient_at.elapsed() >= std::time::Duration::from_millis(900);
-                        if ambient_due && self.ambient_tick % 12 == 1 && store::settings_snapshot().ambient_mode {
+                        // the picture's colours smoothly according to ambient_smoothing
+                        let s_amb = store::settings_snapshot();
+                        let smooth = (s_amb.ambient_smoothing as f32 / 100.0).clamp(0.0, 0.95);
+                        let interval_ms = if smooth > 0.05 { 350 } else { 900 };
+                        let threshold = if smooth > 0.05 { 0.02 } else { 0.08 };
+                        let tick_mod = if smooth > 0.05 { 6 } else { 12 };
+                        let ambient_due = self.ambient.is_none() || self.ambient_at.elapsed() >= std::time::Duration::from_millis(interval_ms);
+                        if ambient_due && self.ambient_tick % tick_mod == 1 && s_amb.ambient_mode {
                             if let Some(c) = average_color(&f.data, f.width, f.height) {
-                                let changed = self.ambient.map(|o| (o.r - c.r).abs() + (o.g - c.g).abs() + (o.b - c.b).abs() > 0.08).unwrap_or(true);
+                                let alpha = 1.0 - smooth;
+                                let next = match self.ambient {
+                                    Some(o) if smooth > 0.0 => Rgba {
+                                        r: o.r + (c.r - o.r) * alpha,
+                                        g: o.g + (c.g - o.g) * alpha,
+                                        b: o.b + (c.b - o.b) * alpha,
+                                        a: 1.0,
+                                    },
+                                    _ => c,
+                                };
+                                let changed = self.ambient.map(|o| (o.r - next.r).abs() + (o.g - next.g).abs() + (o.b - next.b).abs() > threshold).unwrap_or(true);
                                 if changed {
                                     self.ambient_at = std::time::Instant::now();
-                                    self.ambient = Some(c);
+                                    self.ambient = Some(next);
                                     cx.emit(PlayerEvent::Ambient);
                                 }
                             }

@@ -2359,9 +2359,14 @@ impl Render for WatchPage {
             .flatten()
             .map(|c| {
                 let mut h: Hsla = c.into();
-                h.a = if pal(cx).dark { 0.55 } else { 0.35 };
+                h.s = (h.s * (settings.ambient_saturation as f32 / 100.0)).clamp(0.0, 1.0);
+                h.l = (h.l * (settings.ambient_brightness as f32 / 100.0)).clamp(0.0, 1.0);
+                let base_a = (settings.ambient_opacity as f32 / 100.0).clamp(0.0, 1.0);
+                h.a = if pal(cx).dark { base_a } else { (base_a * 0.65).clamp(0.0, 1.0) };
                 h
             });
+        let ambient_blur = settings.ambient_blur.clamp(20, 200) as f32;
+        let ambient_spread = settings.ambient_spread.clamp(0, 60) as f32;
         let player_box = div()
             .w(if theater { vp.width } else { primary_w })
             .h(player_h)
@@ -2372,7 +2377,13 @@ impl Render for WatchPage {
             .child(crate::ui::slot::scroll_probe())
             .when(full_height, |d| d.w_full().h_full())
             .when_some(glow, |d, color| {
-                d.shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(90.), spread_radius: px(12.), inset: false }])
+                d.shadow(vec![BoxShadow {
+                    color,
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(ambient_blur),
+                    spread_radius: px(ambient_spread),
+                    inset: false,
+                }])
             })
             .child(crate::ui::slot::player_slot(cx));
 

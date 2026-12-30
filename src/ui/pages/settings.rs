@@ -52,6 +52,8 @@ pub struct SettingsPage {
     dd_closed_at: std::time::Instant,
     cap_drag: Option<u32>,
     cap_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    amb_drag: Option<(usize, u32)>,
+    amb_bounds: [std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>; 6],
     search: Entity<InputState>,
     /// SponsorBlock contribution stats for the private ID (None while loading)
     sb_stats: Option<Result<crate::api::services::SbUserInfo, String>>,
@@ -133,6 +135,8 @@ impl SettingsPage {
             dd_closed_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
             cap_drag: None,
             cap_bounds: std::rc::Rc::new(std::cell::Cell::new(Bounds::default())),
+            amb_drag: None,
+            amb_bounds: std::array::from_fn(|_| std::rc::Rc::new(std::cell::Cell::new(Bounds::default()))),
             search,
             sb_stats: None,
             sb_serial: 0,
@@ -509,6 +513,89 @@ impl SettingsPage {
         }
     }
 
+    fn ambient_slider(
+        &self,
+        idx: usize,
+        id: &'static str,
+        cur: u32,
+        min: u32,
+        max: u32,
+        unit: &'static str,
+        set: fn(&mut Settings, u32),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = pal(cx);
+        let val = self.amb_drag.filter(|(i, _)| *i == idx).map(|(_, v)| v).unwrap_or(cur).clamp(min, max);
+        let frac = if max > min { (val - min) as f32 / (max - min) as f32 } else { 0.0 };
+        let bounds = self.amb_bounds[idx].clone();
+        let at = move |this: &Self, x: Pixels| -> u32 {
+            let b = this.amb_bounds[idx].get();
+            let w: f32 = b.size.width.into();
+            let dx: f32 = (x - b.origin.x).into();
+            let f = if w > 0.0 { (dx / w).clamp(0.0, 1.0) } else { 0.0 };
+            min + (f * (max - min) as f32).round() as u32
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .id(id)
+                    .relative()
+                    .w(px(190.))
+                    .py_3()
+                    .cursor_pointer()
+                    .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {}).absolute().size_full())
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(p.hover)
+                            .child(div().h_full().rounded_full().w(relative(frac)).bg(p.accent))
+                            .child(div().absolute().top(px(-5.)).left(relative(frac)).ml(px(-7.)).size(px(14.)).rounded_full().bg(p.accent)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            let v = at(this, ev.position.x);
+                            this.amb_drag = Some((idx, v));
+                            store::update_settings(|s| set(s, v));
+                            cx.refresh_windows();
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                        if this.amb_drag.map(|(i, _)| i) != Some(idx) {
+                            return;
+                        }
+                        if ev.pressed_button != Some(MouseButton::Left) {
+                            this.amb_drag = None;
+                            cx.notify();
+                            return;
+                        }
+                        let v = at(this, ev.position.x);
+                        if this.amb_drag != Some((idx, v)) {
+                            this.amb_drag = Some((idx, v));
+                            store::update_settings(|s| set(s, v));
+                            cx.refresh_windows();
+                        }
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.amb_drag = None;
+                        cx.notify();
+                    }))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.amb_drag = None;
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_none().w(px(56.)).text_right().text_sm().text_color(p.text2).child(format!("{val}{unit}")))
+            .into_any_element()
+    }
+
     fn app_language(&self, current: AppLanguage, cx: &mut Context<Self>) -> AnyElement {
         let mut label = String::new();
         let items = AppLanguage::OPTIONS.iter().map(|&(language, name)| {
@@ -666,6 +753,30 @@ impl SettingsPage {
             .child(row("Jump ahead", "Button to skip to the most replayed part", switch("jump", s.jump_ahead, |s, v| s.jump_ahead = v, cx), cx))
             .child(row("Enhanced bitrate", "Picks the highest-bitrate stream YouTube offers for the chosen quality", switch("ebr", s.enhanced_bitrate, |s, v| s.enhanced_bitrate = v, cx), cx))
             .child(row("Ambient mode", "Soft glow of the video's colors around the player", switch("amb", s.ambient_mode, |s, v| s.ambient_mode = v, cx), cx))
+            .when(s.ambient_mode, |d| {
+                d.child(row("Ambient spread", "How far the glow reaches beyond the player", self.ambient_slider(0, "amb-spread", s.ambient_spread, 0, 60, " px", |s, v| s.ambient_spread = v, cx), cx))
+                    .child(row("Ambient blur", "Softness of the glow edges", self.ambient_slider(1, "amb-blur", s.ambient_blur, 20, 200, " px", |s, v| s.ambient_blur = v, cx), cx))
+                    .child(row("Ambient brightness", "Lightness of the glow color", self.ambient_slider(2, "amb-bright", s.ambient_brightness, 40, 180, "%", |s, v| s.ambient_brightness = v, cx), cx))
+                    .child(row("Ambient saturation", "Color richness of the glow", self.ambient_slider(3, "amb-sat", s.ambient_saturation, 0, 200, "%", |s, v| s.ambient_saturation = v, cx), cx))
+                    .child(row("Ambient opacity", "Overall strength of the glow", self.ambient_slider(4, "amb-op", s.ambient_opacity, 10, 100, "%", |s, v| s.ambient_opacity = v, cx), cx))
+                    .child(row("Ambient smoothing", "How smoothly the glow transitions between scenes", self.ambient_slider(5, "amb-smooth", s.ambient_smoothing, 0, 95, "%", |s, v| s.ambient_smoothing = v, cx), cx))
+                    .child(row(
+                        "Reset ambient mode",
+                        "Restore default glow sliders",
+                        pill("amb-reset", Some("rotate-ccw"), "Reset", cx).on_click(|_, _, cx| {
+                            store::update_settings(|s| {
+                                s.ambient_spread = 12;
+                                s.ambient_blur = 90;
+                                s.ambient_brightness = 100;
+                                s.ambient_saturation = 115;
+                                s.ambient_opacity = 55;
+                                s.ambient_smoothing = 55;
+                            });
+                            cx.refresh_windows();
+                        }),
+                        cx,
+                    ))
+            })
             .child(row(
                 "Annotations",
                 "Notes and links on older videos, restored from the Annotations Restored archive",
@@ -1504,7 +1615,7 @@ impl SettingsPage {
         let s = store::settings_snapshot();
         let mpv = crate::player::mpv::available();
         card(cx)
-            .child(row("Stream Tube", &tf!("Version {0}", env!("CARGO_PKG_VERSION")), div(), cx))
+            .child(row("Premium Tube", &tf!("Version {0}", env!("CARGO_PKG_VERSION")), div(), cx))
             .child(row("Video engine", if mpv { "libmpv" } else if cfg!(windows) { "libmpv-2.dll not found" } else { "libmpv not found (install the libmpv package)" }, div(), cx))
             .child(row("yt-dlp", self.ytdlp_version.as_deref().unwrap_or("not installed"), div(), cx))
             .child({

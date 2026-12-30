@@ -9,8 +9,6 @@ name: Release
 # or from the Actions tab, choosing the tag under "Use workflow from".
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
