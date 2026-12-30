@@ -1596,6 +1596,52 @@ pub(crate) fn post_reply(account: &std::sync::Arc<()>, params: &str, text: &str)
     }
 }
 
+/// Updates an existing comment or reply owned by the signed-in account.
+/// Returns the updated `publishedTime` text (e.g. `"2 minutes ago (edited)"`) if YouTube returns it.
+pub(crate) fn update_comment(
+    account: &std::sync::Arc<()>,
+    target: &EditCommentTarget,
+    text: &str,
+) -> Result<Option<String>> {
+    let text = text.trim();
+    anyhow::ensure!(!text.is_empty(), "Enter a comment first");
+    let response = match target {
+        EditCommentTarget::Reply(params) => {
+            let r = super::web::web_call_for_session(
+                account,
+                "comment/update_comment_reply",
+                json!({ "updateReplyParams": params, "commentText": text }),
+            );
+            match r {
+                Ok(v) if v.get("error").is_none() => v,
+                _ => super::web::web_call_for_session(
+                    account,
+                    "comment/update_comment",
+                    json!({ "updateCommentParams": params, "commentText": text }),
+                )?,
+            }
+        }
+        EditCommentTarget::Comment(params) => super::web::web_call_for_session(
+            account,
+            "comment/update_comment",
+            json!({ "updateCommentParams": params, "commentText": text }),
+        )?,
+    };
+    anyhow::ensure!(response.get("error").is_none(), "YouTube refused the edit");
+    let published = response
+        .pointer("/frameworkUpdates/entityBatchUpdate/mutations")
+        .and_then(Value::as_array)
+        .and_then(|muts| {
+            muts.iter().find_map(|m| {
+                m.pointer("/payload/commentEntityPayload/properties/publishedTime")
+                    .and_then(Value::as_str)
+            })
+        })
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned);
+    Ok(published)
+}
+
 pub(crate) fn react_to_comment(account: &std::sync::Arc<()>, actions: &[String]) -> Result<()> {
     anyhow::ensure!(!actions.is_empty(), "This comment has no reaction command");
     let response = super::web::web_call_for_session(account, "comment/perform_comment_action", json!({ "actions": actions }))?;
@@ -1618,6 +1664,32 @@ fn create_comment_params(node: &Value) -> Option<String> {
     find(node, "createCommentEndpoint")?.get("createCommentParams")?.as_str().filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
+fn edit_comment_target(nodes: &[Option<&Value>]) -> Option<EditCommentTarget> {
+    for node in nodes.iter().flatten() {
+        if let Some(ep) = find(node, "updateCommentReplyEndpoint") {
+            if let Some(p) = ["updateReplyParams", "updateCommentReplyParams", "updateCommentParams"]
+                .iter()
+                .find_map(|k| ep.get(*k).and_then(Value::as_str))
+                .filter(|s| !s.is_empty())
+            {
+                return Some(EditCommentTarget::Reply(p.to_owned()));
+            }
+        }
+    }
+    for node in nodes.iter().flatten() {
+        if let Some(ep) = find(node, "updateCommentEndpoint") {
+            if let Some(p) = ["updateCommentParams", "updateReplyParams"]
+                .iter()
+                .find_map(|k| ep.get(*k).and_then(Value::as_str))
+                .filter(|s| !s.is_empty())
+            {
+                return Some(EditCommentTarget::Comment(p.to_owned()));
+            }
+        }
+    }
+    None
+}
+
 fn reaction_actions(node: Option<&Value>) -> Vec<String> {
     let Some(endpoint) = node.and_then(|n| find(n, "performCommentActionEndpoint")) else { return Vec::new() };
     if let Some(actions) = endpoint.get("actions").and_then(Value::as_array) {
@@ -1633,6 +1705,7 @@ fn parse_comments(r: &Value) -> CommentPage {
     let mut toolbar_states = std::collections::HashMap::new();
     let mut toolbar_surfaces = std::collections::HashMap::new();
     let mut surfaces = std::collections::HashMap::new();
+    let mut other = std::collections::HashMap::new();
     if let Some(muts) = r.pointer("/frameworkUpdates/entityBatchUpdate/mutations").and_then(Value::as_array) {
         for m in muts {
             let key = m.get("entityKey").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -1644,6 +1717,8 @@ fn parse_comments(r: &Value) -> CommentPage {
                 toolbar_surfaces.insert(key, p.clone());
             } else if let Some(p) = m.pointer("/payload/commentSurfaceEntityPayload") {
                 surfaces.insert(key, p.clone());
+            } else if let Some(p) = m.get("payload") {
+                other.insert(key, p.clone());
             }
         }
     }
@@ -1701,10 +1776,21 @@ fn parse_comments(r: &Value) -> CommentPage {
                     .unwrap_or(false);
                 let liked = state.and_then(|s| s.get("likeState")).and_then(Value::as_str) == Some("TOOLBAR_LIKE_STATE_LIKED");
                 let surface = vm.get("toolbarSurfaceKey").and_then(Value::as_str).and_then(|key| toolbar_surfaces.get(key));
+                let comment_surface = vm.get("commentSurfaceKey").and_then(Value::as_str).and_then(|key| surfaces.get(key));
+                let shared = vm.get("sharedKey").and_then(Value::as_str).and_then(|key| other.get(key));
+                let edit = edit_comment_target(&[
+                    Some(vm),
+                    comment_surface,
+                    surface,
+                    Some(p),
+                    shared,
+                    thread.and_then(|t| t.get("actionMenu")),
+                ]);
                 let actions = CommentActions {
                     like: reaction_actions(surface.and_then(|s| s.get("likeCommand"))),
                     unlike: reaction_actions(surface.and_then(|s| s.get("unlikeCommand"))),
                     reply: surface.and_then(|s| s.get("replyCommand")).and_then(reply_params),
+                    edit,
                     liked,
                     unliked_count: s(&toolbar, "/likeCountNotliked").unwrap_or_default().trim().to_string(),
                     liked_count: s(&toolbar, "/likeCountLiked").unwrap_or_default().trim().to_string(),
@@ -1817,6 +1903,20 @@ mod tests {
             "replyButton": { "buttonRenderer": { "serviceEndpoint": { "createCommentReplyEndpoint": { "createReplyParams": "reply-params" } } } }
         } } } } });
         assert_eq!(reply_params(&dialog).as_deref(), Some("reply-params"));
+
+        let edit_comment = json!({ "actionMenu": { "menuRenderer": { "items": [{ "menuNavigationItemRenderer": {
+            "navigationEndpoint": { "updateCommentDialogEndpoint": { "dialog": { "commentDialogRenderer": {
+                "submitButton": { "buttonRenderer": { "serviceEndpoint": { "updateCommentEndpoint": { "updateCommentParams": "edit-c" } } } }
+            } } } }
+        } }] } } });
+        assert_eq!(edit_comment_target(&[Some(&edit_comment)]), Some(EditCommentTarget::Comment("edit-c".into())));
+
+        let edit_reply = json!({ "menuCommand": { "openPopupAction": { "popup": { "menuPopupRenderer": { "items": [{ "menuNavigationItemRenderer": {
+            "navigationEndpoint": { "updateCommentReplyDialogEndpoint": { "dialog": { "commentReplyDialogRenderer": {
+                "replyButton": { "buttonRenderer": { "serviceEndpoint": { "updateCommentReplyEndpoint": { "updateReplyParams": "edit-r" } } } }
+            } } } }
+        } }] } } } } });
+        assert_eq!(edit_comment_target(&[Some(&edit_reply)]), Some(EditCommentTarget::Reply("edit-r".into())));
     }
 
     fn lockup(id: &str, title: &str) -> Value {
