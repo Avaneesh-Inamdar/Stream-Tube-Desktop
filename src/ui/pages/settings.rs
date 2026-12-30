@@ -1391,6 +1391,32 @@ impl SettingsPage {
                 cx,
             ))
             .child(row("Use IPv4 only", "Force IPv4 for new requests. Turn this off if YouTube flags your IPv4 connection.", switch("ipv4", s.ipv4_only, |s, v| s.ipv4_only = v, cx), cx))
+            .child(row(
+                "DPI bypass",
+                "Desynchronize TLS handshakes so DPI middleboxes can't block YouTube (an in-app zapret). Ignored while a proxy is set.",
+                switch("dpi", s.dpi_bypass, |s, v| s.dpi_bypass = v, cx),
+                cx,
+            ))
+            .when(s.dpi_bypass, |d| {
+                d.child(row(
+                    "DPI strategy",
+                    "Split sends the ClientHello in two segments; SNI case randomizes the hostname's letter case; Split + case does both; SNI split splits inside the hostname; SNI split + case adds case randomization.",
+                    self.choice(
+                        "dpi-strategy",
+                        &[
+                            ("split".to_string(), "Split"),
+                            ("case".to_string(), "SNI case"),
+                            ("split_case".to_string(), "Split + case"),
+                            ("split_sni".to_string(), "SNI split"),
+                            ("split_sni_case".to_string(), "SNI split + case"),
+                        ],
+                        s.dpi_strategy.clone(),
+                        |s, v| s.dpi_strategy = v,
+                        cx,
+                    ),
+                    cx,
+                ))
+            })
             .child(row("Proxy", "Restart required", text_field(&self.input("proxy"), 320., cx), cx))
             .child(row("Update yt-dlp", "", pill("ytu", Some("refresh-cw"), "Update", cx).on_click(|_, _, cx| {
                 cx.spawn(async move |cx| {

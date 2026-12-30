@@ -173,6 +173,12 @@ pub struct Settings {
     /// Connect to YouTube over IPv4 only. Many ISPs' IPv6 ranges get the
     /// "confirm you're not a bot" wall while IPv4 from the same line doesn't.
     pub ipv4_only: bool,
+    /// Desynchronize TLS handshakes so DPI middleboxes don't block YouTube
+    /// (in-app zapret). See `crate::api::dpi`.
+    pub dpi_bypass: bool,
+    /// "split" | "case" | "split_case" | "split_sni" | "split_sni_case"
+    /// (see `crate::api::dpi::DpiStrategy`).
+    pub dpi_strategy: String,
     pub background_play: bool,
     pub independent_tab_playback: bool,
     /// keep playing in the mini player when leaving a video page or closing its tab
@@ -389,6 +395,8 @@ impl Default for Settings {
             jump_ahead: true,
             enhanced_bitrate: false,
             ipv4_only: true,
+            dpi_bypass: false,
+            dpi_strategy: "case".into(),
             background_play: true,
             independent_tab_playback: false,
             miniplayer_on_leave: true,
@@ -501,6 +509,9 @@ fn normalize_settings(s: &mut Settings) {
     }
     if !matches!(s.hwdec.as_str(), "auto" | "auto-copy" | "no") {
         s.hwdec = default_hwdec();
+    }
+    if crate::api::dpi::DpiStrategy::from_name(&s.dpi_strategy).is_none() {
+        s.dpi_strategy = "case".into();
     }
 }
 
@@ -1860,6 +1871,29 @@ mod settings_tests {
     }
 
     use super::*;
+
+    #[test]
+    fn dpi_bypass_settings_default_off_and_normalize_strategy_names() {
+        // Old settings.json without the new fields gets safe defaults.
+        let old = settings_from_value(serde_json::json!({}));
+        assert!(!old.dpi_bypass);
+        assert_eq!(old.dpi_strategy, "case");
+
+        let mut bad = settings_from_value(serde_json::json!({"dpi_bypass": true, "dpi_strategy": "bogus"}));
+        normalize_settings(&mut bad);
+        assert_eq!(bad.dpi_strategy, "case");
+
+        for name in ["split", "case", "split_case", "split_sni", "split_sni_case"] {
+            let mut s = settings_from_value(serde_json::json!({"dpi_bypass": true, "dpi_strategy": name}));
+            normalize_settings(&mut s);
+            assert!(s.dpi_bypass);
+            assert_eq!(s.dpi_strategy, name);
+            let saved = serde_json::to_value(s).unwrap();
+            let restored = settings_from_value(saved);
+            assert!(restored.dpi_bypass);
+            assert_eq!(restored.dpi_strategy, name);
+        }
+    }
 
     #[test]
     fn ui_scale_step_snaps_to_grid_and_clamps() {

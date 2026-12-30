@@ -5,6 +5,8 @@ use std::io::Read;
 use std::time::Duration;
 use ureq::config::{ConfigBuilder, IpFamily};
 use ureq::typestate::AgentScope;
+use ureq::unversioned::resolver::DefaultResolver;
+use ureq::unversioned::transport::{Connector, TcpConnector};
 
 pub const BROWSER_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
@@ -16,6 +18,8 @@ pub(crate) struct NetworkAgent(Mutex<Vec<CachedAgent>>);
 struct CachedAgent {
     family: IpFamily,
     proxy: String,
+    /// The DPI bypass the agent's connector applies (see `crate::api::dpi`).
+    dpi: Option<crate::api::dpi::DpiStrategy>,
     agent: ureq::Agent,
 }
 
@@ -90,8 +94,9 @@ impl NetworkAgent {
         family: IpFamily,
         configure: impl FnOnce(ConfigBuilder<AgentScope>) -> ConfigBuilder<AgentScope>,
     ) -> ureq::Agent {
+        let dpi = crate::api::dpi::strategy_for(settings);
         let mut cached = self.0.lock();
-        cached.retain(|c| c.proxy == settings.proxy);
+        cached.retain(|c| c.proxy == settings.proxy && c.dpi == dpi);
         if let Some(current) = cached.iter().find(|c| c.family == family) {
             return current.agent.clone();
         }
@@ -101,10 +106,28 @@ impl NetworkAgent {
                 builder = builder.proxy(Some(proxy));
             }
         }
-        let agent = builder.build().new_agent();
+        let agent = match dpi {
+            // Desynchronize the TLS handshake of direct connections, so DPI
+            // middleboxes don't identify YouTube by the ClientHello (dpi.rs).
+            // The TLS layer is restricted to TLS 1.3: the ISP drops Client
+            // Hellos offering TLS 1.2 to the segment cluster (dpi.rs). The
+            // connector also masks the SNI case for strategies that do so
+            // (dpi.rs), on every connection including redirect hops. With the
+            // default case seed (0), each new connection picks a fresh mask
+            // automatically (global seed in dpi.rs).
+            Some(strategy) => {
+                let connector = ()
+                    .chain(TcpConnector::default())
+                    .chain(crate::api::dpi::DpiConnector::new(strategy))
+                    .chain(crate::api::dpi::Tls13Connector::new(strategy.masks_case()));
+                ureq::Agent::with_parts(builder.build(), connector, DefaultResolver::default())
+            }
+            None => builder.build().new_agent(),
+        };
         cached.push(CachedAgent {
             family,
             proxy: settings.proxy.clone(),
+            dpi,
             agent: agent.clone(),
         });
         agent
@@ -123,8 +146,9 @@ fn agent() -> ureq::Agent {
 
 #[cfg(test)]
 mod tests {
-    use super::{IpFamily, NetworkAgent};
+    use super::{DefaultResolver, IpFamily, NetworkAgent, TcpConnector};
     use crate::store::Settings;
+    use ureq::unversioned::transport::Connector;
 
     #[test]
     fn changes_address_family_after_the_first_request() {
@@ -195,6 +219,281 @@ mod tests {
         server.join().unwrap();
         assert_eq!(bytes, b"slow!");
         assert_eq!(progress, 5);
+    }
+
+    #[test]
+    #[ignore = "live: needs YouTube reachability, takes up to a minute"]
+    fn live_youtube_dpi_strategies() {
+        use std::time::{Duration, Instant};
+        let cache = NetworkAgent::new();
+        for (name, url, strategy) in [
+            ("google-off", "https://www.google.com/", None),
+            ("google-case", "https://www.google.com/", Some("case")),
+            ("youtube-off", "https://www.youtube.com/", None),
+            ("youtube-split", "https://www.youtube.com/", Some("split")),
+            ("youtube-case", "https://www.youtube.com/", Some("case")),
+            ("youtube-split_case", "https://www.youtube.com/", Some("split_case")),
+            ("ytimg-off", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", None),
+            ("ytimg-case", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", Some("case")),
+            (
+                "googlevideo-case",
+                "https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1/ip/1.2.3.4/id/x/file/index.m3u8",
+                Some("case"),
+            ),
+        ] {
+            let mut s = Settings::default();
+            s.ipv4_only = true;
+            s.dpi_bypass = strategy.is_some();
+            if let Some(st) = strategy {
+                s.dpi_strategy = st.to_string();
+            }
+            let agent = cache.get_with(&s, IpFamily::Ipv4Only, |b| {
+                b.timeout_global(Some(Duration::from_secs(15)))
+                    .http_status_as_error(false)
+                    .user_agent(super::BROWSER_UA)
+            });
+            let started = Instant::now();
+            let result = agent.get(url).call().map(|r| r.status().as_u16());
+            println!("dpi {name} {url}: {result:?} after {:?}", started.elapsed());
+        }
+    }
+
+    /// Resolver that pins matching googlevideo/test hosts to one IPv4 address
+    /// (for per-server-IP pass-rate probes via ST_PASS_IP), delegating all
+    /// other lookups to `DefaultResolver`.
+    #[derive(Debug)]
+    struct IpOverrideResolver {
+        inner: DefaultResolver,
+        ip: Option<std::net::Ipv4Addr>,
+        test_host: Option<String>,
+    }
+
+    impl ureq::unversioned::resolver::Resolver for IpOverrideResolver {
+        fn resolve(
+            &self,
+            uri: &ureq::http::Uri,
+            config: &ureq::config::Config,
+            timeout: ureq::unversioned::transport::NextTimeout,
+        ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+            use std::net::{IpAddr, SocketAddr};
+            if let Some(ip) = self.ip {
+                if let Some(host) = uri.host() {
+                    let host_l = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+                    let matches_test_host = self
+                        .test_host
+                        .as_deref()
+                        .is_some_and(|th| host_l == th.to_ascii_lowercase());
+                    if host_l.ends_with(".googlevideo.com") || matches_test_host {
+                        let port = uri
+                            .authority()
+                            .and_then(|a| a.port_u16())
+                            .unwrap_or(443);
+                        let mut res = self.inner.empty();
+                        res.push(SocketAddr::new(IpAddr::V4(ip), port));
+                        return Ok(res);
+                    }
+                }
+            }
+            self.inner.resolve(uri, config, timeout)
+        }
+    }
+
+    /// Build an agent for pass-rate probing with a fresh connector per attempt
+    /// (so no TLS session resumption leaks between probes). `strategy = None`
+    /// builds the plain default ureq chain (no DPI bypass).
+    fn pass_rate_agent(
+        config: ureq::config::Config,
+        strategy: Option<crate::api::dpi::DpiStrategy>,
+        resolver: IpOverrideResolver,
+    ) -> ureq::Agent {
+        match strategy {
+            Some(st) => {
+                let connector = ()
+                    .chain(TcpConnector::default())
+                    .chain(crate::api::dpi::DpiConnector::new(st))
+                    .chain(crate::api::dpi::Tls13Connector::new(st.masks_case()));
+                ureq::Agent::with_parts(config, connector, resolver)
+            }
+            None => ureq::Agent::with_parts(
+                config,
+                ureq::unversioned::transport::DefaultConnector::default(),
+                resolver,
+            ),
+        }
+    }
+
+    #[test]
+    fn ip_override_resolver_pins_matching_hosts() {
+        use ureq::unversioned::resolver::Resolver;
+        let resolver = IpOverrideResolver {
+            inner: DefaultResolver::default(),
+            ip: Some("95.167.58.238".parse().unwrap()),
+            test_host: Some("test.example.org".into()),
+        };
+        let config = ureq::Agent::config_builder().build();
+        let timeout = ureq::unversioned::transport::NextTimeout::default();
+        let uri: ureq::http::Uri = "https://rr1.googlevideo.com/videoplayback".parse().unwrap();
+        let addrs = resolver.resolve(&uri, &config, timeout).unwrap();
+        assert_eq!(addrs.len(), 1);
+        assert_eq!(addrs[0], "95.167.58.238:443".parse().unwrap());
+
+        // Non-matching host delegates to DefaultResolver (IP literal avoids DNS).
+        let other: ureq::http::Uri = "https://127.0.0.1:8443/".parse().unwrap();
+        let addrs2 = resolver.resolve(&other, &config, timeout).unwrap();
+        assert_eq!(addrs2.len(), 1);
+        assert_eq!(addrs2[0], "127.0.0.1:8443".parse().unwrap());
+    }
+
+    /// Measures the middlebox's per-connection pass rate for one host: N fresh
+    /// agents (fresh pool and TLS session cache, so a fresh full-handshake
+    /// connection per attempt). Only HTTP 200/206/302 count as passes; a 403
+    /// aborts the test as an expired/invalid URL so it cannot fake a high rate.
+    ///
+    /// Env knobs:
+    /// - `ST_TEST_URL` (required): fresh googlevideo URL to fetch.
+    /// - `ST_PASS_N` (default 30), `ST_PASS_DELAY_MS` (default 0).
+    /// - `ST_PASS_STRATEGY`: `off` (plain ureq, no DPI) or any `DpiStrategy`
+    ///   name (`split`, `case`, `split_case`, `split_sni`, `split_sni_case`).
+    /// - `ST_PASS_CONN_TIMEOUT_MS` (default 2500), `ST_PASS_GLOBAL_TIMEOUT_MS`
+    ///   (default 6000).
+    /// - `ST_PASS_SEED_MODE`: `auto` (default, fresh seed per connection),
+    ///   `fixed` (seed 1 pinned for all attempts), `random` (fresh seed via
+    ///   `next_case_seed()` per attempt).
+    /// - `ST_PASS_IP`: optional IPv4 override for googlevideo/test hosts.
+    #[test]
+    #[ignore = "live: DPI network, URL expires"]
+    fn live_googlevideo_pass_rate() {
+        use std::time::{Duration, Instant};
+
+        struct SeedResetGuard;
+        impl Drop for SeedResetGuard {
+            fn drop(&mut self) {
+                crate::api::dpi::set_case_seed(0);
+            }
+        }
+
+        let n: u32 = std::env::var("ST_PASS_N").ok().and_then(|v| v.parse().ok()).unwrap_or(30);
+        let delay_ms: u64 = std::env::var("ST_PASS_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let conn_timeout_ms: u64 = std::env::var("ST_PASS_CONN_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2500);
+        let global_timeout_ms: u64 = std::env::var("ST_PASS_GLOBAL_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6000);
+        let strategy_name = std::env::var("ST_PASS_STRATEGY").unwrap_or_else(|_| "case".into());
+        let mut s = Settings::default();
+        s.ipv4_only = true;
+        let strategy_opt = if strategy_name == "off" {
+            s.dpi_bypass = false;
+            None
+        } else {
+            let st = crate::api::dpi::DpiStrategy::from_name(&strategy_name).unwrap_or_else(|| {
+                panic!(
+                    "unknown ST_PASS_STRATEGY={strategy_name:?}; expected off, split, case, split_case, split_sni or split_sni_case"
+                )
+            });
+            s.dpi_bypass = true;
+            s.dpi_strategy = strategy_name.clone();
+            Some(st)
+        };
+
+        let url = std::env::var("ST_TEST_URL").expect("set ST_TEST_URL to a fresh googlevideo test URL");
+        let test_host = url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or("?")
+            .to_string();
+        let ip_override: Option<std::net::Ipv4Addr> = std::env::var("ST_PASS_IP")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| v.parse().unwrap_or_else(|_| panic!("invalid ST_PASS_IP={v:?}: expected IPv4")));
+        let seed_mode = std::env::var("ST_PASS_SEED_MODE").unwrap_or_else(|_| "auto".into());
+        match seed_mode.as_str() {
+            "auto" | "fixed" | "random" => {}
+            _ => panic!("unknown ST_PASS_SEED_MODE={seed_mode:?}; expected auto, fixed or random"),
+        }
+
+        crate::api::dpi::set_case_seed(0);
+        let _seed_guard = SeedResetGuard;
+        println!(
+            "pass-rate start: host={test_host} strategy={strategy_name} seed_mode={seed_mode} ip_override={ip_override:?} n={n} conn_timeout_ms={conn_timeout_ms} global_timeout_ms={global_timeout_ms}"
+        );
+
+        let mut ok = 0u32;
+        for i in 0..n {
+            if i > 0 && delay_ms > 0 {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+            }
+            match seed_mode.as_str() {
+                "fixed" => {
+                    let s = std::env::var("ST_PASS_FIXED_SEED").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(1).max(1);
+                    crate::api::dpi::set_case_seed(s)
+                }
+                "random" => crate::api::dpi::set_case_seed(crate::api::dpi::next_case_seed()),
+                _ => crate::api::dpi::set_case_seed(0),
+            }
+
+            let config = ureq::Agent::config_builder()
+                .ip_family(IpFamily::Ipv4Only)
+                .timeout_connect(Some(Duration::from_millis(conn_timeout_ms)))
+                .timeout_global(Some(Duration::from_millis(global_timeout_ms)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .user_agent(super::BROWSER_UA)
+                .build();
+            let agent = pass_rate_agent(
+                config,
+                strategy_opt,
+                IpOverrideResolver {
+                    inner: DefaultResolver::default(),
+                    ip: ip_override,
+                    test_host: Some(test_host.clone()),
+                },
+            );
+            let started = Instant::now();
+            match agent.get(&url).header("Accept-Encoding", "identity").call() {
+                Ok(r) => {
+                    let status = r.status().as_u16();
+                    let server = r.headers().get("server").and_then(|v| v.to_str().ok()).unwrap_or("?");
+                    match status {
+                        200 | 206 | 302 => {
+                            ok += 1;
+                            let extra = if status == 302 {
+                                let loc_host = r
+                                    .headers()
+                                    .get("location")
+                                    .and_then(|v| v.to_str().ok())
+                                    .and_then(|loc| loc.split("://").nth(1).or(Some(loc)))
+                                    .and_then(|rest| rest.split('/').next())
+                                    .unwrap_or("?");
+                                format!(" location_host={loc_host}")
+                            } else {
+                                String::new()
+                            };
+                            println!("attempt {i}: {status} host={test_host} server={server}{extra} after {:?}", started.elapsed());
+                        }
+                        403 => {
+                            println!("attempt {i}: 403 FORBIDDEN — URL EXPIRED or signature invalid, aborting (host={test_host} server={server})");
+                            panic!(
+                                "ST_TEST_URL returned 403 (expired or invalid signature) on host {test_host}; pass rate so far {ok}/{attempted}, not a valid measurement",
+                                attempted = i + 1
+                            );
+                        }
+                        other => {
+                            println!("attempt {i}: {other} (no pass) host={test_host} server={server} after {:?}", started.elapsed());
+                        }
+                    }
+                }
+                Err(e) => println!("attempt {i}: ERR {e:?} host={test_host} after {:?}", started.elapsed()),
+            }
+        }
+        crate::api::dpi::set_case_seed(0);
+        println!(
+            "pass rate: {ok}/{n} strategy={strategy_name} seed_mode={seed_mode} ip={ip_override:?} delay_ms={delay_ms}"
+        );
     }
 
     #[test]
