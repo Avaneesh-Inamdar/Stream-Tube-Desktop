@@ -71,6 +71,8 @@ pub struct WatchPage {
     /// How many timed comments were last shown (repaint only when it changes)
     timed_shown: usize,
     replies: HashMap<String, Load<(Vec<Comment>, Option<String>)>>,
+    collapsed_replies: HashSet<String>,
+    hovered_rail: Option<(String, usize)>,
     related_more_loading: bool,
     related_pages: u8,
     last_auto_load_offset: Option<f32>,
@@ -260,6 +262,8 @@ impl WatchPage {
             timed_ticker: None,
             timed_shown: 0,
             replies: HashMap::new(),
+            collapsed_replies: HashSet::new(),
+            hovered_rail: None,
             related_more_loading: false,
             related_pages: 0,
             last_auto_load_offset: None,
@@ -1174,6 +1178,8 @@ impl WatchPage {
                         }
                         let token = if this.comment_sort_new { sorted.or(initial) } else { initial };
                         this.replies.clear();
+                        this.collapsed_replies.clear();
+                        this.hovered_rail = None;
                         if let Some(token) = token { this.load_comments(token, false, cx); }
                         toast(cx, translate(if parent.is_some() { "Reply posted" } else { "Comment posted" }));
                     }
@@ -1234,6 +1240,27 @@ impl WatchPage {
         }).detach();
     }
 
+    fn set_rail_hover(&mut self, id: String, seg: usize, hovered: bool, cx: &mut Context<Self>) {
+        let same = self.hovered_rail.as_ref().map(|(cur, s)| cur == &id && *s == seg).unwrap_or(false);
+        if hovered {
+            if !same {
+                self.hovered_rail = Some((id, seg));
+                cx.notify();
+            }
+        } else if same {
+            self.hovered_rail = None;
+            cx.notify();
+        }
+    }
+
+    fn collapse_thread(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.hovered_rail.as_ref().map(|(cur, _)| cur == &id).unwrap_or(false) {
+            self.hovered_rail = None;
+        }
+        self.collapsed_replies.insert(id);
+        cx.notify();
+    }
+
     fn render_comment(&mut self, c: &Comment, is_reply: bool, cx: &mut Context<Self>) -> AnyElement {
         self.render_comment_t(c, is_reply, false, cx)
     }
@@ -1242,13 +1269,67 @@ impl WatchPage {
     fn reply_subtree(&mut self, list: &[Comment], parents: &[Option<usize>], i: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let kids: Vec<usize> = (i + 1..list.len()).filter(|&j| parents[j] == Some(i)).collect();
-        let me = self.render_comment_t(&list[i], true, !kids.is_empty(), cx);
+        let rid = list[i].id.clone();
+        let collapsed = !kids.is_empty() && self.collapsed_replies.contains(&rid);
+        let me = self.render_comment_t(&list[i], true, !kids.is_empty() && !collapsed, cx);
         if kids.is_empty() {
             return me;
         }
+        if collapsed {
+            let hidden = reply_subtree_count(parents, i).to_string();
+            let rid_expand = rid.clone();
+            return div()
+                .flex()
+                .flex_col()
+                .child(me)
+                .child(
+                    div()
+                        .pl(px(40.))
+                        .pt_1()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("cr-sub-expand-{rid}")))
+                                .flex()
+                                .self_start()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .py_1()
+                                .rounded_full()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.link)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.link.opacity(0.15)))
+                                .active(move |s| s.bg(p.link.opacity(0.25)))
+                                .child(icon("chevron-down").size_3().text_color(p.link))
+                                .child(reply_count_label(&hidden))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.collapsed_replies.remove(&rid_expand);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .into_any_element();
+        }
+        let rail_hovered = self.hovered_rail.as_ref().map(|(id, _)| id == &rid).unwrap_or(false);
         let mut col = div().flex().flex_col().child(me);
         for (k, &j) in kids.iter().enumerate() {
-            col = col.child(thread_branch(self.reply_subtree(list, parents, j, cx), k + 1 == kids.len(), 24., p.border));
+            let rid_hover = rid.clone();
+            let rid_collapse = rid.clone();
+            let line_id = SharedString::from(format!("ct-sub-rail-{rid}-{k}"));
+            let seg = k + 1;
+            col = col.child(thread_branch(
+                self.reply_subtree(list, parents, j, cx),
+                k + 1 == kids.len(),
+                24.,
+                p.border,
+                p.link,
+                rail_hovered,
+                line_id,
+                cx.listener(move |this, h: &bool, _, cx| this.set_rail_hover(rid_hover.clone(), seg, *h, cx)),
+                cx.listener(move |this, _, _, cx| this.collapse_thread(rid_collapse.clone(), cx)),
+            ));
         }
         col.into_any_element()
     }
@@ -1258,16 +1339,54 @@ impl WatchPage {
         let p = pal(cx);
         let cid = c.id.clone();
         let token = c.replies_token.clone();
-        let replies = self.replies.get(&c.id);
+        let replies_open = !is_reply && self.replies.contains_key(&c.id) && !self.collapsed_replies.contains(&c.id);
+        let replies = if replies_open { self.replies.get(&c.id) } else { None };
+        let rail_hovered = self.hovered_rail.as_ref().map(|(id, _)| id == &cid).unwrap_or(false);
         let author_id = c.author_id.clone();
         let mut el = div()
             .flex()
             .gap_4()
             .child({
                 let a = avatar(c.author_avatar.as_deref(), px(if is_reply { 24. } else { 40. }), &c.author, cx).into_any_element();
-                if thread || (!is_reply && replies.is_some()) {
-                    // the thread line starts under the avatar of an opened comment
-                    div().flex().flex_col().items_center().flex_none().child(a).child(div().flex_1().w(px(2.)).mt_1().bg(p.border)).into_any_element()
+                if thread || replies_open {
+                    // the thread line starts under the avatar of an opened comment; clicking it collapses the thread
+                    let cid_hover = cid.clone();
+                    let cid_line = cid.clone();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .flex_none()
+                        .child(a)
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("ct-line-{cid}")))
+                                .flex()
+                                .justify_center()
+                                .flex_1()
+                                .w(px(14.))
+                                .mt_1()
+                                .cursor_pointer()
+                                .tooltip(|window, cx| Tooltip::new(translate("Collapse thread")).build(window, cx))
+                                .on_hover(cx.listener(move |this, h: &bool, _, cx| this.set_rail_hover(cid_hover.clone(), 0, *h, cx)))
+                                .on_click(cx.listener(move |this, _, _, cx| this.collapse_thread(cid_line.clone(), cx)))
+                                .child(
+                                    div()
+                                        .w(px(2.))
+                                        .h_full()
+                                        .bg(if rail_hovered { p.link } else { p.border })
+                                        .when(rail_hovered, |d| {
+                                            d.shadow(vec![BoxShadow {
+                                                color: p.link.opacity(0.65),
+                                                offset: point(px(0.), px(0.)),
+                                                blur_radius: px(6.),
+                                                spread_radius: px(0.5),
+                                                inset: false,
+                                            }])
+                                        }),
+                                ),
+                        )
+                        .into_any_element()
                 } else {
                     a
                 }
@@ -1342,7 +1461,7 @@ impl WatchPage {
                     )
                     .children(self.comment_editor(Some(&c.id), cx))
                     .when_some(token.filter(|_| !is_reply), |d, tok| {
-                        let open = replies.is_some();
+                        let open = replies_open;
                         let cid2 = cid.clone();
                         d.child(
                             div()
@@ -1365,10 +1484,14 @@ impl WatchPage {
                                 .child(icon(if open { "chevron-up" } else { "chevron-down" }).size_4().text_color(p.link))
                                 .child(reply_count_label(&c.reply_count))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.replies.contains_key(&cid2) {
-                                        this.replies.remove(&cid2);
+                                    if this.replies.contains_key(&cid2) && !this.collapsed_replies.contains(&cid2) {
+                                        this.collapsed_replies.insert(cid2.clone());
+                                        cx.notify();
+                                    } else if this.replies.contains_key(&cid2) {
+                                        this.collapsed_replies.remove(&cid2);
                                         cx.notify();
                                     } else {
+                                        this.collapsed_replies.remove(&cid2);
                                         this.load_replies(cid2.clone(), tok.clone(), cx);
                                     }
                                 })),
@@ -1384,32 +1507,101 @@ impl WatchPage {
             };
             let mut col = div().flex().flex_col();
             match r {
-                None => col = col.child(thread_branch(spinner(cx).into_any_element(), true, 40., p.border)),
-                Some(Err(e)) => col = col.child(thread_branch(div().text_xs().text_color(p.text2).child(e).into_any_element(), true, 40., p.border)),
+                None => {
+                    let cid_h = cid.clone();
+                    let cid_c = cid.clone();
+                    col = col.child(thread_branch(
+                        spinner(cx).into_any_element(),
+                        true,
+                        40.,
+                        p.border,
+                        p.link,
+                        rail_hovered,
+                        SharedString::from(format!("ct-rail-load-{cid}")),
+                        cx.listener(move |this, h: &bool, _, cx| this.set_rail_hover(cid_h.clone(), usize::MAX, *h, cx)),
+                        cx.listener(move |this, _, _, cx| this.collapse_thread(cid_c.clone(), cx)),
+                    ));
+                }
+                Some(Err(e)) => {
+                    let cid_h = cid.clone();
+                    let cid_c = cid.clone();
+                    col = col.child(thread_branch(
+                        div().text_xs().text_color(p.text2).child(e).into_any_element(),
+                        true,
+                        40.,
+                        p.border,
+                        p.link,
+                        rail_hovered,
+                        SharedString::from(format!("ct-rail-err-{cid}")),
+                        cx.listener(move |this, h: &bool, _, cx| this.set_rail_hover(cid_h.clone(), usize::MAX, *h, cx)),
+                        cx.listener(move |this, _, _, cx| this.collapse_thread(cid_c.clone(), cx)),
+                    ));
+                }
                 Some(Ok((list, cont))) => {
                     // replies to replies nest under the reply they answer
                     let parents = reply_parents(&list);
                     let roots: Vec<usize> = (0..list.len()).filter(|&i| parents[i].is_none()).collect();
                     for (k, &i) in roots.iter().enumerate() {
-                        let last = k + 1 == roots.len() && cont.is_none();
-                        col = col.child(thread_branch(self.reply_subtree(&list, &parents, i, cx), last, 40., p.border));
-                    }
-                    if let Some(tok) = cont {
-                        let cid3 = cid.clone();
+                        let cid_h = cid.clone();
+                        let cid_c = cid.clone();
+                        let seg = k + 1;
                         col = col.child(thread_branch(
-                            div()
-                                .id(SharedString::from(format!("cr-more-{cid}")))
-                                .text_sm()
-                                .text_color(p.link)
-                                .cursor_pointer()
-                                .child(translate("Show more replies"))
-                                .on_click(cx.listener(move |this, _, _, cx| this.load_replies(cid3.clone(), tok.clone(), cx)))
-                                .into_any_element(),
-                            true,
+                            self.reply_subtree(&list, &parents, i, cx),
+                            false,
                             40.,
                             p.border,
+                            p.link,
+                            rail_hovered,
+                            SharedString::from(format!("ct-rail-{cid}-{k}")),
+                            cx.listener(move |this, h: &bool, _, cx| this.set_rail_hover(cid_h.clone(), seg, *h, cx)),
+                            cx.listener(move |this, _, _, cx| this.collapse_thread(cid_c.clone(), cx)),
                         ));
                     }
+                    let cid_hide = cid.clone();
+                    let cid_rail_h = cid.clone();
+                    let cid_rail = cid.clone();
+                    let footer = div()
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .when_some(cont, |d, tok| {
+                            let cid3 = cid.clone();
+                            d.child(
+                                div()
+                                    .id(SharedString::from(format!("cr-more-{cid}")))
+                                    .text_sm()
+                                    .text_color(p.link)
+                                    .cursor_pointer()
+                                    .child(translate("Show more replies"))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.load_replies(cid3.clone(), tok.clone(), cx))),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("cr-hide-{cid}")))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_sm()
+                                .text_color(if rail_hovered { p.link } else { p.text2 })
+                                .cursor_pointer()
+                                .hover(move |s| s.text_color(p.text))
+                                .child(icon("chevron-up").size_4())
+                                .child(translate("Hide replies"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.collapse_thread(cid_hide.clone(), cx))),
+                        )
+                        .into_any_element();
+                    col = col.child(thread_branch(
+                        footer,
+                        true,
+                        40.,
+                        p.border,
+                        p.link,
+                        rail_hovered,
+                        SharedString::from(format!("ct-rail-end-{cid}")),
+                        cx.listener(move |this, h: &bool, _, cx| this.set_rail_hover(cid_rail_h.clone(), usize::MAX, *h, cx)),
+                        cx.listener(move |this, _, _, cx| this.collapse_thread(cid_rail.clone(), cx)),
+                    ));
                 }
             }
             el = div().flex().flex_col().child(el).child(col).into_any_element();
@@ -2518,14 +2710,33 @@ pub(crate) fn set_rating(id: &str, r: i8, cx: &mut App) {
 /// One branch of a comment thread: the child hangs off the line that comes down
 /// from the parent's avatar (`avatar` px wide) with a rounded elbow; the line runs
 /// on past every child but the last.
-pub(crate) fn thread_branch(child: AnyElement, last: bool, avatar: f32, line: Hsla) -> AnyElement {
+pub(crate) fn thread_branch(
+    child: AnyElement,
+    last: bool,
+    avatar: f32,
+    line: Hsla,
+    hover_line: Hsla,
+    hovered: bool,
+    line_id: SharedString,
+    on_hover: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    on_collapse: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
     let x = avatar / 2.0 - 1.0;
     let indent = avatar + 16.0;
+    let hit_left = (x - 6.0).max(0.0);
+    let line_offset = x - hit_left;
+    let rail_color = if hovered { hover_line } else { line };
+    let glow = BoxShadow {
+        color: hover_line.opacity(0.65),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(6.),
+        spread_radius: px(0.5),
+        inset: false,
+    };
     div()
         .relative()
         .pt_3()
         .pl(px(indent))
-        .when(!last, |d| d.child(div().absolute().left(px(x)).top_0().bottom_0().w(px(2.)).bg(line)))
         .child(
             div()
                 .absolute()
@@ -2536,10 +2747,54 @@ pub(crate) fn thread_branch(child: AnyElement, last: bool, avatar: f32, line: Hs
                 .border_l_2()
                 .border_b_2()
                 .rounded_bl(px(12.))
-                .border_color(line),
+                .border_color(rail_color),
+        )
+        .child(
+            div()
+                .id(line_id)
+                .absolute()
+                .left(px(hit_left))
+                .top_0()
+                .when(!last, |d| d.bottom_0())
+                .when(last, |d| d.h(px(24.)))
+                .w(px(14.))
+                .cursor_pointer()
+                .tooltip(|window, cx| Tooltip::new(translate("Collapse thread")).build(window, cx))
+                .on_hover(on_hover)
+                .on_click(on_collapse)
+                .when(!last, |d| {
+                    d.child(
+                        div()
+                            .ml(px(line_offset))
+                            .w(px(2.))
+                            .h_full()
+                            .bg(rail_color)
+                            .when(hovered, |d| d.shadow(vec![glow.clone()])),
+                    )
+                })
+                .when(last && hovered, |d| {
+                    d.child(
+                        div()
+                            .ml(px(line_offset))
+                            .w(px(2.))
+                            .h(px(14.))
+                            .bg(hover_line)
+                            .shadow(vec![glow]),
+                    )
+                }),
         )
         .child(child)
         .into_any_element()
+}
+
+pub(crate) fn reply_subtree_count(parents: &[Option<usize>], i: usize) -> usize {
+    let mut total = 0;
+    for j in i + 1..parents.len() {
+        if parents[j] == Some(i) {
+            total += 1 + reply_subtree_count(parents, j);
+        }
+    }
+    total
 }
 
 pub(crate) fn reply_count_label(count: &str) -> String {
