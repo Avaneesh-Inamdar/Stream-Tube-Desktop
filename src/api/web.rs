@@ -350,6 +350,7 @@ fn known_chromium_browser(path: &std::path::Path) -> Option<&'static str> {
         "brave.exe" | "brave-browser" | "brave" => Some("Brave"),
         "msedge.exe" | "microsoft-edge" | "microsoft-edge-stable" => Some("Microsoft Edge"),
         "vivaldi.exe" | "vivaldi" | "vivaldi-stable" => Some("Vivaldi"),
+        "helium.exe" | "helium" | "helium-browser" => Some("Helium"),
         "chromium.exe" | "chromium" | "chromium-browser" => Some("Chromium"),
         "chrome.exe" if full.contains("chromium") => Some("Chromium"),
         "chrome.exe" | "google-chrome" | "google-chrome-stable" => Some("Google Chrome"),
@@ -370,6 +371,8 @@ fn desktop_id_to_browser(desktop_id: &str) -> Option<(&'static str, &'static [&'
         Some(("Microsoft Edge", &["microsoft-edge", "microsoft-edge-stable"]))
     } else if id.contains("vivaldi") {
         Some(("Vivaldi", &["vivaldi", "vivaldi-stable"]))
+    } else if id.contains("helium") {
+        Some(("Helium", &["helium-browser", "helium"]))
     } else {
         None
     }
@@ -459,6 +462,8 @@ fn find_browser() -> Option<(String, PathBuf)> {
             ("Microsoft Edge", "microsoft-edge-stable"),
             ("Vivaldi", "vivaldi"),
             ("Vivaldi", "vivaldi-stable"),
+            ("Helium", "helium-browser"),
+            ("Helium", "helium"),
         ];
         for (n, bin) in names {
             if let Some(p) = find_in_path(bin) {
@@ -653,7 +658,7 @@ fn youtube_cookies(list: &[Value]) -> BTreeMap<String, String> {
 /// the selected channel over the private DevTools pipes.
 pub fn browser_sign_in(cancel: Arc<AtomicBool>, ready: Arc<AtomicBool>, confirmed: Arc<AtomicBool>) -> Result<String> {
     let (_, exe) = find_browser().ok_or_else(|| {
-        anyhow!("No supported browser found. Install Google Chrome, Microsoft Edge, Brave, Vivaldi or Chromium, or import a cookies.txt file instead.")
+        anyhow!("No supported browser found. Install Google Chrome, Microsoft Edge, Brave, Vivaldi, Helium or Chromium, or import a cookies.txt file instead.")
     })?;
     // the profile folder older versions used
     let _ = std::fs::remove_dir_all(crate::store::data_dir().join("signin-browser"));
@@ -1028,8 +1033,10 @@ mod sign_in_cookie_tests {
         assert_eq!(super::known_chromium_browser(Path::new(r"C:\Users\me\AppData\Local\Chromium\Application\chrome.exe")), Some("Chromium"));
         assert_eq!(super::known_chromium_browser(Path::new(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")), Some("Microsoft Edge"));
         assert_eq!(super::known_chromium_browser(Path::new(r"C:\Users\me\AppData\Local\Vivaldi\Application\vivaldi.exe")), Some("Vivaldi"));
+        assert_eq!(super::known_chromium_browser(Path::new("/usr/bin/helium-browser")), Some("Helium"));
         assert_eq!(super::known_chromium_browser(Path::new(r"C:\Program Files\Mozilla Firefox\firefox.exe")), None);
         assert_eq!(super::desktop_id_to_browser("brave-browser.desktop").map(|(n, _)| n), Some("Brave"));
+        assert_eq!(super::desktop_id_to_browser("helium.desktop").map(|(n, _)| n), Some("Helium"));
         assert_eq!(super::desktop_id_to_browser("firefox.desktop"), None);
     }
 }
