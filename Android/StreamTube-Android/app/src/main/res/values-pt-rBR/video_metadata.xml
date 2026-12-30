@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="meta_views_compact">%1$s visualizações</string>
+    <string name="meta_subscribers_compact">%1$s inscritos</string>
+    <plurals name="meta_views">
+        <item quantity="one">%1$s visualização</item>
+        <item quantity="other">%1$s visualizações</item>
+    </plurals>
+    <plurals name="meta_subscribers">
+        <item quantity="one">%1$s inscrito</item>
+        <item quantity="other">%1$s inscritos</item>
+    </plurals>
+    <plurals name="meta_videos">
+        <item quantity="one">%1$s vídeo</item>
+        <item quantity="other">%1$s vídeos</item>
+    </plurals>
+    <plurals name="meta_second">
+        <item quantity="one">há %1$s segundo</item>
+        <item quantity="other">há %1$s segundos</item>
+    </plurals>
+    <plurals name="meta_minute">
+        <item quantity="one">há %1$s minuto</item>
+        <item quantity="other">há %1$s minutos</item>
+    </plurals>
+    <plurals name="meta_hour">
+        <item quantity="one">há %1$s hora</item>
+        <item quantity="other">há %1$s horas</item>
+    </plurals>
+    <plurals name="meta_day">
+        <item quantity="one">há %1$s dia</item>
+        <item quantity="other">há %1$s dias</item>
+    </plurals>
+    <plurals name="meta_week">
+        <item quantity="one">há %1$s semana</item>
+        <item quantity="other">há %1$s semanas</item>
+    </plurals>
+    <plurals name="meta_month">
+        <item quantity="one">há %1$s mês</item>
+        <item quantity="other">há %1$s meses</item>
+    </plurals>
+    <plurals name="meta_year">
+        <item quantity="one">há %1$s ano</item>
+        <item quantity="other">há %1$s anos</item>
+    </plurals>
+    <string name="meta_watching">%1$s assistindo</string>
+    <string name="meta_now">Agora mesmo</string>
+    <string name="meta_upcoming">Em breve</string>
+    <string name="meta_live_badge">AO VIVO</string>
+    <string name="meta_upcoming_badge">EM BREVE</string>
+    <string name="meta_views_label">Visualizações</string>
+    <string name="meta_watching_label">Assistindo</string>
+    <string name="meta_likes_label">Marcações de Gostei</string>
+    <string name="meta_uploaded_label">Publicado</string>
+</resources>

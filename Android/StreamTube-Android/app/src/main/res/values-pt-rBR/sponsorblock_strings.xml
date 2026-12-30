@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sb_category_sponsor">Patrocínio</string>
+    <string name="sb_category_selfpromo">Divulgação gratuita ou autopromoção</string>
+    <string name="sb_category_interaction">Pedido de interação</string>
+    <string name="sb_category_intro">Intervalo ou vinheta de abertura</string>
+    <string name="sb_category_outro">Telas finais ou créditos</string>
+    <string name="sb_category_preview">Prévia ou resumo</string>
+    <string name="sb_category_filler">Cenas extras ou piadas</string>
+    <string name="sb_category_music_offtopic">Trecho sem música em clipe musical</string>
+    <string name="sb_category_highlight">Destaque</string>
+    <string name="sb_category_sponsor_description">Promoções pagas, indicações remuneradas e anúncios diretos</string>
+    <string name="sb_category_selfpromo_description">Produtos, doações ou informações sobre colaborações</string>
+    <string name="sb_category_interaction_description">Pedidos para curtir, se inscrever ou seguir durante o vídeo</string>
+    <string name="sb_category_intro_description">Pausas, imagens estáticas ou animações em repetição sem conteúdo adicional</string>
+    <string name="sb_category_outro_description">Créditos ou trechos em que aparecem as telas finais do YouTube</string>
+    <string name="sb_category_preview_description">Resumo de episódios anteriores ou prévia do que vem a seguir</string>
+    <string name="sb_category_filler_description">Cenas fora do assunto usadas para preencher tempo ou fazer humor</string>
+    <string name="sb_category_music_offtopic_description">Apenas em clipes musicais, para trechos que não se encaixam em outra categoria</string>
+    <string name="sb_category_highlight_description">O trecho do vídeo que a maioria das pessoas procura</string>
+    <string name="sb_action_skip">Pular automaticamente</string>
+    <string name="sb_action_ask">Mostrar botão para pular</string>
+    <string name="sb_action_show">Mostrar na barra de progresso</string>
+    <string name="sb_action_off">Desativar</string>
+</resources>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watch_more">…mais</string>
+    <string name="watch_share">Compartilhar</string>
+    <string name="watch_download">Baixar</string>
+    <string name="watch_save">Salvar</string>
+    <string name="watch_saved">Salvo</string>
+    <string name="watch_watch_later">Assistir mais tarde</string>
+    <string name="watch_saved_to_watch_later">Salvo em Assistir mais tarde</string>
+    <string name="watch_removed_from_watch_later">Removido de Assistir mais tarde</string>
+    <string name="watch_audio_only">Somente áudio</string>
+    <string name="watch_audio_only_on">Somente áudio ativado</string>
+    <string name="watch_queue">Fila %1$d/%2$d</string>
+    <string name="watch_chapters">Capítulos</string>
+    <string name="watch_view_all">Ver todos</string>
+    <string name="watch_comments">Comentários</string>
+    <string name="watch_comments_disabled">Os comentários estão desativados.</string>
+    <string name="watch_no_comments">Ainda não há comentários</string>
+    <string name="watch_like">Gostei</string>
+    <string name="watch_remove_like">Remover marcação de gostei</string>
+    <string name="watch_dislike">Não gostei</string>
+    <string name="watch_remove_dislike">Remover marcação de não gostei</string>
+    <string name="watch_description">Descrição</string>
+    <string name="watch_queue_title">Fila</string>
+    <string name="watch_category">Categoria: %1$s</string>
+    <string name="watch_license">Licença: %1$s</string>
+    <string name="watch_close">Fechar</string>
+    <string name="watch_live_chat">Chat ao vivo</string>
+    <string name="watch_more_videos">Mais vídeos</string>
+</resources>
