@@ -1242,7 +1242,60 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 });
                 self.handle_drag_drop(input);
             } else {
-                *pdweffect = DROPEFFECT_NONE;
+                // Stream Tube patch: also accept dragged links/text (e.g. from browsers)
+                let text_config = FORMATETC {
+                    cfFormat: CF_UNICODETEXT.0,
+                    ptd: std::ptr::null_mut() as _,
+                    dwAspect: DVASPECT_CONTENT.0,
+                    lindex: -1,
+                    tymed: TYMED_HGLOBAL.0 as _,
+                };
+                if idata_obj.QueryGetData(&text_config as _) == S_OK {
+                    let Some(mut idata) = idata_obj.GetData(&text_config as _).log_err() else {
+                        *pdweffect = DROPEFFECT_NONE;
+                        return Ok(());
+                    };
+                    let mut text = None;
+                    if !idata.u.hGlobal.is_invalid() {
+                        let ptr = windows::Win32::System::Memory::GlobalLock(idata.u.hGlobal);
+                        if !ptr.is_null() {
+                            let byte_len =
+                                windows::Win32::System::Memory::GlobalSize(idata.u.hGlobal);
+                            let slice = std::slice::from_raw_parts(ptr as *const u16, byte_len / 2);
+                            let len = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+                            let s = String::from_utf16_lossy(&slice[..len]);
+                            let trimmed = s.trim();
+                            if !trimmed.is_empty() {
+                                text = Some(trimmed.to_string());
+                            }
+                            let _ = windows::Win32::System::Memory::GlobalUnlock(idata.u.hGlobal);
+                        }
+                    }
+                    ReleaseStgMedium(&mut idata);
+                    if let Some(text) = text {
+                        *pdweffect = DROPEFFECT_COPY;
+                        let mut paths = SmallVec::<[PathBuf; 2]>::new();
+                        paths.push(PathBuf::from(text));
+                        let mut cursor_position = cursor_position;
+                        ScreenToClient(self.0.hwnd, &mut cursor_position)
+                            .ok()
+                            .log_err();
+                        let scale_factor = self.0.state.scale_factor.get();
+                        let input = PlatformInput::FileDrop(FileDropEvent::Entered {
+                            position: logical_point(
+                                cursor_position.x as f32,
+                                cursor_position.y as f32,
+                                scale_factor,
+                            ),
+                            paths: ExternalPaths(paths),
+                        });
+                        self.handle_drag_drop(input);
+                    } else {
+                        *pdweffect = DROPEFFECT_NONE;
+                    }
+                } else {
+                    *pdweffect = DROPEFFECT_NONE;
+                }
             }
             self.0
                 .drop_target_helper

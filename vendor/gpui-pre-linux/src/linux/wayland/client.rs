@@ -3049,8 +3049,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 .filter_map(|url| match url.to_file_path() {
                                     Ok(url) => Some(url),
                                     Err(()) => {
-                                        log::error!("Failed turn {url:?} into a file path");
-                                        None
+                                        // Stream Tube patch: keep web/streamtube URLs dropped from browsers
+                                        if matches!(url.scheme(), "http" | "https" | "streamtube") {
+                                            Some(PathBuf::from(url.as_str()))
+                                        } else {
+                                            log::error!("Failed turn {url:?} into a file path");
+                                            None
+                                        }
                                     }
                                 })
                                 .collect();
