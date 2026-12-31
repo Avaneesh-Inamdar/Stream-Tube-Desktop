@@ -331,13 +331,18 @@ private val ShortsMotion = object : androidx.compose.ui.MotionDurationScale {
 
 /** The pager's own fling/snap, run at normal animation speed. */
 @Composable
-private fun rememberShortsFling(state: androidx.compose.foundation.pager.PagerState): androidx.compose.foundation.gestures.FlingBehavior {
+private fun rememberShortsFling(state: androidx.compose.foundation.pager.PagerState): androidx.compose.foundation.gestures.TargetedFlingBehavior {
     val base = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(state = state)
     return remember(base) {
-        object : androidx.compose.foundation.gestures.FlingBehavior {
-            override suspend fun androidx.compose.foundation.gestures.ScrollScope.performFling(initialVelocity: Float): Float {
+        object : androidx.compose.foundation.gestures.TargetedFlingBehavior {
+            override suspend fun androidx.compose.foundation.gestures.ScrollScope.performFling(
+                initialVelocity: Float,
+                onRemainingDistanceUpdated: (Float) -> Unit,
+            ): Float {
                 val scope = this
-                return kotlinx.coroutines.withContext(ShortsMotion) { with(base) { scope.performFling(initialVelocity) } }
+                return kotlinx.coroutines.withContext(ShortsMotion) {
+                    with(base) { scope.performFling(initialVelocity, onRemainingDistanceUpdated) }
+                }
             }
         }
     }
