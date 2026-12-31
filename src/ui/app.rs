@@ -5056,7 +5056,7 @@ impl Render for AppView {
         // once per expiry: the browser session stopped counting towards the YouTube history (#519)
         {
             static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            let expired = crate::api::web::expired();
+            let expired = !crate::incognito::active() && crate::api::web::expired() && !crate::api::history::Account::using_fallback();
             if expired && !TOLD.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 cx.defer(|cx| {
                     toast_with_action(

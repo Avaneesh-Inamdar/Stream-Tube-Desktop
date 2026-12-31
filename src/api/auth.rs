@@ -40,6 +40,8 @@ struct Stored {
     session: Arc<()>,
     #[serde(default)]
     history_key: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_fallback_for: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -265,6 +267,7 @@ impl LoginGrant {
             account: Some(self.account.clone()),
             session: Arc::new(()),
             history_key: Some(rand::random()),
+            history_fallback_for: None,
         });
         self.account
     }
@@ -383,6 +386,7 @@ fn tv_call_with(token: &str, endpoint: &str, mut body: Value) -> Result<Value> {
 pub(super) struct HistorySession {
     identity: Arc<()>,
     pub(super) key: u64,
+    pub(super) fallback_for: Option<u64>,
 }
 
 impl HistorySession {
@@ -392,7 +396,17 @@ impl HistorySession {
         }
         let active = state().lock();
         let s = active.as_ref().filter(|s| !s.refresh_token.is_empty())?;
-        Some(Self { identity: s.session.clone(), key: s.history_key? })
+        Some(Self { identity: s.session.clone(), key: s.history_key?, fallback_for: s.history_fallback_for })
+    }
+
+    pub(super) fn set_fallback(&self, web_key: Option<u64>) -> bool {
+        let mut active = state().lock();
+        let Some(s) = active.as_mut().filter(|s| Arc::ptr_eq(&s.session, &self.identity)) else {
+            return false;
+        };
+        s.history_fallback_for = web_key;
+        persist(&active);
+        true
     }
 
     pub(super) fn if_current<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
@@ -400,7 +414,7 @@ impl HistorySession {
             return None;
         }
         let active = state().lock();
-        active.as_ref().filter(|s| Arc::ptr_eq(&s.session, &self.identity)).map(|_| f())
+        active.as_ref().filter(|s| Arc::ptr_eq(&s.session, &self.identity) && s.history_fallback_for == self.fallback_for).map(|_| f())
     }
 
     pub(super) fn access_token(&self) -> Result<String> {

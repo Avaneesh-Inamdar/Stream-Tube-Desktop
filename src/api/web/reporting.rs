@@ -348,8 +348,8 @@ fn worker(rx: mpsc::Receiver<Event>) {
     let mut active: Option<ActivePlayback> = None;
     while let Ok(event) = rx.recv() {
         match event {
-            Event::Start(start) => {
-                let watch = begin(&start);
+            Event::Start(mut start) => {
+                let watch = begin(&mut start);
                 active = Some(ActivePlayback {
                     start,
                     watch,
@@ -365,10 +365,15 @@ fn worker(rx: mpsc::Receiver<Event>) {
                 let Some(playback) = active.as_mut().filter(|p| p.start.serial == serial) else {
                     continue;
                 };
-                if playback.watch.is_none()
+                if let Some(tv) = playback.start.account.fallback() {
+                    playback.start.account = tv;
+                    playback.start.position = position;
+                    playback.watch = begin(&mut playback.start);
+                    playback.last_start_attempt = Instant::now();
+                } else if playback.watch.is_none()
                     && playback.last_start_attempt.elapsed() >= Duration::from_secs(10)
                 {
-                    playback.watch = begin(&playback.start);
+                    playback.watch = begin(&mut playback.start);
                     playback.last_start_attempt = Instant::now();
                 }
                 if let Some(watch) = &mut playback.watch {
@@ -404,11 +409,19 @@ fn worker(rx: mpsc::Receiver<Event>) {
     }
 }
 
-fn begin(start: &Start) -> Option<Watch> {
+fn begin(start: &mut Start) -> Option<Watch> {
+    if let Some(tv) = start.account.fallback() {
+        start.account = tv;
+    }
     if !enabled(start.recording_revision) || start.account.if_current(|| ()).is_none() {
         return None;
     }
-    match Watch::begin(start) {
+    let mut result = Watch::begin(start);
+    if result.is_err() && let Some(tv) = start.account.fallback() {
+        start.account = tv;
+        result = Watch::begin(start);
+    }
+    match result {
         Ok(watch) => Some(watch),
         // The error can contain details from an authenticated request.
         Err(_) => {

@@ -64,6 +64,7 @@ fn refresh(cx: &mut App, protected_video: Option<String>, browsing: bool) -> Opt
     }
     let include_older = !state.synced;
     let requested_at = Instant::now();
+    let original = account.clone();
     let refresh = super::blocking(move || {
         let result = match recording_revision {
             Some(revision) => account.sync(protected_video.as_deref(), include_older, revision),
@@ -93,6 +94,9 @@ fn refresh(cx: &mut App, protected_video: Option<String>, browsing: bool) -> Opt
                     account_key: active_key,
                     ..Default::default()
                 };
+                if original.fallback().is_some() {
+                    refresh_current(cx, browsing);
+                }
                 return;
             }
             let merged = recording_revision.is_some()

@@ -36,13 +36,44 @@ pub struct Page {
     pub continuation: Option<String>,
 }
 
+pub struct HistoryFallback {
+    web: web::HistorySession,
+    tv: auth::HistorySession,
+}
+
+impl HistoryFallback {
+    pub fn current() -> Option<Self> {
+        Some(Self { web: web::HistorySession::current()?, tv: auth::HistorySession::current()? })
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.tv.fallback_for == Some(self.web.key())
+    }
+
+    pub fn set_enabled(&self, enabled: bool) -> bool {
+        self.web.if_current(|| self.tv.set_fallback(enabled.then_some(self.web.key()))).unwrap_or(false)
+    }
+}
+
 impl Account {
     /// Read from the account used for writes whenever it is connected.
     pub fn current() -> Option<Self> {
-        web::HistorySession::current()
-            .map(Session::Web)
-            .or_else(|| auth::HistorySession::current().map(Session::Tv))
-            .map(Self)
+        match web::HistorySession::current() {
+            Some(web) => Some(Self(match web.fallback() {
+                Some(tv) => Session::Tv(tv),
+                None => Session::Web(web),
+            })),
+            None => auth::HistorySession::current().map(Session::Tv).map(Self),
+        }
+    }
+
+    pub fn using_fallback() -> bool {
+        web::expired() && web::HistorySession::current().is_some_and(|web| web.fallback().is_some())
+    }
+
+    pub(crate) fn fallback(&self) -> Option<Self> {
+        let Session::Web(web) = &self.0 else { return None };
+        web.fallback().map(Session::Tv).map(Self)
     }
 
     pub fn key(&self) -> u64 {
@@ -54,8 +85,8 @@ impl Account {
 
     pub(super) fn if_current<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
         match &self.0 {
-            Session::Web(s) => s.if_current(f),
-            Session::Tv(s) => web::if_disconnected(|| s.if_current(f)).flatten(),
+            Session::Web(s) => s.if_selected(f),
+            Session::Tv(s) => web::if_tv_selected(s.fallback_for, || s.if_current(f)).flatten(),
         }
     }
 
@@ -86,7 +117,7 @@ impl Account {
                 let r = s.call("player", body)?;
                 // expired cookies still get a player response, with no account behind it
                 if super::web::logged_out(&r) {
-                    super::web::mark_expired();
+                    s.mark_expired();
                     anyhow::bail!("YouTube refused the browser session");
                 }
                 Ok(r)
@@ -126,11 +157,12 @@ impl Account {
             self.if_current(|| ()).is_some(),
             "YouTube history account changed"
         );
-        if matches!(self.0, Session::Web(_)) && super::web::logged_out(&response) {
-            super::web::mark_expired();
-            return Err(anyhow!(
-                "YouTube refused the browser session. Connect it again."
-            ));
+        if web::logged_out(&response) {
+            if let Session::Web(s) = &self.0 {
+                s.mark_expired();
+                anyhow::bail!("YouTube refused the browser session. Connect it again.");
+            }
+            anyhow::bail!("YouTube refused the account sign-in.");
         }
         Ok(parse_page(&response))
     }
