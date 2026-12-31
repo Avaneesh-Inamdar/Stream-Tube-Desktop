@@ -223,6 +223,8 @@ private class ShortsPlayer(private val c: AppContainer) {
         .setHandleAudioBecomingNoisy(true)
         .build().apply { repeatMode = Player.REPEAT_MODE_ONE }
     var currentId: String? = null
+    /** The Short whose media is loaded in the player now; null while it holds nothing (or a stale frame). */
+    @Volatile var playingId: String? = null
 
     private val _error = MutableStateFlow<String?>(null)
     /** Why the current Short stopped, once a second try has failed too. */
@@ -245,6 +247,7 @@ private class ShortsPlayer(private val c: AppContainer) {
     }
 
     private fun start(d: VideoDetails, atMs: Long) {
+        playingId = currentId
         player.setMediaSource(MediaSources.build(d, audioOnly = false), atMs)
         player.prepare()
         if (onScreen) player.playWhenReady = true else resumeOnReturn = true
@@ -291,6 +294,7 @@ private class ShortsPlayer(private val c: AppContainer) {
             currentId = v.id
             retried = false
             _error.value = null
+            playingId = null
             player.stop()
             player.clearMediaItems()
             player.setPlaybackSpeed(1f)
@@ -487,7 +491,9 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
     }
     DisposableEffect(active) {
         val l = object : Player.Listener {
-            override fun onRenderedFirstFrame() { ready = true }
+            // Attaching the shared player to a new page redraws the previous Short's last frame and
+            // fires this too; only a frame of this page's own Short counts.
+            override fun onRenderedFirstFrame() { if (shorts.playingId == video.id) ready = true }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
         }
         if (active) shorts.player.addListener(l)
@@ -534,7 +540,8 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
             }
         }
     ) {
-        if (active) VideoSurface(shorts.player, Modifier.fillMaxSize(), captionAlign = settings.captionAlign)
+        // Hidden until this Short's first frame: a TextureView keeps the previous picture until then.
+        if (active) VideoSurface(shorts.player, Modifier.fillMaxSize().graphicsLayer { alpha = if (ready) 1f else 0f }, captionAlign = settings.captionAlign)
         AnimatedVisibility(!active || !ready, enter = androidx.compose.animation.EnterTransition.None, exit = fadeOut()) {
             AsyncImage("https://i.ytimg.com/vi/${video.id}/oar2.jpg", null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
