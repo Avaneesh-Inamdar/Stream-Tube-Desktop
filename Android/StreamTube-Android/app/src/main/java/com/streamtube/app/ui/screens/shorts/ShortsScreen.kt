@@ -216,15 +216,52 @@ class ShortsViewModel(private val c: AppContainer, session: ShortsSession?) : Vi
     }
 }
 
-/** Plays one Short at a time on its own player, so the main player keeps its queue. */
+/**
+ * Plays Shorts on two players: one on screen and one already preparing the next Short, so a
+ * swipe lands on a Short that is ready (the way YouTube's own app does it) instead of starting
+ * a load. Separate from the main player, so that keeps its queue.
+ */
 private class ShortsPlayer(private val c: AppContainer) {
-    val player: ExoPlayer = ExoPlayer.Builder(c.context)
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-        .setHandleAudioBecomingNoisy(true)
-        .build().apply { repeatMode = Player.REPEAT_MODE_ONE }
+    private fun newPlayer(): ExoPlayer {
+        val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(c.context)
+        // A phone-sized Short needs no more than 720p; a lighter first segment starts sooner.
+        selector.setParameters(selector.buildUponParameters().setMaxVideoSize(1280, 1280).build())
+        return ExoPlayer.Builder(c.context)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            .setTrackSelector(selector)
+            // Start after a quarter of a second of video, not the default 2.5 s.
+            .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(3_000, 12_000, 250, 500).build())
+            .build().apply { repeatMode = Player.REPEAT_MODE_ONE }
+    }
+
+    private val a: ExoPlayer = newPlayer()
+    private val b: ExoPlayer = newPlayer()
+    /** Which Short each player holds (null: nothing, or being replaced). Read by the pages. */
+    private var idA by mutableStateOf<String?>(null)
+    private var idB by mutableStateOf<String?>(null)
+    private val detailsOf = HashMap<String, VideoDetails>()
+
+    /** The player on screen. */
+    var player: ExoPlayer by mutableStateOf(a)
+        private set
+
+    /** The player holding this Short (playing, or ready and waiting), if any. */
+    fun playerFor(id: String): ExoPlayer? = when (id) {
+        idA -> a
+        idB -> b
+        else -> null
+    }
+
+    private fun setId(p: ExoPlayer, id: String?) {
+        val old = if (p === a) idA else idB
+        if (old != null && old != id) detailsOf.remove(old)
+        if (p === a) idA = id else idB = id
+    }
+
+    /** The Short after the one on screen, for preloading. */
+    var nextProvider: (() -> VideoItem?)? = null
     var currentId: String? = null
-    /** The Short whose media is loaded in the player now; null while it holds nothing (or a stale frame). */
-    @Volatile var playingId: String? = null
 
     private val _error = MutableStateFlow<String?>(null)
     /** Why the current Short stopped, once a second try has failed too. */
@@ -246,11 +283,19 @@ private class ShortsPlayer(private val c: AppContainer) {
         resumeOnReturn = false
     }
 
+    fun setAutoAdvance(on: Boolean) {
+        val mode = if (on) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+        a.repeatMode = mode
+        b.repeatMode = mode
+    }
+
     private fun start(d: VideoDetails, atMs: Long) {
-        playingId = currentId
-        player.setMediaSource(MediaSources.build(d, audioOnly = false), atMs)
-        player.prepare()
-        if (onScreen) player.playWhenReady = true else resumeOnReturn = true
+        val p = player
+        detailsOf[d.id] = d
+        setId(p, currentId)
+        p.setMediaSource(MediaSources.build(d, audioOnly = false), atMs)
+        p.prepare()
+        if (onScreen) p.playWhenReady = true else resumeOnReturn = true
     }
 
     /** Its own report to the account's history, so the main player's goes on when it plays again. */
@@ -263,45 +308,103 @@ private class ShortsPlayer(private val c: AppContainer) {
         }
     }
 
+    private fun listenerFor(p: ExoPlayer) = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (p === player && !isPlaying && p.playbackState == Player.STATE_READY && !p.playWhenReady) reporter.progress(position, playing = false)
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (p === player && reason == Player.DISCONTINUITY_REASON_SEEK) reporter.seeked(newPosition.positionMs / 1000.0)
+        }
+
+        // The Short on screen is up: use the quiet moment to get the next one ready.
+        override fun onRenderedFirstFrame() {
+            if (p === player) preloadNext()
+        }
+
+        // Stream addresses expire, and YouTube sometimes rejects one: fetch new ones once and go on.
+        override fun onPlayerError(error: PlaybackException) {
+            if (p !== player) {
+                // A Short that was only being prepared: drop it, it loads normally when it's reached.
+                setId(p, null)
+                p.stop()
+                p.clearMediaItems()
+                return
+            }
+            val id = currentId ?: return
+            if (retried) { _error.value = "This Short couldn't be played."; return }
+            retried = true
+            val at = p.currentPosition
+            c.scope.launch {
+                val fresh = runCatching { c.youtube.video(id, forceRefresh = true) }
+                if (currentId != id) return@launch
+                fresh.mapCatching { start(it, at) }.onFailure { _error.value = com.streamtube.app.ui.describe(it) }
+            }
+        }
+    }
+
     init {
-        player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying && player.playbackState == Player.STATE_READY && !player.playWhenReady) reporter.progress(position, playing = false)
-            }
+        a.addListener(listenerFor(a))
+        b.addListener(listenerFor(b))
+    }
 
-            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) reporter.seeked(newPosition.positionMs / 1000.0)
-            }
+    private fun preloadNext() {
+        val next = nextProvider?.invoke() ?: return
+        c.scope.launch { runCatching { preload(next) } }
+    }
 
-            // Stream addresses expire, and YouTube sometimes rejects one: fetch new ones once and go on.
-            override fun onPlayerError(error: PlaybackException) {
-                val id = currentId ?: return
-                if (retried) { _error.value = "This Short couldn't be played."; return }
-                retried = true
-                val at = player.currentPosition
-                c.scope.launch {
-                    val fresh = runCatching { c.youtube.video(id, forceRefresh = true) }
-                    if (currentId != id) return@launch
-                    fresh.mapCatching { start(it, at) }.onFailure { _error.value = com.streamtube.app.ui.describe(it) }
-                }
-            }
-        })
+    /** Gets a Short ready on the idle player: its media prepared and paused at the first frame. */
+    private suspend fun preload(v: VideoItem) {
+        if (currentId == null || v.id == currentId || playerFor(v.id) != null) return
+        val d = c.youtube.video(v.id)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            if (currentId == null || v.id == currentId || playerFor(v.id) != null) return@withContext
+            val target = if (player === a) b else a
+            setId(target, null)
+            target.stop()
+            target.clearMediaItems()
+            target.setPlaybackSpeed(1f)
+            detailsOf[v.id] = d
+            target.setMediaSource(MediaSources.build(d, audioOnly = false), 0)
+            target.playWhenReady = false
+            target.prepare()
+            setId(target, v.id)
+        }
     }
 
     suspend fun load(v: VideoItem, fresh: Boolean = false): VideoDetails {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+        // ExoPlayer may only be touched on the main thread, whatever thread the fetch resumed on.
+        val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
             if (currentId != null && currentId != v.id) reporter.finish(position)
             currentId = v.id
             retried = false
             _error.value = null
-            playingId = null
-            player.stop()
-            player.clearMediaItems()
-            player.setPlaybackSpeed(1f)
+            val have = if (fresh) null else playerFor(v.id)
+            val d = have?.let { detailsOf[v.id] }
+            if (have != null && d != null) {
+                // Already prepared by the preload: just switch to it and play.
+                if (have !== player) { player.pause(); player = have }
+                if (have.currentPosition > 500) have.seekTo(0)
+                have.setPlaybackSpeed(1f)
+                if (onScreen) have.playWhenReady = true else resumeOnReturn = true
+                reporter.begin(d.id, 0.0, d.durationSec.toDouble())
+                d
+            } else {
+                val cur = player
+                setId(cur, null)
+                cur.stop()
+                cur.clearMediaItems()
+                cur.setPlaybackSpeed(1f)
+                null
+            }
+        }
+        if (ready != null) {
+            c.library.recordWatch(ready.toVideoItem().copy(isShort = true))
+            preloadNext()
+            return ready
         }
         val d = c.youtube.video(v.id, forceRefresh = fresh)
         if (currentId != v.id) return d
-        // ExoPlayer may only be touched on the main thread, whatever thread the fetch resumed on.
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
             if (currentId != v.id) return@withContext
             start(d, 0)
@@ -316,7 +419,8 @@ private class ShortsPlayer(private val c: AppContainer) {
         reporter.finish(position)
         reporter.close()
         currentId = null
-        player.release()
+        a.release()
+        b.release()
     }
 }
 
@@ -382,14 +486,15 @@ fun ShortsScreen(session: ShortsSession?) {
         onStopOrDispose { shorts.leftScreen() }
     }
     // The screen stays on while a Short plays and may turn off once it's paused.
-    DisposableEffect(shorts, view) {
+    val onScreenPlayer = shorts.player
+    DisposableEffect(onScreenPlayer, view) {
         val l = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 view.keepScreenOn = player.playWhenReady && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
             }
         }
-        shorts.player.addListener(l)
-        onDispose { shorts.player.removeListener(l); view.keepScreenOn = false }
+        onScreenPlayer.addListener(l)
+        onDispose { onScreenPlayer.removeListener(l); view.keepScreenOn = false }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -402,14 +507,16 @@ fun ShortsScreen(session: ShortsSession?) {
                 val scope = rememberCoroutineScope()
                 val fling = rememberShortsFling(pager)
                 LaunchedEffect(pager) {
+                    shorts.nextProvider = { items.getOrNull(pager.currentPage + 1) }
                     snapshotFlow { pager.settledPage }.collect { page ->
                         vm.extendFrom(page)
                         vm.prefetch(page + 1)
+                        vm.prefetch(page + 2)
                     }
                 }
                 // Move on by itself when a Short ends (Settings › Shorts).
-                DisposableEffect(settings.shortsAutoAdvance) {
-                    shorts.player.repeatMode = if (settings.shortsAutoAdvance) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                DisposableEffect(settings.shortsAutoAdvance, onScreenPlayer) {
+                    shorts.setAutoAdvance(settings.shortsAutoAdvance)
                     val l = object : Player.Listener {
                         override fun onPlaybackStateChanged(state: Int) {
                             if (state == Player.STATE_ENDED && settings.shortsAutoAdvance && pager.currentPage < items.lastIndex) {
@@ -417,8 +524,8 @@ fun ShortsScreen(session: ShortsSession?) {
                             }
                         }
                     }
-                    shorts.player.addListener(l)
-                    onDispose { shorts.player.removeListener(l) }
+                    onScreenPlayer.addListener(l)
+                    onDispose { onScreenPlayer.removeListener(l) }
                 }
                 VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, flingBehavior = fling, key = { items[it].id }) { page ->
                     OverVideoTheme(settings) {
@@ -487,7 +594,9 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
     var burst by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var burstKey by remember { mutableStateOf(0) }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    var ready by remember(video.id) { mutableStateOf(false) }
+    // The player holding this Short: the one on screen, or the idle one that has it ready and waiting.
+    val myPlayer = shorts.playerFor(video.id)
+    var ready by remember(video.id, myPlayer) { mutableStateOf(false) }
     val votes by produceState<Votes?>(null, video.id, settings.rydEnabled, settings.rydShorts) {
         value = if (settings.rydEnabled && settings.rydShorts) runCatching { c.dislikes.votes(video.id) }.getOrNull() else null
     }
@@ -506,7 +615,7 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
 
     LaunchedEffect(active, attempt) {
         if (active) {
-            ready = false
+            if (attempt > 0) ready = false
             loadError = null
             try {
                 details = shorts.load(video, fresh = attempt > 0)
@@ -518,18 +627,14 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
             playing = true
         }
     }
-    DisposableEffect(active) {
+    DisposableEffect(myPlayer, active) {
         val l = object : Player.Listener {
-            // The player is shared by every page, so it may still hold (or redraw) the previous
-            // Short while this page is already on screen. A frame only counts when the player's
-            // current media is this page's own Short, and the picture stays hidden otherwise.
-            private fun mine(p: Player) = p.currentMediaItem?.mediaId == video.id
-            override fun onEvents(player: Player, events: Player.Events) { if (!mine(player)) ready = false }
-            override fun onRenderedFirstFrame() { if (mine(shorts.player)) ready = true }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
+            // Each Short has its own player now, so a frame drawn there is this Short's own.
+            override fun onRenderedFirstFrame() { ready = true }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (active) playing = isPlaying }
         }
-        if (active) shorts.player.addListener(l)
-        onDispose { shorts.player.removeListener(l) }
+        myPlayer?.addListener(l)
+        onDispose { myPlayer?.removeListener(l) }
     }
     LaunchedEffect(tapIcon) { if (tapIcon != null) { delay(600); tapIcon = null } }
 
@@ -572,9 +677,10 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
             }
         }
     ) {
-        // Hidden until this Short's first frame: a TextureView keeps the previous picture until then.
-        if (active) VideoSurface(shorts.player, Modifier.fillMaxSize().graphicsLayer { alpha = if (ready) 1f else 0f }, captionAlign = settings.captionAlign)
-        AnimatedVisibility(!active || !ready, enter = androidx.compose.animation.EnterTransition.None, exit = fadeOut()) {
+        // The picture shows as soon as the Short has a player, so a preloaded one is already there when
+        // its page slides in; the thumbnail covers it until its first frame.
+        if (myPlayer != null) VideoSurface(myPlayer, Modifier.fillMaxSize().graphicsLayer { alpha = if (ready) 1f else 0f }, captionAlign = settings.captionAlign)
+        AnimatedVisibility(!ready, enter = androidx.compose.animation.EnterTransition.None, exit = fadeOut()) {
             AsyncImage("https://i.ytimg.com/vi/${video.id}/oar2.jpg", null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         AnimatedVisibility(holding, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 52.dp), enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut()) {
