@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -88,6 +89,10 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         setContent {
             StreamTubeRoot(container, this, links, openPlayer, openDownloads)
         }
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { v, insets ->
+            if (fullscreen && insets.isVisible(WindowInsetsCompat.Type.statusBars())) scheduleRehide(1200)
+            ViewCompat.onApplyWindowInsets(v, insets)
+        }
         container.player.player.addListener(playerListener)
         lifecycleScope.launch {
             container.player.state.collect {
@@ -138,16 +143,36 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         c.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    private val rehideBars = Runnable { if (fullscreen) hideBars() }
+    private var rehideAttempts = 0
+
+    private fun statusBarVisible(): Boolean =
+        ViewCompat.getRootWindowInsets(window.decorView)
+            ?.isVisible(WindowInsetsCompat.Type.statusBars()) == true
+
+    private val rehideBars = object : Runnable {
+        override fun run() {
+            if (!fullscreen) return
+            hideBars()
+            if (statusBarVisible() && rehideAttempts++ < 20) {
+                window.decorView.postDelayed(this, 200)
+            }
+        }
+    }
+
+    private fun scheduleRehide(delayMs: Long) {
+        window.decorView.removeCallbacks(rehideBars)
+        rehideAttempts = 0
+        window.decorView.postDelayed(rehideBars, delayMs)
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (fullscreen) window.decorView.post(rehideBars)
+        if (fullscreen) scheduleRehide(0)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && fullscreen) window.decorView.post(rehideBars)
+        if (hasFocus && fullscreen) scheduleRehide(0)
     }
 
     override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {
@@ -161,9 +186,8 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
             hideBars()
             // Rotating to landscape (and some OEM skins) bring the bars back after this call;
             // hide them again once the rotation has settled.
-            window.decorView.removeCallbacks(rehideBars)
-            window.decorView.postDelayed(rehideBars, 250)
-            window.decorView.postDelayed(rehideBars, 800)
+            fullscreen = true
+            scheduleRehide(250)
             if (!portraitVideo) {
                 setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
                 if (autoRotateOn()) {
@@ -306,7 +330,10 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
 
     override fun onResume() {
         super.onResume()
-        if (fullscreen) exitListener?.enable()
+        if (fullscreen) {
+            exitListener?.enable()
+            scheduleRehide(0)
+        }
     }
 
     private fun autoRotateOn(): Boolean =
