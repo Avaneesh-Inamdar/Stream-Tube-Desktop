@@ -491,9 +491,12 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
     }
     DisposableEffect(active) {
         val l = object : Player.Listener {
-            // Attaching the shared player to a new page redraws the previous Short's last frame and
-            // fires this too; only a frame of this page's own Short counts.
-            override fun onRenderedFirstFrame() { if (shorts.playingId == video.id) ready = true }
+            // The player is shared by every page, so it may still hold (or redraw) the previous
+            // Short while this page is already on screen. A frame only counts when the player's
+            // current media is this page's own Short, and the picture stays hidden otherwise.
+            private fun mine(p: Player) = p.currentMediaItem?.mediaId == video.id
+            override fun onEvents(player: Player, events: Player.Events) { if (!mine(player)) ready = false }
+            override fun onRenderedFirstFrame() { if (mine(shorts.player)) ready = true }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
         }
         if (active) shorts.player.addListener(l)
