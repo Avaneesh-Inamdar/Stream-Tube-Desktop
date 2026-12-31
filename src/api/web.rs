@@ -88,16 +88,9 @@ pub fn account_name() -> Option<String> {
 /// were rotated): it still looks connected, but history reporting no longer counts (#519).
 static EXPIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Marks the stored browser session as refused by YouTube until it is connected again.
-pub fn mark_expired() {
-    if has_stored_session() && !EXPIRED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        eprintln!("streamtube: YouTube refused the browser session; it needs to be connected again");
-    }
-}
-
-/// Whether YouTube refused the stored browser session (see [`mark_expired`]).
+/// Whether YouTube refused the stored browser session.
 pub fn expired() -> bool {
-    EXPIRED.load(std::sync::atomic::Ordering::SeqCst) && has_stored_session()
+    has_stored_session() && EXPIRED.load(Ordering::SeqCst)
 }
 
 /// Whether a signed-in response says YouTube saw no signed-in account.
@@ -247,6 +240,9 @@ fn web_call_with_session(session: &Session, endpoint: &str, mut body: Value) -> 
     let (status, v) = http::post_session_json(
         &format!("https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"), &body, &headers,
     )?;
+    if history_refused(endpoint, status, &v) {
+        mark_expired(session);
+    }
     if status == 401 || status == 403 {
         return Err(anyhow!("YouTube refused the browser session (HTTP {status}). Connect it again."));
     }
@@ -282,9 +278,31 @@ fn active_session() -> Option<Arc<Session>> {
     session().lock().clone()
 }
 
-pub(super) fn if_disconnected<T>(f: impl FnOnce() -> T) -> Option<T> {
+fn history_refused(endpoint: &str, status: u16, response: &Value) -> bool {
+    matches!(endpoint, "browse" | "player") && (status == 401 || (status == 403 && logged_out(response)))
+}
+
+fn mark_expired(rejected: &Session) {
     let active = session().lock();
-    active.is_none().then(f)
+    if active.as_ref().is_some_and(|s| Arc::ptr_eq(&s.identity, &rejected.identity))
+        && !crate::incognito::active() && !EXPIRED.swap(true, Ordering::SeqCst)
+    {
+        eprintln!("streamtube: YouTube refused the browser session");
+    }
+}
+
+pub(super) fn if_tv_selected<T>(approved: Option<u64>, f: impl FnOnce() -> T) -> Option<T> {
+    let active = session().lock();
+    if let Some(web) = active.as_ref() {
+        if !can_fall_back(EXPIRED.load(Ordering::SeqCst), web.history_key, approved) {
+            return None;
+        }
+    }
+    Some(f())
+}
+
+fn can_fall_back(expired: bool, web: Option<u64>, approved: Option<u64>) -> bool {
+    expired && web.is_some() && web == approved
 }
 
 #[derive(Clone)]
@@ -299,6 +317,25 @@ impl HistorySession {
         self.0.history_key.expect("connected browser session has a history key")
     }
 
+    pub(super) fn fallback(&self) -> Option<super::auth::HistorySession> {
+        self.if_current(|| self.selected_fallback()).flatten()
+    }
+
+    fn selected_fallback(&self) -> Option<super::auth::HistorySession> {
+        let expired = EXPIRED.load(Ordering::SeqCst);
+        if !expired { return None; }
+        let tv = super::auth::HistorySession::current()?;
+        can_fall_back(expired, self.0.history_key, tv.fallback_for).then_some(tv)
+    }
+
+    pub(super) fn if_selected<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
+        self.if_current(|| self.selected_fallback().is_none().then(f)).flatten()
+    }
+
+    pub(super) fn mark_expired(&self) {
+        mark_expired(&self.0);
+    }
+
     pub(super) fn if_current<T>(&self, f: impl FnOnce() -> T) -> Option<T> {
         if crate::incognito::active() {
             return None;
@@ -308,7 +345,7 @@ impl HistorySession {
     }
 
     pub(super) fn call(&self, endpoint: &str, body: Value) -> Result<Value> {
-        anyhow::ensure!(self.if_current(|| ()).is_some(), "YouTube history account changed");
+        anyhow::ensure!(self.if_selected(|| ()).is_some(), "YouTube history account changed");
         web_call_with_session(&self.0, endpoint, body)
     }
 
@@ -708,6 +745,76 @@ fn proxy_without_login(proxy: &str) -> String {
         other => other.to_string(),
     };
     if scheme.is_empty() { host.to_string() } else { format!("{scheme}://{host}") }
+}
+
+#[cfg(test)]
+mod history_fallback_tests {
+    use super::*;
+
+    #[test]
+    fn fallback_needs_an_expired_and_explicitly_approved_session() {
+        assert!(can_fall_back(true, Some(7), Some(7)));
+        assert!(!can_fall_back(false, Some(7), Some(7)));
+        assert!(!can_fall_back(true, Some(7), Some(8)));
+        assert!(!can_fall_back(true, Some(7), None));
+        assert!(!can_fall_back(true, None, None));
+    }
+
+    #[test]
+    fn a_blocked_video_or_network_error_is_not_a_logout() {
+        let out = json!({"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}});
+        assert!(logged_out(&out));
+        assert!(history_refused("browse", 401, &Value::Null));
+        assert!(history_refused("player", 403, &out));
+        assert!(!history_refused("player", 403, &Value::Null));
+        assert!(!history_refused("browse", 503, &out));
+        assert!(!history_refused("feedback", 401, &out));
+    }
+
+    #[test]
+    #[ignore = "run alone with the isolated test profile"]
+    fn history_switches_only_for_the_approved_pair() {
+        use crate::api::history::{Account, HistoryFallback};
+        assert!(std::env::var_os("STREAMTUBE_DATA_DIR").is_none());
+        assert!(crate::store::kv_get("auth").is_none());
+        crate::store::kv_set("auth", &json!({
+            "access_token": "", "refresh_token": "test", "expires_at": 0, "history_key": 11
+        }).to_string());
+        let first = Arc::new(Session { history_key: Some(22), ..Default::default() });
+        *session().lock() = Some(first.clone());
+        let web = Account::current().unwrap();
+        assert_eq!(web.key(), 22);
+        let pair = HistoryFallback::current().unwrap();
+        assert!(!pair.enabled());
+        assert!(pair.set_enabled(true));
+        assert_eq!(Account::current().unwrap().key(), 22);
+        mark_expired(&first);
+        let tv = Account::current().unwrap();
+        assert_eq!(tv.key(), 11);
+        assert!(web.if_current(|| ()).is_none());
+        assert!(tv.if_current(|| ()).is_some());
+        assert_eq!(web.fallback().unwrap().key(), 11);
+        {
+            let _guard = crate::incognito::TestGuard::enable();
+            assert!(Account::current().is_none());
+            assert!(web.fallback().is_none());
+            assert!(tv.if_current(|| ()).is_none());
+        }
+        assert!(pair.set_enabled(false));
+        assert!(tv.if_current(|| ()).is_none());
+        assert_eq!(Account::current().unwrap().key(), 22);
+        assert!(pair.set_enabled(true));
+        disconnect();
+        let second = Arc::new(Session { history_key: Some(33), ..Default::default() });
+        *session().lock() = Some(second.clone());
+        mark_expired(&first);
+        assert!(!expired());
+        assert!(!pair.set_enabled(true));
+        mark_expired(&second);
+        assert_eq!(Account::current().unwrap().key(), 33);
+        assert!(web.fallback().is_none());
+        assert!(tv.if_current(|| ()).is_none());
+    }
 }
 
 #[cfg(test)]

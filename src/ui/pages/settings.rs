@@ -350,6 +350,13 @@ fn stacked_row(title: &str, desc: &str, control: impl IntoElement, cx: &App) -> 
 }
 
 fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) -> impl IntoElement {
+    toggle(id, on, cx).on_click(move |_, window, cx| {
+        store::update_settings(|s| set(s, !on));
+        after_change(id, window, cx);
+    })
+}
+
+fn toggle(id: &'static str, on: bool, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     div()
         .id(id)
@@ -361,10 +368,6 @@ fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool), cx: &App) ->
         .cursor_pointer()
         .bg(if on { p.accent } else { p.hover })
         .child(div().absolute().top(rems(0.1875)).left(if on { rems(1.3125) } else { rems(0.1875) }).size(rems(1.)).rounded_full().bg(white()))
-        .on_click(move |_, window, cx| {
-            store::update_settings(|s| set(s, !on));
-            after_change(id, window, cx);
-        })
 }
 
 /// Inline segmented control, for settings with a few (3 or fewer) options.
@@ -769,6 +772,10 @@ impl SettingsPage {
                     )
                 } else {
                     match crate::api::web::account_name().filter(|_| crate::api::web::connected()) {
+                        Some(_) if crate::api::history::Account::using_fallback() => (
+                            t("Browser session expired. History now uses your YouTube sign-in.").to_string(),
+                            pill("web-in", Some("history"), "Connect", cx).on_click(|_, _, cx| crate::ui::app::open_web_sign_in(cx)),
+                        ),
                         Some(name) if crate::api::web::expired() => (
                             tf!("{0}: YouTube no longer accepts this browser session, so videos you watch here don't reach your YouTube history. Connect it again", name),
                             pill("web-in", Some("history"), "Connect", cx).on_click(|_, _, cx| crate::ui::app::open_web_sign_in(cx)),
@@ -788,6 +795,21 @@ impl SettingsPage {
                     }
                 };
                 row("YouTube watch history", &desc, ctl, cx)
+            })
+            .when_some(crate::api::history::HistoryFallback::current(), |card, pair| {
+                let enabled = pair.enabled();
+                let name = crate::api::auth::account().map(|a| a.handle.unwrap_or(a.name)).unwrap_or_else(|| t("YouTube account").into());
+                card.child(row_text(
+                    t("If the browser session expires"),
+                    &tf!("Use {0} for watch history and new views", name),
+                    toggle("history-fallback", enabled, cx).on_click(move |_, _, cx| {
+                        if pair.set_enabled(!enabled) {
+                            crate::ui::history::refresh_current(cx, false);
+                            crate::ui::app::refresh_all_pages(cx);
+                        }
+                    }),
+                    cx,
+                ))
             })
             .child(row(
                 "App language",
