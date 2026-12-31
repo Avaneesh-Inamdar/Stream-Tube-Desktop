@@ -75,6 +75,15 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Let the picture run under the notch/camera cut-out in landscape fullscreen, so the
+        // system doesn't keep a status-bar-sized strip there.
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             StreamTubeRoot(container, this, links, openPlayer, openDownloads)
@@ -123,6 +132,24 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         runCatching { requestedOrientation = orientation }
     }
 
+    private fun hideBars() {
+        val c = WindowCompat.getInsetsController(window, window.decorView)
+        c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        c.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private val rehideBars = Runnable { if (fullscreen) hideBars() }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (fullscreen) window.decorView.post(rehideBars)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && fullscreen) window.decorView.post(rehideBars)
+    }
+
     override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         orientationListener?.disable()
@@ -131,8 +158,12 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         window.decorView.removeCallbacks(exitIfUpright)
         exitPending = false
         if (on) {
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
+            hideBars()
+            // Rotating to landscape (and some OEM skins) bring the bars back after this call;
+            // hide them again once the rotation has settled.
+            window.decorView.removeCallbacks(rehideBars)
+            window.decorView.postDelayed(rehideBars, 250)
+            window.decorView.postDelayed(rehideBars, 800)
             if (!portraitVideo) {
                 setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
                 if (autoRotateOn()) {
@@ -154,6 +185,7 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
                 }
             }
         } else {
+            window.decorView.removeCallbacks(rehideBars)
             controller.show(WindowInsetsCompat.Type.systemBars())
             // A tablet's natural orientation is landscape; forcing portrait on exit
             // would leave it stuck there until the app restarts (#454). Foldables
