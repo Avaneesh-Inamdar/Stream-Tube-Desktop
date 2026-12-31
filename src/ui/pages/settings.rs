@@ -199,6 +199,9 @@ fn after_change(id: &str, window: &mut Window, cx: &mut App) {
     if id == "autostart" {
         store::sync_autostart();
     }
+    if id == "restore-tabs" && !store::settings_snapshot().restore_tabs {
+        store::kv_set("open_tabs", "");
+    }
     if id == "app-language" {
         crate::i18n::apply_component_locale();
         window.set_window_title(&format!("{} - Stream Tube", t("Settings")));
@@ -852,6 +855,7 @@ impl SettingsPage {
                 switch("tbar", s.always_show_tab_bar, |s, v| s.always_show_tab_bar = v, cx),
                 cx,
             ))
+            .child(row("Restore open tabs on startup", "", switch("restore-tabs", s.restore_tabs, |s, v| s.restore_tabs = v, cx), cx))
             .when(cfg!(windows), |card| card.child(row(
                 "Minimize to tray",
                 "Keep Stream Tube open in the Windows notification area when you minimize or close it",

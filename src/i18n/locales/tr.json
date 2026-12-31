@@ -18,6 +18,7 @@
   "Hold the middle button and move the pointer to scroll, then release to stop. You can also middle-click to start and click again to stop.": "Kaydırmak için orta tuşu basılı tutup imleci hareket ettir, durdurmak için bırak. Orta tıklayıp başlatabilir, tekrar tıklayıp durdurabilirsin.",
   "Always show tab bar": "Sekme çubuğunu her zaman göster",
   "Keep the tab bar visible even when only one tab is open": "Tek sekme açıkken bile sekme çubuğunu göster",
+  "Restore open tabs on startup": "Başlangıçta açık sekmeleri geri yükle",
   "Use the wider player layout when opening a video": "Video açılırken geniş oynatıcı düzenini kullan",
   "Show video title in player": "Oynatıcıda video başlığını göster",
   "Display the title in the upper-left corner of the player": "Başlığı oynatıcının sol üst köşesinde göster",

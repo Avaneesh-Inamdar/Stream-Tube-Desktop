@@ -889,6 +889,8 @@ pub fn confirm(title: &str, body: &str, confirm: &str, window: &mut Window, cx: 
 struct Tab {
     id: u64,
     route: Route,
+    /// A search or channel can stay open after leaving Incognito.
+    private_route: Option<Route>,
     /// built the first time the tab is shown, so a video opened in the
     /// background doesn't start playing on its own
     page: Option<AnyView>,
@@ -905,6 +907,7 @@ struct Tab {
 impl Tab {
     fn new(id: u64, route: Route, pinned: bool) -> Self {
         Self {
+            private_route: crate::incognito::active().then(|| route.clone()),
             id, route, pinned,
             page: None,
             history: Vec::new(),
@@ -919,6 +922,145 @@ impl Tab {
 /// At most this many tabs; more would only hold pages nobody looks at.
 const MAX_TABS: usize = 12;
 const MAX_BACKGROUND_PLAYERS: usize = 2;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedTab {
+    route: Route,
+    pinned: bool,
+    title: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TabSession {
+    tabs: Vec<SavedTab>,
+    active: usize,
+}
+
+impl TabSession {
+    fn capture(tabs: &[Tab], active: usize, current: &Route) -> Option<Self> {
+        if crate::incognito::active() {
+            return None;
+        }
+        let tabs = tabs.iter().enumerate().map(|(i, tab)| {
+            let route = if i == active { current } else { &tab.route };
+            let route = if tab.private_route.as_ref() == Some(route) { &Route::Home } else { route };
+            let title = match route {
+                Route::Watch { id, .. } | Route::Channel(id) => known_title(id),
+                _ => None,
+            };
+            SavedTab { route: route.clone(), pinned: tab.pinned, title }
+        }).collect();
+        Some(Self { tabs, active })
+    }
+
+    fn restore(self, link: Option<Route>) -> Option<(Vec<Tab>, usize)> {
+        if self.active >= self.tabs.len() || self.tabs.len() > MAX_TABS {
+            return None;
+        }
+        let mut tabs = Vec::with_capacity(self.tabs.len());
+        for saved in self.tabs {
+            match &saved.route {
+                Route::Explore(i) if *i >= innertube::EXPLORE.len() => return None,
+                Route::Watch { id, .. } | Route::Channel(id) => {
+                    if let Some(title) = &saved.title {
+                        remember_title(id, title);
+                    }
+                }
+                _ => {}
+            }
+            tabs.push(Tab::new(tabs.len() as u64 + 1, saved.route, saved.pinned));
+        }
+        let mut active = self.active;
+        if let Some(route) = link {
+            if let Some(index) = tabs.iter().position(|tab| tab.route == route) {
+                active = index;
+            } else if tabs.len() < MAX_TABS {
+                active = tabs.len();
+                tabs.push(Tab::new(active as u64 + 1, route, false));
+            } else {
+                // At the tab limit, handle the link in place as a running window would.
+                if tabs[active].pinned {
+                    active = tabs.iter().rposition(|tab| !tab.pinned).unwrap_or(active);
+                }
+                tabs[active].route = route;
+            }
+        }
+        Some((tabs, active))
+    }
+}
+
+fn startup_tabs(link: Option<Route>) -> (Vec<Tab>, usize) {
+    let settings = store::settings_snapshot();
+    if settings.restore_tabs {
+        let restored = store::kv_get("open_tabs")
+            .and_then(|s| serde_json::from_str::<TabSession>(&s).ok())
+            .and_then(|session| session.restore(link.clone()));
+        if let Some(restored) = restored {
+            return restored;
+        }
+    }
+    let pinned: Vec<Route> = store::kv_get("pinned_tabs")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let mut tabs: Vec<_> = pinned.into_iter().take(MAX_TABS - 1).enumerate()
+        .map(|(i, route)| Tab::new(i as u64 + 1, route, true)).collect();
+    let start = link.unwrap_or_else(|| match settings.start_page.as_str() {
+        "subscriptions" => Route::Subscriptions,
+        "history" => Route::History,
+        _ => Route::Home,
+    });
+    let active = tabs.len();
+    tabs.push(Tab::new(active as u64 + 1, start, false));
+    (tabs, active)
+}
+
+#[cfg(test)]
+mod tab_session_tests {
+    use super::{MAX_TABS, Route, Tab, TabSession, known_title, remember_title};
+
+    #[test]
+    fn restores_the_current_page_and_keeps_background_tabs_lazy() {
+        let video = Route::Watch { id: "saved-video".into(), playlist: Some("list".into()), start: Some(42.) };
+        remember_title("saved-video", "Saved title");
+        let tabs = [Tab::new(7, Route::Home, false), Tab::new(9, video.clone(), true)];
+        let session = TabSession::capture(&tabs, 0, &Route::History).unwrap();
+        let json = serde_json::to_string(&session).unwrap();
+        remember_title("saved-video", "Other title");
+        let (tabs, active) = serde_json::from_str::<TabSession>(&json).unwrap().restore(None).unwrap();
+        assert_eq!((tabs.len(), active), (2, 0));
+        assert_eq!(tabs[0].route, Route::History);
+        assert_eq!(tabs[1].route, video);
+        assert!(tabs[1].pinned && tabs[1].page.is_none() && tabs[1].player.is_none());
+        assert_eq!(known_title("saved-video").as_deref(), Some("Saved title"));
+    }
+
+    #[test]
+    fn launch_links_reuse_or_append_a_tab_without_exceeding_the_limit() {
+        let tabs: Vec<_> = (0..MAX_TABS).map(|i| Tab::new(i as u64 + 1, Route::Home, i == 0)).collect();
+        let restore = |n, link| TabSession::capture(&tabs[..n], 0, &Route::History).unwrap().restore(Some(link)).unwrap();
+        let (same, active) = restore(2, Route::Home);
+        assert_eq!((same.len(), active), (2, 1));
+        let (more, active) = restore(2, Route::Downloads);
+        assert_eq!((more.len(), active), (3, 2));
+        let (full, active) = restore(MAX_TABS, Route::Downloads);
+        assert_eq!(full.len(), MAX_TABS);
+        assert_eq!(full[0].route, Route::History);
+        assert_eq!(full[active].route, Route::Downloads);
+    }
+
+    #[test]
+    fn skips_incognito_and_invalid_sessions() {
+        let search = Route::Search("private".into());
+        let guard = crate::incognito::TestGuard::enable();
+        let tabs = [Tab::new(1, search.clone(), false)];
+        assert!(TabSession::capture(&tabs, 0, &search).is_none());
+        drop(guard);
+        let session = TabSession::capture(&tabs, 0, &search).unwrap();
+        assert_eq!(session.tabs[0].route, Route::Home);
+        let invalid = TabSession::capture(&tabs, 1, &Route::History).unwrap();
+        assert!(invalid.restore(None).is_none());
+    }
+}
 
 #[cfg(all(test, windows))]
 mod tab_playback_smoke {
@@ -1593,9 +1735,11 @@ impl AppView {
         }
     }
 
-    /// A video page on screen ends the explicit mini-player session: leaving that
-    /// page again follows the setting again.
-    fn note_video_page(&mut self) {
+    fn note_current_page(&mut self) {
+        if crate::incognito::active() {
+            self.tabs[self.active_tab].private_route = Some(self.route.clone());
+        }
+        // A video page on screen ends the explicit mini-player session.
         if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             self.explicit_miniplayer = false;
         }
@@ -1721,6 +1865,7 @@ impl AppView {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search or paste a YouTube link")));
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
         let mut subs = Vec::new();
+        subs.push(cx.on_release(|this, _| this.save_tab_session()));
         subs.push(cx.subscribe_in(&search, window, |this: &mut Self, state, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => {
                 let q = if let Some(i) = this.sel_suggestion {
@@ -1871,13 +2016,16 @@ impl AppView {
         cx.set_global(crate::ui::slot::PageClip::default());
         // a YouTube link passed on the command line opens directly
         let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
-        let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
-            "subscriptions" => Route::Subscriptions,
-            "history" => Route::History,
-            _ => Route::Home,
-        });
+        let (mut tabs, active_tab) = startup_tabs(arg_route);
+        let start = tabs[active_tab].route.clone();
         crate::perf::mark("app shell");
-        let page = build_page(&start, window, cx);
+        // Don't start a restored video while the app is hidden in the Windows tray.
+        let defer_video = cfg!(windows) && store::started_by_autostart() && matches!(start, Route::Watch { .. } | Route::Shorts(_));
+        let page = if defer_video {
+            cx.new(|_| Empty).into()
+        } else {
+            build_page(&start, window, cx)
+        };
         super::history::refresh_current(cx, false);
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(super::history::REFRESH_INTERVAL).await;
@@ -1890,8 +2038,23 @@ impl AppView {
         #[cfg(windows)]
         if store::started_by_autostart() {
             // started at sign-in: go straight to the notification area
-            window.on_next_frame(|window, _| {
-                window.on_next_frame(|window, _| { crate::tray::hide_now(window); });
+            cx.on_next_frame(window, move |_, window, cx| {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    let hidden = crate::tray::hide_now(window);
+                    if !defer_video { return; }
+                    if !hidden {
+                        this.rebuild_page = true;
+                        cx.notify();
+                        return;
+                    }
+                    let placeholder = this.page.entity_id();
+                    this._subs.push(cx.observe_window_visibility(window, move |this, vis, _, cx| {
+                        if vis.is_visible() && this.page.entity_id() == placeholder {
+                            this.rebuild_page = true;
+                            cx.notify();
+                        }
+                    }));
+                });
             });
         }
         if let Route::Search(q) = &start {
@@ -1918,21 +2081,9 @@ impl AppView {
                 .detach();
             }
         }
-        let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        let mut tabs: Vec<Tab> = Vec::new();
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
-        let mut next_tab_id = 1u64;
-        for r in pinned_routes.into_iter().take(MAX_TABS.saturating_sub(1)) {
-            tabs.push(Tab::new(next_tab_id, r, true));
-            next_tab_id += 1;
-        }
-        let active_tab = tabs.len();
-        let mut first = Tab::new(next_tab_id, start.clone(), false);
-        if independent_tab_playback { first.player = Some(p.clone()); }
-        tabs.push(first);
-        next_tab_id += 1;
+        if independent_tab_playback { tabs[active_tab].player = Some(p.clone()); }
+        let next_tab_id = tabs.len() as u64 + 1;
         Self {
             tabs,
             active_tab,
@@ -2353,6 +2504,9 @@ impl AppView {
         if crate::incognito::active() == on {
             return;
         }
+        if on {
+            self.save_tab_session();
+        }
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
         self.dialog = None;
@@ -2517,7 +2671,7 @@ impl AppView {
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
         pause_short_on_leave(&old_route, &self.route, cx);
-        self.note_video_page();
+        self.note_current_page();
         if !keep_playing {
             let new_route = self.route.clone();
             self.stop_on_leave(&old_route, &new_route, cx);
@@ -2656,7 +2810,7 @@ impl AppView {
         if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
         }
-        self.note_video_page();
+        self.note_current_page();
         // with independent playback the old tab keeps its own player running in
         // the background; the mini player setting only covers the shared player
         if !self.independent_tab_playback {
@@ -2783,6 +2937,16 @@ impl AppView {
             Route::Watch { .. } => "play",
             Route::Settings => "settings",
             Route::Downloads => "download",
+        }
+    }
+
+    fn save_tab_session(&self) {
+        if !store::settings_snapshot().restore_tabs {
+            return;
+        }
+        let Some(session) = TabSession::capture(&self.tabs, self.active_tab, &self.route) else { return };
+        if let Ok(json) = serde_json::to_string(&session) {
+            store::kv_set("open_tabs", &json);
         }
     }
 
@@ -2967,7 +3131,7 @@ impl AppView {
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
-            self.note_video_page();
+            self.note_current_page();
             if !keep_playing {
                 let new_route = self.route.clone();
                 self.stop_on_leave(&cur_r, &new_route, cx);
@@ -3002,7 +3166,7 @@ impl AppView {
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             pause_short_on_leave(&cur_r, &self.route, cx);
-            self.note_video_page();
+            self.note_current_page();
             let new_route = self.route.clone();
             self.stop_on_leave(&cur_r, &new_route, cx);
             if let Route::Watch { id, .. } = &cur_r {
