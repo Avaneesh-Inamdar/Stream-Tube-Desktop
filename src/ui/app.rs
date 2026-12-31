@@ -158,6 +158,15 @@ pub fn route_from_link(arg: &str) -> Option<Route> {
     })
 }
 
+/// Extracts the target `URL=...` from a Windows `.url` Internet Shortcut file.
+fn url_from_shortcut_file(content: &str) -> Option<String> {
+    content.lines().find_map(|line| {
+        let trimmed = line.trim();
+        let (k, v) = trimmed.split_once('=')?;
+        k.trim().eq_ignore_ascii_case("url").then(|| v.trim().to_string()).filter(|u| !u.is_empty())
+    })
+}
+
 /// "90", "90s", "1m30s" or "1h2m3s" in seconds.
 fn parse_link_time(t: &str) -> Option<f64> {
     if let Ok(s) = t.trim_end_matches('s').parse::<f64>() {
@@ -183,7 +192,7 @@ fn parse_link_time(t: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod link_tests {
-    use super::{Route, parse_link_time, route_from_link};
+    use super::{Route, parse_link_time, route_from_link, url_from_shortcut_file};
 
     #[test]
     fn links_keep_time_and_playlist() {
@@ -195,6 +204,13 @@ mod link_tests {
         assert!(matches!(r, Some(Route::Watch { start: None, playlist: None, .. })), "{r:?}");
         assert_eq!(parse_link_time("1h2m3s"), Some(3723.0));
         assert_eq!(parse_link_time("abc"), None);
+    }
+
+    #[test]
+    fn extracts_url_from_windows_shortcut_file() {
+        let content = "[InternetShortcut]\r\nURL=https://www.youtube.com/watch?v=dQw4w9WgXcQ\r\nIDList=\r\n";
+        assert_eq!(url_from_shortcut_file(content).as_deref(), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert_eq!(url_from_shortcut_file("[InternetShortcut]\nIconIndex=0\n"), None);
     }
 }
 
@@ -1499,6 +1515,9 @@ impl Render for Shell {
             .image_cache(a.images.clone())
             .size_full()
             .relative()
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                this.app.update(cx, |a, cx| a.open_dropped_paths(paths, window, cx));
+            }))
             .child(AnyView::from(self.app.clone()).cached(StyleRefinement::default().size_full()))
             .children(control_overlays())
             .children(main)
@@ -3065,6 +3084,59 @@ impl AppView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Opens YouTube links dragged and dropped onto the window (from a browser or `.url` shortcut).
+    pub fn open_dropped_paths(&mut self, paths: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        let mut opened = false;
+        for path in paths.paths() {
+            let candidate = if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("url"))
+                && path.is_file()
+            {
+                let Ok(bytes) = std::fs::read(path) else { continue };
+                let text = String::from_utf8_lossy(&bytes[..bytes.len().min(8192)]);
+                let Some(url) = url_from_shortcut_file(&text) else { continue };
+                url
+            } else {
+                path.to_string_lossy().trim().to_string()
+            };
+            if candidate.is_empty() {
+                continue;
+            }
+            if let Some(route) = route_from_link(&candidate) {
+                if !opened {
+                    self.go(route, window, cx);
+                    opened = true;
+                } else {
+                    self.new_tab(route, false, window, cx);
+                }
+                continue;
+            }
+            if candidate.contains("youtube.com/") {
+                let url = candidate.clone();
+                let open_in_current = !opened;
+                opened = true;
+                cx.spawn_in(window, async move |this, cx| {
+                    let r = blocking(move || innertube::resolve_url(&url)).await;
+                    let _ = this.update_in(cx, |a, window, cx| match r {
+                        Ok(innertube::ResolvedUrl::Channel(id)) => {
+                            let route = Route::Channel(id);
+                            if open_in_current { a.go(route, window, cx) } else { a.new_tab(route, false, window, cx) }
+                        }
+                        Ok(innertube::ResolvedUrl::Playlist(id)) => {
+                            let route = Route::Playlist(id);
+                            if open_in_current { a.go(route, window, cx) } else { a.new_tab(route, false, window, cx) }
+                        }
+                        Ok(innertube::ResolvedUrl::Video(id)) => {
+                            let route = Route::Watch { id, playlist: None, start: None };
+                            if open_in_current { a.go(route, window, cx) } else { a.new_tab(route, false, window, cx) }
+                        }
+                        Err(e) => toast(cx, tf!("Could not open link: {0}", crate::ui::friendly_error(&e.to_string()))),
+                    });
+                })
+                .detach();
+            }
+        }
     }
 
     fn submit_search(&mut self, q: String, window: &mut Window, cx: &mut Context<Self>) {

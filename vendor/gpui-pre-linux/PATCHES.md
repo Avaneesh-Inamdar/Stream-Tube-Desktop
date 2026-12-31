@@ -27,3 +27,9 @@ which makes the server send real touches instead, and `src/linux/x11/client.rs`
 forwards them as `PlatformInput::Touch` to the same recognizer. XI2 touch ids are
 unique per device, so `TouchId` is `(deviceid << 32) | detail`. This also covers
 XWayland sessions and gamescope (Steam Game Mode), which gives apps only X11.
+
+## Wayland & X11: preserve dropped web URLs
+
+Both `text/uri-list` drop parsers previously discarded any URI that failed
+`url.to_file_path()`. They now pass `http`, `https` and `streamtube` URLs
+through in `ExternalPaths` so links dragged from browsers reach `on_drop`.
