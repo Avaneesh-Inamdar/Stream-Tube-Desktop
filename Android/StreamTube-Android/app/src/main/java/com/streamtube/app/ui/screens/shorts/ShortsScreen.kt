@@ -320,6 +320,29 @@ private class ShortsPlayer(private val c: AppContainer) {
     }
 }
 
+/**
+ * Compose scales every animation by the system's "Animator duration scale", so with phone
+ * animations turned off the Shorts pager jumps between pages with no motion at all. Shorts
+ * keep their own swipe animation at normal speed whatever that setting says.
+ */
+private val ShortsMotion = object : androidx.compose.ui.MotionDurationScale {
+    override val scaleFactor: Float get() = 1f
+}
+
+/** The pager's own fling/snap, run at normal animation speed. */
+@Composable
+private fun rememberShortsFling(state: androidx.compose.foundation.pager.PagerState): androidx.compose.foundation.gestures.FlingBehavior {
+    val base = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(state = state)
+    return remember(base) {
+        object : androidx.compose.foundation.gestures.FlingBehavior {
+            override suspend fun androidx.compose.foundation.gestures.ScrollScope.performFling(initialVelocity: Float): Float {
+                val scope = this
+                return kotlinx.coroutines.withContext(ShortsMotion) { with(base) { scope.performFling(initialVelocity) } }
+            }
+        }
+    }
+}
+
 @Composable
 fun ShortsScreen(session: ShortsSession?) {
     val c = LocalContainer.current
@@ -372,6 +395,7 @@ fun ShortsScreen(session: ShortsSession?) {
             else -> {
                 val pager = rememberPagerState(initialPage = vm.page.coerceIn(0, items.lastIndex)) { items.size }
                 val scope = rememberCoroutineScope()
+                val fling = rememberShortsFling(pager)
                 LaunchedEffect(pager) {
                     snapshotFlow { pager.settledPage }.collect { page ->
                         vm.extendFrom(page)
@@ -384,14 +408,14 @@ fun ShortsScreen(session: ShortsSession?) {
                     val l = object : Player.Listener {
                         override fun onPlaybackStateChanged(state: Int) {
                             if (state == Player.STATE_ENDED && settings.shortsAutoAdvance && pager.currentPage < items.lastIndex) {
-                                scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                                scope.launch { kotlinx.coroutines.withContext(ShortsMotion) { pager.animateScrollToPage(pager.currentPage + 1) } }
                             }
                         }
                     }
                     shorts.player.addListener(l)
                     onDispose { shorts.player.removeListener(l) }
                 }
-                VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { items[it].id }) { page ->
+                VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, flingBehavior = fling, key = { items[it].id }) { page ->
                     OverVideoTheme(settings) {
                         ShortPage(items[page], active = pager.currentPage == page, shorts = shorts, onComments = { commentsFor = it }, onDescription = { descriptionFor = it }, onDetails = vm::dropIfBlocked)
                     }
