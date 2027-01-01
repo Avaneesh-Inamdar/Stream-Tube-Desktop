@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.util.Rational
 import android.view.OrientationEventListener
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -89,10 +89,6 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
         setContent {
             StreamTubeRoot(container, this, links, openPlayer, openDownloads)
         }
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { v, insets ->
-            if (fullscreen && insets.isVisible(WindowInsetsCompat.Type.statusBars())) scheduleRehide(1200)
-            ViewCompat.onApplyWindowInsets(v, insets)
-        }
         container.player.player.addListener(playerListener)
         lifecycleScope.launch {
             container.player.state.collect {
@@ -138,41 +134,30 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
     }
 
     private fun hideBars() {
+        // Some skins (MIUI, ColorOS) ignore or lose the insets request after the window changes
+        // size, leaving the status bar up until the window regains focus. The classic window
+        // flag is honoured by all of them, so set both.
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         val c = WindowCompat.getInsetsController(window, window.decorView)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         c.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    private var rehideAttempts = 0
-
-    private fun statusBarVisible(): Boolean =
-        ViewCompat.getRootWindowInsets(window.decorView)
-            ?.isVisible(WindowInsetsCompat.Type.statusBars()) == true
-
-    private val rehideBars = object : Runnable {
-        override fun run() {
-            if (!fullscreen) return
-            hideBars()
-            if (statusBarVisible() && rehideAttempts++ < 20) {
-                window.decorView.postDelayed(this, 200)
-            }
-        }
+    private fun showBars() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
     }
 
-    private fun scheduleRehide(delayMs: Long) {
-        window.decorView.removeCallbacks(rehideBars)
-        rehideAttempts = 0
-        window.decorView.postDelayed(rehideBars, delayMs)
-    }
+    private val rehideBars = Runnable { if (fullscreen) hideBars() }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (fullscreen) scheduleRehide(0)
+        if (fullscreen) window.decorView.post(rehideBars)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && fullscreen) scheduleRehide(0)
+        if (hasFocus && fullscreen) window.decorView.post(rehideBars)
     }
 
     override fun setFullscreen(on: Boolean, portraitVideo: Boolean) {
@@ -186,8 +171,8 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
             hideBars()
             // Rotating to landscape (and some OEM skins) bring the bars back after this call;
             // hide them again once the rotation has settled.
-            fullscreen = true
-            scheduleRehide(250)
+            window.decorView.removeCallbacks(rehideBars)
+            for (ms in longArrayOf(250, 800, 1600, 3000)) window.decorView.postDelayed(rehideBars, ms)
             if (!portraitVideo) {
                 setOrientationSafe(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
                 if (autoRotateOn()) {
@@ -210,7 +195,7 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
             }
         } else {
             window.decorView.removeCallbacks(rehideBars)
-            controller.show(WindowInsetsCompat.Type.systemBars())
+            showBars()
             // A tablet's natural orientation is landscape; forcing portrait on exit
             // would leave it stuck there until the app restarts (#454). Foldables
             // switch between phone and tablet widths, so decide from this configuration.
@@ -330,10 +315,8 @@ class StreamTubeActivity : ComponentActivity(), ActivityHooks {
 
     override fun onResume() {
         super.onResume()
-        if (fullscreen) {
-            exitListener?.enable()
-            scheduleRehide(0)
-        }
+        if (fullscreen) window.decorView.post(rehideBars)
+        if (fullscreen) exitListener?.enable()
     }
 
     private fun autoRotateOn(): Boolean =
