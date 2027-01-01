@@ -7,6 +7,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -45,6 +47,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.VideocamOff
 import com.streamtube.app.ui.components.Spinner
 import androidx.compose.material3.Icon
@@ -222,10 +226,27 @@ class ShortsViewModel(private val c: AppContainer, session: ShortsSession?) : Vi
  * a load. Separate from the main player, so that keeps its queue.
  */
 private class ShortsPlayer(private val c: AppContainer) {
+    private val selectors = mutableListOf<androidx.media3.exoplayer.trackselection.DefaultTrackSelector>()
+    private var quality = 0
+
+    private fun qualityParams(sel: androidx.media3.exoplayer.trackselection.DefaultTrackSelector) =
+        sel.buildUponParameters()
+            // A Short is vertical, so its width is the number in its quality name (720p = 720 wide).
+            .setMaxVideoSize(if (quality > 0) quality else Int.MAX_VALUE, Int.MAX_VALUE)
+            // A chosen quality plays as that quality; Auto stays adaptive.
+            .setForceHighestSupportedBitrate(quality > 0)
+            .build()
+
+    /** The most Shorts are played at, in pixels of width: 0 is automatic (adaptive). */
+    fun setQuality(height: Int) {
+        quality = height
+        selectors.forEach { it.setParameters(qualityParams(it)) }
+    }
+
     private fun newPlayer(): ExoPlayer {
         val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(c.context)
-        // A phone-sized Short needs no more than 720p; a lighter first segment starts sooner.
-        selector.setParameters(selector.buildUponParameters().setMaxVideoSize(1280, 1280).build())
+        selector.setParameters(qualityParams(selector))
+        selectors += selector
         return ExoPlayer.Builder(c.context)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -462,6 +483,9 @@ fun ShortsScreen(session: ShortsSession?) {
     val loading by vm.loading.collectAsState()
     val error by vm.error.collectAsState()
     val shorts = remember(c) { ShortsPlayer(c) }
+    LaunchedEffect(shorts, settings.shortsQuality) { shorts.setQuality(settings.shortsQuality) }
+    var showQuality by remember { mutableStateOf(false) }
+    val qualityScope = rememberCoroutineScope()
     var commentsFor by remember { mutableStateOf<VideoItem?>(null) }
     var descriptionFor by remember { mutableStateOf<VideoItem?>(null) }
 
@@ -538,7 +562,43 @@ fun ShortsScreen(session: ShortsSession?) {
             if (session != null) IconButton(onClick = { actions.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
             else Text("Shorts", color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 12.dp))
             Spacer(Modifier.weight(1f))
+            IconButton(onClick = { showQuality = true }) { Icon(Icons.Outlined.Tune, "Quality", tint = Color.White) }
             IconButton(onClick = { actions.openSearch() }) { Icon(Icons.Outlined.Search, "Search", tint = Color.White) }
+        }
+        if (showQuality) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showQuality = false },
+                title = { Text("Shorts quality") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        listOf(0 to "Auto", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p", 240 to "240p", 144 to "144p").forEach { (h, label) ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    showQuality = false
+                                    qualityScope.launch { c.settings.set(com.streamtube.app.data.prefs.K.shortsQuality, h) }
+                                }.padding(vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Check, null,
+                                    tint = if (settings.shortsQuality == h) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                )
+                                Spacer(Modifier.width(16.dp))
+                                Column {
+                                    Text(label, style = MaterialTheme.typography.bodyLarge)
+                                    if (h == 0) Text("Adjusts to your connection", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        Text(
+                            "Applies to all Shorts. If a Short doesn't have the chosen quality, the closest lower one is used.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                },
+                confirmButton = { androidx.compose.material3.TextButton(onClick = { showQuality = false }) { Text("Close") } },
+            )
         }
         ShortsSheet(commentsFor, onDismiss = { commentsFor = null }) { v -> ShortsComments(c, v) { commentsFor = null } }
         ShortsSheet(descriptionFor, onDismiss = { descriptionFor = null }) { v -> ShortsDescription(c, v) { descriptionFor = null } }
