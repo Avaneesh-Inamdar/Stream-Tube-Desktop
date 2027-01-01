@@ -129,6 +129,7 @@ data class AppSettings(
     val shortsAutoAdvance: Boolean = false,
     val shortsFullscreen: Boolean = false,
     val shortsInRegularPlayer: Boolean = false,
+    val shortsQuality: Int = 0,
     // SponsorBlock
     val sbEnabled: Boolean = true,
     val sbActions: Map<String, SegmentAction> = SbCategory.entries.associate { it.key to it.default },
@@ -230,6 +231,7 @@ object K {
     val shortsAutoAdvance = booleanPreferencesKey("shorts_auto_advance")
     val shortsFullscreen = booleanPreferencesKey("shorts_fullscreen")
     val shortsInRegularPlayer = booleanPreferencesKey("shorts_regular_player")
+    val shortsQuality = intPreferencesKey("shorts_quality")
     val sbEnabled = booleanPreferencesKey("sb_enabled")
     val sbActions = stringPreferencesKey("sb_actions")
     val sbShowToast = booleanPreferencesKey("sb_toast")
@@ -338,6 +340,7 @@ fun Preferences.toSettings(): AppSettings {
         shortsAutoAdvance = this[K.shortsAutoAdvance] ?: d.shortsAutoAdvance,
         shortsFullscreen = this[K.shortsFullscreen] ?: d.shortsFullscreen,
         shortsInRegularPlayer = this[K.shortsInRegularPlayer] ?: d.shortsInRegularPlayer,
+        shortsQuality = this[K.shortsQuality] ?: d.shortsQuality,
         sbEnabled = this[K.sbEnabled] ?: d.sbEnabled,
         sbActions = decodeSbActions(this[K.sbActions]),
         sbShowToast = this[K.sbShowToast] ?: d.sbShowToast,
