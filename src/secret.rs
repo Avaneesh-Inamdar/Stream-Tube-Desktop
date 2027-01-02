@@ -12,7 +12,7 @@ static UNREADABLE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::ne
 
 /// Credential Manager on Windows holds at most 2,560 bytes per entry, stored as UTF-16,
 /// so there longer values are split over `key`, `key 1`, `key 2`, …
-const PIECE: usize = if cfg!(windows) { 600 } else { usize::MAX };
+const PIECE: usize = if cfg!(windows) { 640 } else { usize::MAX };
 
 /// Connects to the credential store. Call once at startup, before anything is loaded.
 pub fn init() {
