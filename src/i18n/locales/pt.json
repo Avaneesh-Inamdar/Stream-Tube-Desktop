@@ -18,6 +18,7 @@
   "Hold the middle button and move the pointer to scroll, then release to stop. You can also middle-click to start and click again to stop.": "Hold the middle button and move the pointer to scroll, then release to stop. You can also middle-click to start and click again to stop.",
   "Always show tab bar": "Always show tab bar",
   "Keep the tab bar visible even when only one tab is open": "Keep the tab bar visible even when only one tab is open",
+  "Restore open tabs on startup": "Restaurar abas abertas ao iniciar",
   "Use the wider player layout when opening a video": "Use the wider player layout when opening a video",
   "Show video title in player": "Show video title in player",
   "Display the title in the upper-left corner of the player": "Display the title in the upper-left corner of the player",

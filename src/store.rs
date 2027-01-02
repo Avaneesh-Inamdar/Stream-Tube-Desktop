@@ -224,6 +224,7 @@ pub struct Settings {
     pub normalize_volume: bool,
     /// keep the tab bar visible even when only one tab is open
     pub always_show_tab_bar: bool,
+    pub restore_tabs: bool,
     /// hide local playlists in the "Save to playlist" menu when signed in (#335)
     #[serde(default)]
     pub only_youtube_playlists_in_save: bool,
@@ -361,6 +362,7 @@ impl Default for Settings {
             picture_button: false,
             normalize_volume: false,
             always_show_tab_bar: false,
+            restore_tabs: false,
             only_youtube_playlists_in_save: false,
             delete_installer_after_update: true,
             download_dir: dirs::download_dir()
@@ -835,7 +837,11 @@ pub fn kv_get(key: &str) -> Option<String> {
 }
 
 pub fn kv_set(key: &str, v: &str) {
-    let _ = save_setting_json(key, &v);
+    let _ = try_kv_set(key, v);
+}
+
+pub(crate) fn try_kv_set(key: &str, v: &str) -> Result<()> {
+    save_setting_json(key, &v)
 }
 
 // ───────────────────────── subscriptions & profiles ─────────────────────────
