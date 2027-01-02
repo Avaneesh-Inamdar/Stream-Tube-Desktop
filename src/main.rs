@@ -20,6 +20,7 @@ mod mpris;
 mod perf;
 mod player;
 mod recommend;
+mod secret;
 mod store;
 mod taskbar_progress;
 #[cfg(windows)]
@@ -124,6 +125,7 @@ fn main() {
         return;
     }
     store::init();
+    secret::init();
     api::web::sweep_cookie_files();
     if store::settings_snapshot().start_with_windows {
         store::sync_autostart();

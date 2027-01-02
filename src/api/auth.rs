@@ -71,7 +71,7 @@ fn sign_in_url(user_code: &str) -> Url {
 fn state() -> &'static Mutex<Option<Stored>> {
     static S: std::sync::OnceLock<Mutex<Option<Stored>>> = std::sync::OnceLock::new();
     S.get_or_init(|| {
-        let mut stored: Option<Stored> = crate::store::kv_get("auth").and_then(|s| serde_json::from_str(&s).ok());
+        let mut stored: Option<Stored> = crate::secret::load("auth").and_then(|s| serde_json::from_str(&s).ok());
         if let Some(s) = stored.as_mut().filter(|s| s.history_key.is_none()) {
             s.history_key = Some(rand::random());
             persist(&stored);
@@ -82,8 +82,8 @@ fn state() -> &'static Mutex<Option<Stored>> {
 
 fn persist(s: &Option<Stored>) {
     match s {
-        Some(v) => crate::store::kv_set("auth", &serde_json::to_string(v).unwrap_or_default()),
-        None => crate::store::kv_set("auth", ""),
+        Some(v) => crate::secret::save("auth", &serde_json::to_string(v).unwrap_or_default()),
+        None => crate::secret::save("auth", ""),
     }
 }
 
@@ -138,14 +138,14 @@ pub fn sign_out() {
 fn saved() -> &'static Mutex<Vec<Stored>> {
     static S: std::sync::OnceLock<Mutex<Vec<Stored>>> = std::sync::OnceLock::new();
     S.get_or_init(|| {
-        let mut list: Vec<Stored> = crate::store::kv_get("auth_accounts").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut list: Vec<Stored> = crate::secret::load("auth_accounts").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         list.retain(|s| !s.refresh_token.is_empty());
         Mutex::new(list)
     })
 }
 
 fn persist_saved(list: &[Stored]) {
-    crate::store::kv_set("auth_accounts", &serde_json::to_string(list).unwrap_or_default());
+    crate::secret::save("auth_accounts", &serde_json::to_string(list).unwrap_or_default());
 }
 
 fn same_account(a: &Stored, b: &Stored) -> bool {
