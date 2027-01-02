@@ -923,14 +923,14 @@ impl Tab {
 const MAX_TABS: usize = 12;
 const MAX_BACKGROUND_PLAYERS: usize = 2;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
 struct SavedTab {
     route: Route,
     pinned: bool,
     title: Option<String>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
 struct TabSession {
     tabs: Vec<SavedTab>,
     active: usize,
@@ -951,6 +951,14 @@ impl TabSession {
             SavedTab { route: route.clone(), pinned: tab.pinned, title }
         }).collect();
         Some(Self { tabs, active })
+    }
+
+    fn save_if_changed(self, previous: &mut Option<Self>, write: impl FnOnce(&str) -> anyhow::Result<()>) -> anyhow::Result<()> {
+        if previous.as_ref() != Some(&self) {
+            write(&serde_json::to_string(&self)?)?;
+            *previous = Some(self);
+        }
+        Ok(())
     }
 
     fn restore(self, link: Option<Route>) -> Option<(Vec<Tab>, usize)> {
@@ -1017,6 +1025,26 @@ fn startup_tabs(link: Option<Route>) -> (Vec<Tab>, usize) {
 #[cfg(test)]
 mod tab_session_tests {
     use super::{MAX_TABS, Route, Tab, TabSession, known_title, remember_title};
+
+    #[test]
+    fn saves_a_single_video_before_exit_and_retries_failed_writes() {
+        let tabs = [Tab::new(1, Route::Home, false)];
+        let video = Route::Watch { id: "solo".into(), playlist: None, start: None };
+        let capture = || TabSession::capture(&tabs, 0, &video).unwrap();
+        let mut previous = None;
+        let mut saved = String::new();
+        TabSession::capture(&tabs, 0, &Route::Home).unwrap()
+            .save_if_changed(&mut previous, |_| Ok(())).unwrap();
+        assert!(capture().save_if_changed(&mut previous, |_| anyhow::bail!("busy")).is_err());
+        capture().save_if_changed(&mut previous, |json| {
+            saved = json.to_owned();
+            Ok(())
+        }).unwrap();
+        capture().save_if_changed(&mut previous, |_| panic!("unchanged session")).unwrap();
+        let (restored, active) = serde_json::from_str::<TabSession>(&saved).unwrap().restore(None).unwrap();
+        assert_eq!((restored.len(), active), (1, 0));
+        assert_eq!(restored[active].route, video);
+    }
 
     #[test]
     fn restores_the_current_page_and_keeps_background_tabs_lazy() {
@@ -1654,6 +1682,7 @@ pub struct AppView {
     /// tab shown through the fields below
     tabs: Vec<Tab>,
     active_tab: usize,
+    saved_session: Option<TabSession>,
     next_tab_id: u64,
     /// Tabs opened in the background from the current tab, so the next one goes
     /// after them, in the order they were opened, like a browser: (tab id, count)
@@ -1865,6 +1894,8 @@ impl AppView {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search or paste a YouTube link")));
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
         let mut subs = Vec::new();
+        // Windows can end the process before the main view is released.
+        subs.push(cx.observe_self(|this, _| this.save_tab_session()));
         subs.push(cx.on_release(|this, _| this.save_tab_session()));
         subs.push(cx.subscribe_in(&search, window, |this: &mut Self, state, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => {
@@ -2084,9 +2115,10 @@ impl AppView {
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
         if independent_tab_playback { tabs[active_tab].player = Some(p.clone()); }
         let next_tab_id = tabs.len() as u64 + 1;
-        Self {
+        let mut app = Self {
             tabs,
             active_tab,
+            saved_session: None,
             next_tab_id,
             bg_opened: (0, 0),
             independent_tab_playback,
@@ -2132,7 +2164,9 @@ impl AppView {
             dl_panel: false,
             space_down: false,
             _subs: subs,
-        }
+        };
+        app.save_tab_session();
+        app
     }
 
     fn sign_in_pending(&self, attempt: u64) -> bool {
@@ -2940,13 +2974,14 @@ impl AppView {
         }
     }
 
-    fn save_tab_session(&self) {
+    fn save_tab_session(&mut self) {
         if !store::settings_snapshot().restore_tabs {
+            self.saved_session = None;
             return;
         }
         let Some(session) = TabSession::capture(&self.tabs, self.active_tab, &self.route) else { return };
-        if let Ok(json) = serde_json::to_string(&session) {
-            store::kv_set("open_tabs", &json);
+        if session.save_if_changed(&mut self.saved_session, |json| store::try_kv_set("open_tabs", json)).is_err() {
+            eprintln!("streamtube: could not save open tabs");
         }
     }
 
@@ -5257,6 +5292,7 @@ impl Render for AppView {
                     let old = std::mem::replace(&mut self.route, r);
                     let old_page = std::mem::replace(&mut self.page, page);
                     self.history.push((old, old_page));
+                    self.save_tab_session();
                 }
             }
         }

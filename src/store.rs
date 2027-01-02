@@ -837,7 +837,11 @@ pub fn kv_get(key: &str) -> Option<String> {
 }
 
 pub fn kv_set(key: &str, v: &str) {
-    let _ = save_setting_json(key, &v);
+    let _ = try_kv_set(key, v);
+}
+
+pub(crate) fn try_kv_set(key: &str, v: &str) -> Result<()> {
+    save_setting_json(key, &v)
 }
 
 // ───────────────────────── subscriptions & profiles ─────────────────────────
